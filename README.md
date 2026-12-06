@@ -449,7 +449,7 @@ Anyone in the chat can list games and entries, add entries, or retrieve cards:
 
 ```text
 /bingo games
-/bingo entries [game]
+/bingo entries [game] (alias: list)
 /bingo add <entry>
 /bingo add <game> | <entry>
 /bingo generate [game]
@@ -472,7 +472,7 @@ or delete entries, and manage other users' cards:
 /bingo game center <slug> <text>
 /bingo game description <slug> [text]
 
-/bingo entries import <game>
+/bingo entries import <game> (alias: list import)
 /bingo edit [game] <entry_number> <text>
 /bingo delete [game] <entry_number>
 

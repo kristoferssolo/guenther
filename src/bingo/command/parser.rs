@@ -17,7 +17,7 @@ pub fn parse(input: &str) -> Result<BingoCommand> {
         "" | "help" => Ok(BingoCommand::Help),
         "games" => Ok(BingoCommand::Games),
         "game" => parse_game(rest),
-        "entries" => parse_entries(rest),
+        "entries" | "list" => parse_entries(rest),
         "add" => parse_add(rest),
         "edit" => parse_edit(rest),
         "delete" => parse_delete(rest),
