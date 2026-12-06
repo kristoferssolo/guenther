@@ -17,7 +17,7 @@ pub const HELP: &str = r"F1 bingo commands
 
 Everyone:
 /bingo games
-/bingo entries [game]
+/bingo entries [game] (alias: list)
 /bingo get [game] [@user]
 /bingo get all
 /bingo add <entry>
@@ -32,7 +32,7 @@ Chat administrators:
 /bingo game default <slug>
 /bingo game center <slug> <text>
 /bingo game description <slug> [text]
-/bingo entries import <game> (attach a UTF-8 text file)
+/bingo entries import <game> (alias: list import; attach a UTF-8 text file)
 /bingo edit [game] <entry_number> <text>
 /bingo delete [game] <entry_number>
 /bingo generate [game] @user

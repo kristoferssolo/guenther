@@ -309,6 +309,26 @@ mod tests {
     }
 
     #[test]
+    fn list_is_an_alias_for_entries() {
+        assert_ok_eq!(
+            BingoCommand::parse("list"),
+            BingoCommand::Entries { slug: None }
+        );
+        assert_ok_eq!(
+            BingoCommand::parse("list season"),
+            BingoCommand::Entries {
+                slug: Some("season".to_owned())
+            }
+        );
+        assert_ok_eq!(
+            BingoCommand::parse("list import season"),
+            BingoCommand::Entry(EntryAdmin::Import {
+                slug: "season".to_owned()
+            })
+        );
+    }
+
+    #[test]
     fn parses_admin_entry_file_imports() {
         let command = assert_ok!(BingoCommand::parse("entries import season-2026"));
 
