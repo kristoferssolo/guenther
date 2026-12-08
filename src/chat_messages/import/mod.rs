@@ -57,6 +57,8 @@ pub struct ImportSummary {
     pub skipped_opted_out: usize,
     pub skipped_service: usize,
     pub unknown_shapes: usize,
+    /// Previously imported rows newly marked as sent by a bot.
+    pub marked_bots: usize,
 }
 
 impl Display for ImportSummary {
@@ -66,7 +68,8 @@ impl Display for ImportSummary {
         writeln!(f, "  skipped (duplicate): {}", self.skipped_duplicates)?;
         writeln!(f, "  skipped (opted out): {}", self.skipped_opted_out)?;
         writeln!(f, "  skipped (service): {}", self.skipped_service)?;
-        write!(f, "  unknown shapes: {}", self.unknown_shapes)
+        writeln!(f, "  unknown shapes: {}", self.unknown_shapes)?;
+        write!(f, "  existing rows marked as bot: {}", self.marked_bots)
     }
 }
 
@@ -107,6 +110,10 @@ pub fn convert_chat_id(chat_type: &str, raw_id: i64) -> Result<ChatId, ImportErr
 /// Parse a Telegram Desktop JSON chat export from `bytes` and import its
 /// messages into `store`.
 ///
+/// Exports do not mark bots, so messages from `bot_user_ids` are stored as
+/// sent by a bot, and earlier imported rows from them are marked too. Other
+/// existing rows are left as they are.
+///
 /// # Errors
 ///
 /// Returns an error if the JSON is malformed, targets an unsupported chat
@@ -115,10 +122,17 @@ pub fn convert_chat_id(chat_type: &str, raw_id: i64) -> Result<ChatId, ImportErr
 pub async fn import_chat_export(
     store: &ChatMessages,
     bytes: &[u8],
+    bot_user_ids: &[i64],
 ) -> Result<ImportSummary, ImportError> {
     let export: ChatExport = serde_json::from_slice(bytes)?;
-    let parsed = convert_export(export)?;
+    let mut parsed = convert_export(export)?;
+    for message in &mut parsed.messages {
+        message.sender.is_bot = bot_user_ids.contains(&message.sender.id);
+    }
     let batch = store.record_batch(&parsed.messages).await?;
+    let marked_bots = store
+        .mark_imported_bots(parsed.chat_id, bot_user_ids)
+        .await?;
     Ok(ImportSummary {
         chat_id: parsed.chat_id.0,
         inserted: batch.inserted,
@@ -126,11 +140,12 @@ pub async fn import_chat_export(
         skipped_opted_out: batch.opted_out,
         skipped_service: parsed.skipped_service,
         unknown_shapes: parsed.unknown_shapes,
+        marked_bots: usize::try_from(marked_bots).unwrap_or(usize::MAX),
     })
 }
 
 /// Read a Telegram Desktop JSON chat export at `path` and import its messages
-/// into `store`.
+/// into `store`, as [`import_chat_export`] does.
 ///
 /// # Errors
 ///
@@ -139,9 +154,10 @@ pub async fn import_chat_export(
 pub async fn import_chat_export_file(
     store: &ChatMessages,
     path: &Path,
+    bot_user_ids: &[i64],
 ) -> Result<ImportSummary, ImportError> {
     let bytes = tokio::fs::read(path).await?;
-    import_chat_export(store, &bytes).await
+    import_chat_export(store, &bytes, bot_user_ids).await
 }
 
 fn convert_export(export: ChatExport) -> Result<ParsedExport, ImportError> {
@@ -275,6 +291,7 @@ fn convert_message(
             sender: MessageSender {
                 id: sender_id,
                 name: sender_name,
+                // Set by `import_chat_export`, since exports do not say.
                 is_bot: false,
             },
             created_at,
@@ -490,10 +507,11 @@ mod tests {
             skipped_opted_out: 1,
             skipped_service: 3,
             unknown_shapes: 4,
+            marked_bots: 5,
         };
         assert_eq!(
             summary.to_string(),
-            "Imported chat -1001234567890:\n  inserted: 10\n  skipped (duplicate): 2\n  skipped (opted out): 1\n  skipped (service): 3\n  unknown shapes: 4"
+            "Imported chat -1001234567890:\n  inserted: 10\n  skipped (duplicate): 2\n  skipped (opted out): 1\n  skipped (service): 3\n  unknown shapes: 4\n  existing rows marked as bot: 5"
         );
     }
 }

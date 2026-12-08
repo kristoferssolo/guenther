@@ -423,7 +423,9 @@ The reply reports how many rows were deleted, one per cached media item.
   most recorded messages in the season, which defaults to the current year,
   for checking the numbers. The season runs from 1 January in `TIME_ZONE` to
   the end of the last race weekend on the Jolpica schedule. Bots, messages
-  sent on behalf of a chat, and opted-out users are left out. People with
+  sent on behalf of a chat, and opted-out users are left out. Links count
+  every http(s) URL in message text and captions; the first person to post a
+  link gets it, and later posts of it are reposts. People with
   fewer than 100 messages or 3 race weekends get the short Reserve Driver
   summary. Driver and team aliases for the "Your driver" stat live in
   `src/wrapped/aliases.toml`
@@ -626,6 +628,9 @@ Inline queries search entries from `voice_lines.toml` and return cached Telegram
   logged and never stop link or command handling. Older history from a Telegram
   Desktop JSON export can be imported with `just import-chat data/result.json`;
   live rows take precedence over imported rows, and opt-outs are respected.
+  Exports do not mark bots, so pass each bot's user id with
+  `just import-chat data/result.json --bot-user-id <id>`; re-running an
+  import with the flag also marks the rows it imported earlier.
 - Group and supergroup reactions are recorded in `message_reactions` as emoji,
   `custom:<id>` for custom emoji, or `paid` for Telegram Stars reactions.
   Telegram only sends `message_reaction` updates in chats where Guenther is an

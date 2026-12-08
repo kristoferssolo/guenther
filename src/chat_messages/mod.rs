@@ -362,6 +362,41 @@ impl ChatMessages {
         .await?;
         Ok(())
     }
+
+    /// Mark the imported messages of `sender_ids` in `chat_id` as sent by a
+    /// bot, since exports do not say. Live rows keep the flag Telegram sent.
+    ///
+    /// Returns how many rows changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the transaction or an update fails.
+    pub async fn mark_imported_bots(&self, chat_id: ChatId, sender_ids: &[i64]) -> Result<u64> {
+        let mut transaction = self.pool.begin().await?;
+        let mut marked: u64 = 0;
+        for sender_id in sender_ids {
+            let updated = sqlx::query!(
+                r#"
+                UPDATE
+                    chat_messages
+                SET
+                    sender_is_bot = 1
+                WHERE
+                    chat_id = ?
+                    AND sender_id = ?
+                    AND source = 'import'
+                    AND sender_is_bot = 0
+                "#,
+                chat_id.0,
+                sender_id,
+            )
+            .execute(&mut *transaction)
+            .await?;
+            marked = marked.saturating_add(updated.rows_affected());
+        }
+        transaction.commit().await?;
+        Ok(marked)
+    }
 }
 
 async fn insert_row<'e>(executor: impl SqliteExecutor<'e>, message: &ChatMessage) -> Result<bool> {

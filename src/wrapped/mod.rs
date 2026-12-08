@@ -1,8 +1,8 @@
 //! Chat Wrapped: per-person and group stats of a chat's F1 season, computed
-//! from `chat_messages`, `media_posts`, race predictions, and the season's
-//! schedule.
+//! from `chat_messages`, race predictions, and the season's schedule.
 
 mod aliases;
+mod links;
 mod preview;
 mod report;
 mod season;
@@ -23,7 +23,12 @@ pub use crate::wrapped::{
 
 use crate::{
     f1::{ScheduledRace, StandingRow},
-    wrapped::{aliases::Aliases, stats::Tally, store::WrappedStore},
+    wrapped::{
+        aliases::Aliases,
+        links::LinkFinder,
+        stats::{LinkRow, Tally},
+        store::WrappedStore,
+    },
 };
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
@@ -49,11 +54,21 @@ pub enum WrappedError {
 
 pub type Result<T> = std::result::Result<T, WrappedError>;
 
+#[derive(Debug, Error)]
+pub enum WrappedSetupError {
+    #[error(transparent)]
+    Aliases(#[from] AliasError),
+
+    #[error("Failed to compile the link patterns: {0}")]
+    Links(#[from] regex::Error),
+}
+
 /// Computes Wrapped reports in the chats' time zone.
 #[derive(Debug, Clone)]
 pub struct Wrapped {
     store: WrappedStore,
     aliases: Arc<Aliases>,
+    links: LinkFinder,
     time_zone: TimeZone,
     thresholds: Thresholds,
 }
@@ -61,11 +76,16 @@ pub struct Wrapped {
 impl Wrapped {
     /// # Errors
     ///
-    /// Returns an error when the built-in driver aliases are invalid.
-    pub fn new(pool: SqlitePool, time_zone: TimeZone) -> std::result::Result<Self, AliasError> {
+    /// Returns an error when the built-in driver aliases are invalid or a
+    /// link pattern fails to compile.
+    pub fn new(
+        pool: SqlitePool,
+        time_zone: TimeZone,
+    ) -> std::result::Result<Self, WrappedSetupError> {
         Ok(Self {
             store: WrappedStore::new(pool),
             aliases: Arc::new(Aliases::builtin()?),
+            links: LinkFinder::new()?,
             time_zone,
             thresholds: Thresholds::default(),
         })
@@ -112,7 +132,20 @@ impl Wrapped {
     ) -> Result<WrappedReport> {
         let mut tally = Tally::new(season, &self.aliases, self.thresholds);
         self.store.add_messages(chat_id, season, &mut tally).await?;
-        tally.add_links(self.store.links(chat_id, season).await?);
+        for message in self.store.link_messages(chat_id, season).await? {
+            tally.add_links(
+                self.links
+                    .find(&message.text)
+                    .into_iter()
+                    .map(|link| LinkRow {
+                        sender_id: message.sender_id,
+                        platform: link.platform,
+                        key: link.key,
+                        url: link.url,
+                        created_at: message.created_at,
+                    }),
+            );
+        }
         Ok(tally.finish(chat_id.0, self.time_zone_name(), predictions))
     }
 
