@@ -519,7 +519,8 @@ mod tests {
         let media_posts = MediaPosts::new(pool.clone());
         #[cfg(feature = "bingo")]
         let bingo_store = BingoStore::new(pool.clone());
-        let chat_messages = ChatMessages::new(pool);
+        let chat_messages = ChatMessages::new(pool.clone());
+        let wrapped = assert_ok!(Wrapped::new(pool, jiff::tz::TimeZone::UTC));
         let downloader = assert_ok!(Downloader::new(CobaltConfig::default()));
         let handlers = assert_ok!(MediaHandlers::new(
             &PlatformConfig::default(),
@@ -539,6 +540,7 @@ mod tests {
             voice_lines: VoiceLines::from_env(),
             media_posts,
             chat_messages,
+            wrapped,
             #[cfg(feature = "bingo")]
             telegram_files: TelegramFiles::default(),
             #[cfg(feature = "llm-captions")]
