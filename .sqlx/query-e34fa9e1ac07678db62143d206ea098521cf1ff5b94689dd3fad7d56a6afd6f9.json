@@ -1,0 +1,230 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                message_id,\n                sender_id,\n                sender_name,\n                sender_is_bot AS \"sender_is_bot: bool\",\n                created_at,\n                kind,\n                text,\n                char_len,\n                reply_to_message_id,\n                reply_to_sender_id,\n                is_forward AS \"is_forward: bool\",\n                duration_secs,\n                file_unique_id,\n                file_id,\n                sticker_set_name,\n                sticker_emoji,\n                source,\n                edited_at\n            FROM\n                chat_messages\n            WHERE\n                chat_id = ?\n            ORDER BY\n                message_id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "message_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "message_id"
+          }
+        }
+      },
+      {
+        "name": "sender_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "sender_id"
+          }
+        }
+      },
+      {
+        "name": "sender_name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "sender_name"
+          }
+        }
+      },
+      {
+        "name": "sender_is_bot: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "sender_is_bot"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "text",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "text"
+          }
+        }
+      },
+      {
+        "name": "char_len",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "char_len"
+          }
+        }
+      },
+      {
+        "name": "reply_to_message_id",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "reply_to_message_id"
+          }
+        }
+      },
+      {
+        "name": "reply_to_sender_id",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "reply_to_sender_id"
+          }
+        }
+      },
+      {
+        "name": "is_forward: bool",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "is_forward"
+          }
+        }
+      },
+      {
+        "name": "duration_secs",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "duration_secs"
+          }
+        }
+      },
+      {
+        "name": "file_unique_id",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "file_unique_id"
+          }
+        }
+      },
+      {
+        "name": "file_id",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "file_id"
+          }
+        }
+      },
+      {
+        "name": "sticker_set_name",
+        "ordinal": 14,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "sticker_set_name"
+          }
+        }
+      },
+      {
+        "name": "sticker_emoji",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "sticker_emoji"
+          }
+        }
+      },
+      {
+        "name": "source",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "name": "edited_at",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "edited_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "e34fa9e1ac07678db62143d206ea098521cf1ff5b94689dd3fad7d56a6afd6f9"
+}

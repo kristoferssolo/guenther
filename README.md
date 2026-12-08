@@ -612,7 +612,9 @@ Inline queries search entries from `voice_lines.toml` and return cached Telegram
   and pins, is recorded in `chat_messages`: sender, time, kind, text or
   caption, reply target and its sender, album id, forward flag, durations, and
   sticker and GIF ids. Edits update the stored text. Recording failures are
-  logged and never stop link or command handling.
+  logged and never stop link or command handling. Older history from a Telegram
+  Desktop JSON export can be imported with `just import-chat data/result.json`;
+  live rows take precedence over imported rows, and opt-outs are respected.
 - Group and supergroup reactions are recorded in `message_reactions` as emoji,
   `custom:<id>` for custom emoji, or `paid` for Telegram Stars reactions.
   Telegram only sends `message_reaction` updates in chats where Guenther is an
