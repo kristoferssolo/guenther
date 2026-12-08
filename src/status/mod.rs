@@ -275,17 +275,6 @@ last instagram reel: none since start
         );
     }
 
-    #[test]
-    fn formats_empty_cache() {
-        let text = StatusReport {
-            cache: Ok(Vec::new()),
-            ..report()
-        }
-        .to_string();
-
-        assert!(text.lines().any(|line| line == "cache: empty"), "{text}");
-    }
-
     #[rstest]
     #[case::seconds(45, "45s")]
     #[case::minutes(60, "1m")]

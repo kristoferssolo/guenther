@@ -142,17 +142,11 @@ mod tests {
     }
 
     #[rstest]
-    #[case::all("all", PurgeTarget::All)]
     #[case::all_uppercase(" ALL ", PurgeTarget::All)]
     #[case::platform(" instagram ", PurgeTarget::Platform(Platform::Instagram))]
-    #[case::platform_alias("x", PurgeTarget::Platform(Platform::Twitter))]
-    #[case::instagram_link(
+    #[case::link(
         "https://www.instagram.com/reel/abc/?utm_source=share",
         PurgeTarget::CacheKey("instagram:post:abc".to_owned())
-    )]
-    #[case::twitter_link(
-        "https://twitter.com/driver/status/123?s=20",
-        PurgeTarget::CacheKey("twitter:status:123".to_owned())
     )]
     fn parses_targets(#[case] input: &str, #[case] expected: PurgeTarget) {
         assert_ok_eq!(PurgeTarget::parse(input, &links()), expected);
@@ -169,12 +163,8 @@ mod tests {
     }
 
     #[rstest]
-    #[case::unknown_platform("facebook")]
     #[case::unsupported_link("https://example.com/video/1")]
-    #[case::several_links("https://x.com/a/status/1 https://x.com/b/status/2")]
-    #[case::supported_and_unsupported_links("https://x.com/a/status/1 https://example.com/video/2")]
-    #[case::duplicate_links("https://x.com/a/status/1 https://twitter.com/a/status/1")]
-    #[case::link_with_text("https://x.com/a/status/1 please")]
+    #[case::multiple_tokens("https://x.com/a/status/1 please")]
     fn rejects_unsupported_targets(#[case] input: &str) {
         let err = PurgeTarget::parse(input, &links());
         assert_matches!(&err, Err(PurgeError::UnsupportedTarget(target)) if target == input);

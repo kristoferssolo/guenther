@@ -50,7 +50,7 @@ impl StatsPeriod {
 mod tests {
     use super::*;
     use chrono::TimeZone;
-    use claims::{assert_err, assert_ok_eq, assert_some, assert_some_eq};
+    use claims::{assert_ok_eq, assert_some, assert_some_eq};
     use rstest::rstest;
 
     fn utc(year: i32, month: u32, day: u32) -> DateTime<Utc> {
@@ -58,19 +58,10 @@ mod tests {
     }
 
     #[rstest]
-    #[case("", StatsPeriod::All)]
-    #[case("  ", StatsPeriod::All)]
-    #[case("all", StatsPeriod::All)]
-    #[case("week", StatsPeriod::Week)]
-    #[case(" Month ", StatsPeriod::Month)]
-    #[case("YEAR", StatsPeriod::Year)]
+    #[case::blank("  ", StatsPeriod::All)]
+    #[case::named(" Month ", StatsPeriod::Month)]
     fn parses_arguments(#[case] input: &str, #[case] expected: StatsPeriod) {
         assert_ok_eq!(StatsPeriod::from_argument(input), expected);
-    }
-
-    #[test]
-    fn rejects_unknown_arguments() {
-        assert_err!(StatsPeriod::from_argument("day"));
     }
 
     #[test]

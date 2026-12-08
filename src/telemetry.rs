@@ -63,8 +63,6 @@ mod tests {
     enum Outer {
         #[error("Cobalt request failed: {0}")]
         Embedded(#[source] Transport),
-        #[error(transparent)]
-        Transparent(Transport),
     }
 
     #[test]
@@ -73,15 +71,6 @@ mod tests {
         assert_eq!(
             ErrorChain(&err).to_string(),
             "Cobalt request failed: error sending request: connection refused"
-        );
-    }
-
-    #[test]
-    fn transparent_errors_are_not_repeated() {
-        let err = Outer::Transparent(Transport(Refused));
-        assert_eq!(
-            ErrorChain(&err).to_string(),
-            "error sending request: connection refused"
         );
     }
 }

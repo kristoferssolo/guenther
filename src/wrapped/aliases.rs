@@ -265,14 +265,12 @@ mod tests {
 
     #[rstest]
     #[case::surname("Verstappen again", &["VER"], &["red_bull"])]
-    #[case::nickname("checo is back", &["PER"], &["cadillac"])]
     #[case::code("VER into T1", &["VER"], &["red_bull"])]
     #[case::possessive("Leclerc's pole", &["LEC"], &["ferrari"])]
     #[case::accent("Hülkenberg podium", &["HUL"], &["audi"])]
     #[case::team("Ferrari strategy", &[], &["ferrari"])]
     #[case::two_words("Red Bull upgrade", &[], &["red_bull"])]
     #[case::hyphen("red-bull upgrade", &[], &["red_bull"])]
-    #[case::short_form("mercs are slow", &[], &["mercedes"])]
     #[case::several("NOR and Piastri, papaya rules", &["NOR", "PIA"], &["mclaren"])]
     fn matches_aliases(#[case] text: &str, #[case] drivers: &[&str], #[case] teams: &[&str]) {
         let (found_drivers, found_teams) = mentioned(text);

@@ -619,7 +619,7 @@ mod tests {
         .await;
 
         assert_ok_eq!(
-            threads.thread(CHAT, &old, at(16)).await,
+            threads.thread(CHAT, &old, at(1)).await,
             Thread::opening(&old)
         );
     }

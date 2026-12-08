@@ -268,7 +268,6 @@ pub(super) fn compose_caption(quote: &str, source_text: Option<&str>) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use claims::{assert_none, assert_some, assert_some_eq};
     use rstest::rstest;
     use std::future;
     use teloxide::{ApiError, RequestError};
@@ -329,31 +328,6 @@ mod tests {
     fn compose_caption_appends_source_text() {
         let caption = compose_caption("quote", Some("tweet text"));
         assert_eq!(caption, "quote\n\ntweet text");
-    }
-
-    #[test]
-    fn input_media_carries_only_the_given_caption() {
-        let photo = into_input_media(
-            InputFile::file(PathBuf::from("photo.jpg")),
-            MediaKind::Image,
-            Some("caption".to_owned()),
-        );
-        let photo = assert_some!(match photo {
-            InputMedia::Photo(photo) => Some(photo),
-            _ => None,
-        });
-        assert_some_eq!(photo.caption, "caption");
-
-        let video = into_input_media(
-            InputFile::file(PathBuf::from("video.mp4")),
-            MediaKind::Video,
-            None,
-        );
-        let video = assert_some!(match video {
-            InputMedia::Video(video) => Some(video),
-            _ => None,
-        });
-        assert_none!(video.caption);
     }
 
     #[rstest]

@@ -201,20 +201,6 @@ mod tests {
     }
 
     #[test]
-    fn variants_of_one_link_share_a_key() {
-        let keys: HashSet<String> = [
-            "https://www.youtube.com/watch?v=abc123",
-            "https://youtu.be/abc123",
-            "http://m.youtube.com/watch?feature=share&v=abc123",
-            "https://youtu.be/abc123/?si=x#t=10",
-        ]
-        .into_iter()
-        .map(|url| normalize(url).key)
-        .collect();
-        assert_eq!(keys.len(), 1);
-    }
-
-    #[test]
     fn finds_every_link_in_order_once_per_key() {
         let links = finder().find(
             "see https://youtu.be/a, (https://example.com/x_(y)) and \

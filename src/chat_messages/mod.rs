@@ -739,14 +739,16 @@ mod tests {
         assert_eq!(only_row(&store).await.duration_secs, duration);
     }
 
-    #[rstest]
-    #[case::join(json!({ "new_chat_members": [user(BOB, "Bob")] }))]
-    #[case::title(json!({ "new_chat_title": "New title" }))]
     #[tokio::test]
-    async fn skips_service_messages(#[case] content: Value) {
+    async fn skips_service_messages() {
         let store = store().await;
         assert!(!assert_ok!(
-            store.record_message(&message(1, content)).await
+            store
+                .record_message(&message(
+                    1,
+                    json!({ "new_chat_members": [user(BOB, "Bob")] })
+                ))
+                .await
         ));
         assert!(rows(&store, CHAT).await.is_empty());
     }

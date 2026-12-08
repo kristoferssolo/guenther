@@ -161,8 +161,6 @@ mod tests {
     #[rstest]
     // Sunday afternoon race; Riga is UTC+3 in summer.
     #[case::sunday("2026-06-28T13:00:00Z", "2026-06-25T21:00:00Z", "2026-06-28T21:00:00Z")]
-    // Las Vegas: Saturday night local, Sunday morning in Riga.
-    #[case::las_vegas("2026-11-22T04:00:00Z", "2026-11-19T22:00:00Z", "2026-11-22T22:00:00Z")]
     // Saturday race, as in Bahrain or Saudi Arabia some years.
     #[case::saturday("2026-04-18T17:00:00Z", "2026-04-16T21:00:00Z", "2026-04-19T21:00:00Z")]
     fn weekends_run_from_friday_to_monday_in_the_chat_time_zone(

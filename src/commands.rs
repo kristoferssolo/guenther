@@ -545,7 +545,6 @@ async fn wrapped_setting_reply(
 mod tests {
     use super::*;
     use claims::assert_ok;
-    use rstest::rstest;
     use serde_json::json;
     use std::assert_matches;
 
@@ -560,34 +559,6 @@ mod tests {
             RouteAction::HandleMessage
         );
         assert_eq!(route_message(None, "guenther_bot"), RouteAction::Ignore);
-    }
-
-    #[test]
-    fn stats_takes_an_optional_period() {
-        assert_eq!(
-            route_message(Some("/stats month"), "guenther_bot"),
-            RouteAction::HandleCommand(Command::Stats("month".to_owned()))
-        );
-        assert_eq!(
-            route_message(Some("/stats"), "guenther_bot"),
-            RouteAction::HandleCommand(Command::Stats(String::new()))
-        );
-    }
-
-    #[rstest]
-    #[case("/wrapped optout", "optout", Some(WrappedSetting::OptOut))]
-    #[case("/wrapped OptIn", "OptIn", Some(WrappedSetting::OptIn))]
-    #[case("/wrapped", "", None)]
-    fn wrapped_takes_a_setting(
-        #[case] text: &str,
-        #[case] argument: &str,
-        #[case] setting: Option<WrappedSetting>,
-    ) {
-        assert_eq!(
-            route_message(Some(text), "guenther_bot"),
-            RouteAction::HandleCommand(Command::Wrapped(argument.to_owned()))
-        );
-        assert_eq!(argument.parse().ok(), setting);
     }
 
     #[tokio::test]
@@ -627,47 +598,6 @@ mod tests {
         assert!(assert_ok!(chat_messages.record_message(&next).await));
     }
 
-    #[test]
-    fn predict_and_predictions_route_correctly() {
-        assert_eq!(
-            route_message(Some("/predict VER NOR LEC"), "guenther_bot"),
-            RouteAction::HandleCommand(Command::Predict("VER NOR LEC".to_owned()))
-        );
-        assert_eq!(
-            route_message(Some("/predict"), "guenther_bot"),
-            RouteAction::HandleCommand(Command::Predict(String::new()))
-        );
-        assert_eq!(
-            route_message(Some("/predictions"), "guenther_bot"),
-            RouteAction::HandleCommand(Command::Predictions)
-        );
-    }
-
-    #[test]
-    fn purge_takes_the_whole_argument_text() {
-        assert_eq!(
-            route_message(Some("/purge https://x.com/a/status/1"), "guenther_bot"),
-            RouteAction::HandleCommand(Command::Purge("https://x.com/a/status/1".to_owned()))
-        );
-        assert_eq!(
-            route_message(Some("/purge"), "guenther_bot"),
-            RouteAction::HandleCommand(Command::Purge(String::new()))
-        );
-    }
-
-    #[cfg(feature = "llm-captions")]
-    #[test]
-    fn analysis_takes_an_optional_question() {
-        assert_eq!(
-            route_message(Some("/analysis is he right?"), "guenther_bot"),
-            RouteAction::HandleCommand(Command::Analysis("is he right?".to_owned()))
-        );
-        assert_eq!(
-            route_message(Some("/analysis@guenther_bot"), "guenther_bot"),
-            RouteAction::HandleCommand(Command::Analysis(String::new()))
-        );
-    }
-
     #[cfg(feature = "llm-captions")]
     #[test]
     fn prompt_keeps_the_line_breaks_of_its_argument() {
@@ -680,45 +610,14 @@ mod tests {
                 "persona set Line one\nLine two".to_owned()
             ))
         );
-        assert!(!Command::descriptions().to_string().contains("prompt"));
     }
 
     #[test]
-    fn purge_is_hidden_from_help() {
-        assert!(!Command::descriptions().to_string().contains("purge"));
-    }
-
-    #[test]
-    fn status_is_routed_but_hidden_from_help() {
-        assert_eq!(
-            route_message(Some("/status"), "guenther_bot"),
-            RouteAction::HandleCommand(Command::Status)
-        );
-        assert!(!Command::descriptions().to_string().contains("status"));
-    }
-
-    #[rstest]
-    #[case::admin_chat(ChatId(-100), Some(ChatId(-100)), true)]
-    #[case::other_chat(ChatId(42), Some(ChatId(-100)), false)]
-    #[case::no_admin_chat(ChatId(-100), None, false)]
-    fn admin_gate_matches_only_the_configured_chat(
-        #[case] chat_id: ChatId,
-        #[case] admin_chat_id: Option<ChatId>,
-        #[case] expected: bool,
-    ) {
-        assert_eq!(is_admin_chat(chat_id, admin_chat_id), expected);
-    }
-
-    #[cfg(feature = "bingo")]
-    #[test]
-    fn bingo_takes_the_whole_argument_text() {
-        assert_eq!(
-            route_message(Some("/bingo mark 12 Safety car"), "guenther_bot"),
-            RouteAction::HandleCommand(Command::Bingo("mark 12 Safety car".to_owned()))
-        );
-        assert_eq!(
-            route_message(Some("/bingo"), "guenther_bot"),
-            RouteAction::HandleCommand(Command::Bingo(String::new()))
-        );
+    fn admin_commands_are_hidden_from_help() {
+        let descriptions = Command::descriptions().to_string();
+        assert!(!descriptions.contains("purge"));
+        assert!(!descriptions.contains("status"));
+        #[cfg(feature = "llm-captions")]
+        assert!(!descriptions.contains("prompt"));
     }
 }

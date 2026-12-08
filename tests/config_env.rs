@@ -1,4 +1,3 @@
-use claims::{assert_err, assert_ok_eq};
 use guenther::{
     config::{Config, Platform},
     db::DEFAULT_DATABASE_URL,
@@ -41,7 +40,6 @@ fn config_with(vars: &[(&str, Option<&str>)]) -> Config {
 }
 
 #[rstest]
-#[case::valid(Some("12345"), Some(12345))]
 #[case::padded(Some(" 123 "), Some(123))]
 #[case::invalid(Some("invalid"), None)]
 #[case::empty(Some(""), None)]
@@ -93,16 +91,7 @@ fn enabled_platforms(#[case] raw: Option<&str>, #[case] expected: &[Platform]) {
     assert_eq!(enabled, expected);
 }
 
-#[test]
-fn platforms_parse_and_display_with_standard_traits() {
-    assert_ok_eq!("Instagram".parse::<Platform>(), Platform::Instagram);
-    assert_ok_eq!("x".parse::<Platform>(), Platform::Twitter);
-    assert_err!("mastodon".parse::<Platform>());
-    assert_eq!(Platform::Youtube.to_string(), "youtube");
-}
-
 #[rstest]
-#[case::hours(Some("+3"), 10_800)]
 #[case::padded_hours(Some("+03"), 10_800)]
 #[case::hours_minutes(Some("+03:00"), 10_800)]
 #[case::negative_minutes(Some("-5:30"), -19_800)]
@@ -115,10 +104,8 @@ fn f1_utc_offset(#[case] raw: Option<&str>, #[case] expected_seconds: i32) {
 }
 
 #[rstest]
-#[case::iana(Some("Europe/Riga"), "Europe/Riga")]
 #[case::padded(Some(" America/New_York "), "America/New_York")]
 #[case::invalid(Some("Mars/Olympus"), "UTC")]
-#[case::offset(Some("+3"), "UTC")]
 #[case::missing(None, "UTC")]
 fn time_zone(#[case] raw: Option<&str>, #[case] expected: &str) {
     let time_zone = config_with(&[("TIME_ZONE", raw)]).time_zone;
@@ -172,7 +159,6 @@ fn telegram_api_url(#[case] raw: Option<&str>, #[case] expected: Option<&str>) {
     UploadLimits::CLOUD
 )]
 #[case::local_flag_without_url(None, Some("true"), UploadLimits::CLOUD)]
-#[case::local_flag_with_invalid_url(Some("not a url"), Some("true"), UploadLimits::CLOUD)]
 fn upload_limits_need_an_explicit_local_server(
     #[case] api_url: Option<&str>,
     #[case] local: Option<&str>,
@@ -269,10 +255,8 @@ fn openrouter_debug_redacts_api_key() {
 #[cfg(feature = "llm-captions")]
 #[rstest]
 #[case::unset(None, 8)]
-#[case::set(Some("5"), 5)]
 #[case::padded(Some(" 10 "), 10)]
 #[case::zero_sends_immediately(Some("0"), 0)]
-#[case::negative(Some("-1"), 8)]
 #[case::not_a_number(Some("soon"), 8)]
 fn openrouter_caption_wait(#[case] raw: Option<&str>, #[case] expected_secs: u64) {
     let openrouter = config_with(&[

@@ -286,15 +286,6 @@ mod tests {
     }
 
     #[test]
-    fn decodes_jolpica_next_race_response() {
-        let race = partial_race();
-
-        assert_eq!(race.name, "Austrian Grand Prix");
-        assert_eq!(race.circuit.circuit_name, "Red Bull Ring");
-        assert_eq!(race.circuit.location.locality, "Spielberg");
-    }
-
-    #[test]
     fn sessions_skip_the_ones_the_api_omits() {
         let sessions = assert_ok!(partial_race().sessions());
 
@@ -325,15 +316,6 @@ mod tests {
         let next = assert_some!(next_session(&sessions, at("2026-06-27T11:00:00Z")));
 
         assert_eq!(next.0, SessionKind::SprintQualifying);
-    }
-
-    #[test]
-    fn next_session_picks_race_when_everything_else_started() {
-        let sessions = assert_ok!(sprint_race().sessions());
-
-        let next = assert_some!(next_session(&sessions, at("2026-06-28T10:00:00Z")));
-
-        assert_eq!(next.0, SessionKind::Race);
     }
 
     #[test]

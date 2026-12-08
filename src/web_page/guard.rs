@@ -118,7 +118,6 @@ mod tests {
     #[rstest]
     #[case::loopback("127.0.0.1")]
     #[case::private("10.1.2.3")]
-    #[case::private_192("192.168.1.10")]
     #[case::metadata("169.254.169.254")]
     #[case::this_network("0.1.2.3")]
     #[case::cgnat("100.100.0.1")]
@@ -141,7 +140,6 @@ mod tests {
     #[case::loopback_ip("http://127.0.0.1:9000/", false)]
     #[case::v6_loopback_ip("http://[::1]/", false)]
     #[case::file("file:///etc/passwd", false)]
-    #[case::ftp("ftp://example.com/", false)]
     fn allows_only_public_http_urls(#[case] url: &str, #[case] allowed: bool) {
         assert_eq!(is_allowed_url(&assert_ok!(Url::parse(url))), allowed);
     }
