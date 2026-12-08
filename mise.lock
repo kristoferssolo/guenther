@@ -24,15 +24,15 @@ version = "3.26.0"
 backend = "cargo:bacon"
 specifiers = ["3.26.0"]
 
-[[tools."cargo:https://github.com/kristoferssolo/sqlx-inline-fmt"]]
-version = "rev:49017c8a8a2111aaf1ce63365840c30f41afb7cd"
-backend = "cargo:https://github.com/kristoferssolo/sqlx-inline-fmt"
-specifiers = ["rev:49017c8a8a2111aaf1ce63365840c30f41afb7cd"]
-
 [[tools."cargo:sleek"]]
 version = "0.5.0"
 backend = "cargo:sleek"
 specifiers = ["0.5.0"]
+
+[[tools."cargo:sqrub"]]
+version = "0.2.0"
+backend = "cargo:sqrub"
+specifiers = ["0.2.0"]
 
 [[tools."cargo:sqlx-cli"]]
 version = "0.9.1"
