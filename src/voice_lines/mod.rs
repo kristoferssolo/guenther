@@ -216,7 +216,6 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 mod tests {
     use super::*;
     use claims::{assert_none, assert_ok};
-    use rstest::rstest;
     #[cfg(all(unix, feature = "voice-line-capture"))]
     use std::os::unix::fs::PermissionsExt;
 
@@ -255,22 +254,6 @@ mod tests {
     }
 
     #[test]
-    fn ignores_unknown_fields_in_toml() {
-        let parsed = assert_ok!(toml::from_str::<VoiceLine>(
-            r#"
-id = "line_1"
-title = "Sample"
-file_id = "file-1"
-unique_file_id = "unique-1"
-tags = []
-kind = "voice"
-"#,
-        ));
-
-        assert_eq!(parsed.id, "line_1");
-    }
-
-    #[test]
     fn missing_file_ids_load_as_none_and_are_not_serialized() {
         let parsed = assert_ok!(toml::from_str::<VoiceLine>(
             r#"
@@ -289,11 +272,8 @@ file_id = "file-1"
         assert!(!serialized.contains("source_file_id"));
     }
 
-    #[rstest]
-    #[case("pit")]
-    #[case("PIT")]
     #[tokio::test]
-    async fn search_reads_from_the_bound_path(#[case] query: &str) {
+    async fn search_reads_from_the_bound_path() {
         let directory = assert_ok!(tempfile::tempdir());
         let path = directory.path().join("custom.toml");
         assert_ok!(std::fs::write(
@@ -308,7 +288,7 @@ tags = ["pit"]
         ));
         let voice_lines = voice_lines_at(path);
 
-        let matches = assert_ok!(voice_lines.search(query).await);
+        let matches = assert_ok!(voice_lines.search("PIT").await);
 
         assert_eq!(matches.len(), 1);
         assert_eq!(

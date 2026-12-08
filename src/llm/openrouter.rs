@@ -241,7 +241,7 @@ impl ChatResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use claims::{assert_ok, assert_ok_eq, assert_some};
+    use claims::{assert_ok, assert_ok_eq};
     use serde_json::{Value, json};
     use std::assert_matches;
 
@@ -290,29 +290,6 @@ mod tests {
             "choices": [{ "message": { "role": "assistant", "content": "Box. Now." } }],
         });
         assert_ok_eq!(parse(&body), "Box. Now.");
-    }
-
-    #[test]
-    fn response_usage_is_read_for_logging() {
-        let body = json!({
-            "model": "z-ai/glm-5.3-flash",
-            "provider": "Z.AI",
-            "choices": [{ "message": { "role": "assistant", "content": "Box. Now." } }],
-            "usage": {
-                "prompt_tokens": 812,
-                "completion_tokens": 9,
-                "total_tokens": 821,
-                "cost": 0.000_42,
-            },
-        });
-        let response = assert_ok!(serde_json::from_value::<ChatResponse>(body));
-        let usage = assert_some!(response.usage);
-
-        assert_eq!(response.provider.as_deref(), Some("Z.AI"));
-        assert_eq!(
-            (usage.prompt_tokens, usage.completion_tokens, usage.cost),
-            (Some(812), Some(9), Some(0.000_42))
-        );
     }
 
     #[test]

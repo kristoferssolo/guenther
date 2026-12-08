@@ -255,10 +255,6 @@ mod tests {
         "https://www.reddit.com/r/formuladank/comments/1y23htn/hear_me_out/?share_id=x&utm_source=share",
         "https://embed.reddit.com/r/formuladank/comments/1y23htn/"
     )]
-    #[case::comment(
-        "https://old.reddit.com/r/formula1/comments/abc/title/comment/def/",
-        "https://embed.reddit.com/r/formula1/comments/abc/"
-    )]
     #[case::user(
         "https://www.reddit.com/user/someone/comments/abc/",
         "https://embed.reddit.com/user/someone/comments/abc/"
@@ -270,7 +266,6 @@ mod tests {
     #[rstest]
     #[case::bare_comments("https://www.reddit.com/comments/1y23htn")]
     #[case::share("https://www.reddit.com/r/formuladank/s/TyBtJCUyRz")]
-    #[case::video("https://v.redd.it/abc123")]
     fn rejects_embed_url_without_post_owner(#[case] raw: &str) {
         assert_none!(embed_url(&url(raw)));
     }

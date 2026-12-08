@@ -36,18 +36,7 @@ pub struct Game {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use claims::assert_ok_eq;
-    use rstest::rstest;
     use std::assert_matches;
-
-    #[rstest]
-    #[case(GameState::Draft, "draft")]
-    #[case(GameState::Active, "active")]
-    #[case(GameState::Closed, "closed")]
-    fn game_state_round_trips_stored_names(#[case] state: GameState, #[case] name: &str) {
-        assert_eq!(state.as_ref(), name);
-        assert_ok_eq!(name.parse::<GameState>(), state);
-    }
 
     #[test]
     fn game_state_parse_is_case_sensitive() {

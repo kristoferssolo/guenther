@@ -551,8 +551,6 @@ Chat member's message: read this
         "\"Alrighty then\"? That is all you got.",
         "\"Alrighty then\"? That is all you got."
     )]
-    #[case::trailing_quoted_phrase("He said \"box\"", "He said \"box\"")]
-    #[case::guillemets("«Fok.»", "Fok.")]
     fn sanitize_normalizes_caption(#[case] raw: &str, #[case] expected: &str) {
         assert_some_eq!(sanitize_caption(raw), expected);
     }

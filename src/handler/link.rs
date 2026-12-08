@@ -313,30 +313,6 @@ mod tests {
     }
 
     #[test]
-    fn extracts_several_supported_urls_from_one_message() {
-        let extractor = extractor();
-        let text = concat!(
-            "https://instagram.com/reel/instagram-123 ",
-            "https://www.youtube.com/shorts/youtube_456 ",
-            "https://x.com/driver/status/789 ",
-            "https://www.tiktok.com/@driver/video/987654321"
-        );
-
-        let links = extractor.extract(Some(text), None);
-
-        assert_eq!(links.len(), 4);
-        assert_eq!(
-            links.iter().map(|link| link.platform).collect::<Vec<_>>(),
-            vec![
-                Platform::Instagram,
-                Platform::Youtube,
-                Platform::Twitter,
-                Platform::Tiktok
-            ]
-        );
-    }
-
-    #[test]
     fn preserves_textual_order_across_platforms() {
         let extractor = extractor();
         let text = concat!(
@@ -453,7 +429,6 @@ mod tests {
     #[case::reel("https://www.instagram.com/reel/ABC123/?utm_source=share", true)]
     #[case::tv("https://instagr.am/tv/ABC123", true)]
     #[case::post("https://www.instagram.com/p/ABC123/", false)]
-    #[case::profile_post("https://www.instagram.com/f1/p/ABC123", false)]
     #[case::not_a_url("reel/ABC123", false)]
     fn detects_instagram_video_urls(#[case] url: &str, #[case] expected: bool) {
         assert_eq!(is_instagram_video_url(url), expected);

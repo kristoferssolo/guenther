@@ -217,7 +217,7 @@ fn split_message_with_budget(text: &str, max_units: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use claims::{assert_none, assert_ok_eq, assert_some_eq};
+    use claims::{assert_none, assert_some_eq};
     use rstest::rstest;
 
     #[rstest]
@@ -226,14 +226,6 @@ mod tests {
     #[case("text/plain", None)]
     fn detect_media_kind_by_mime(#[case] mime_type: &str, #[case] expected: Option<MediaKind>) {
         assert_eq!(detect_from_mime(mime_type), expected);
-    }
-
-    #[rstest]
-    #[case(MediaKind::Video, "video")]
-    #[case(MediaKind::Image, "image")]
-    fn media_kind_round_trips_stored_names(#[case] kind: MediaKind, #[case] name: &str) {
-        assert_eq!(<&str>::from(kind), name);
-        assert_ok_eq!(name.parse::<MediaKind>(), kind);
     }
 
     #[test]

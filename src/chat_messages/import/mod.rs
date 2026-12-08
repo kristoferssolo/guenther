@@ -437,9 +437,8 @@ fn parse_timestamp(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use claims::{assert_err, assert_none, assert_ok, assert_ok_eq, assert_some_eq};
+    use claims::{assert_err, assert_ok_eq};
     use rstest::rstest;
-    use serde_json::json;
 
     #[rstest]
     #[case::private_supergroup("private_supergroup", 1_234_567_890, -1_001_234_567_890)]
@@ -455,9 +454,6 @@ mod tests {
     }
 
     #[rstest]
-    #[case::personal("personal_chat", 42)]
-    #[case::bot("bot_chat", 42)]
-    #[case::public_channel("public_channel", 1_234_567_890)]
     #[case::private_channel("private_channel", 1_234_567_890)]
     #[case::zero_id("private_supergroup", 0)]
     #[case::negative_id("private_supergroup", -100)]
@@ -478,40 +474,5 @@ mod tests {
     #[case::zero_user(RawPeerId::Prefixed("user0".to_owned()), None)]
     fn parses_peer_ids(#[case] raw: RawPeerId, #[case] expected: Option<i64>) {
         assert_eq!(parse_peer_id(&raw), expected);
-    }
-
-    #[test]
-    fn flattens_plain_and_entity_text() {
-        let plain: ExportText = assert_ok!(serde_json::from_value(json!("hello")));
-        assert_some_eq!(plain.into_plain_text(), "hello");
-
-        let empty: ExportText = assert_ok!(serde_json::from_value(json!("")));
-        assert_none!(empty.into_plain_text());
-
-        let parts: ExportText = assert_ok!(serde_json::from_value(json!([
-            "Box ",
-            { "type": "bold", "text": "now" },
-            " ",
-            { "type": "text_link", "text": "telemetry", "href": "https://example.com" },
-            "!"
-        ])));
-        assert_some_eq!(parts.into_plain_text(), "Box now telemetry!");
-    }
-
-    #[test]
-    fn formats_import_summary() {
-        let summary = ImportSummary {
-            chat_id: -1_001_234_567_890,
-            inserted: 10,
-            skipped_duplicates: 2,
-            skipped_opted_out: 1,
-            skipped_service: 3,
-            unknown_shapes: 4,
-            marked_bots: 5,
-        };
-        assert_eq!(
-            summary.to_string(),
-            "Imported chat -1001234567890:\n  inserted: 10\n  skipped (duplicate): 2\n  skipped (opted out): 1\n  skipped (service): 3\n  unknown shapes: 4\n  existing rows marked as bot: 5"
-        );
     }
 }

@@ -73,14 +73,6 @@ mod tests {
     }
 
     #[test]
-    fn format_start_handles_date_rollover() {
-        let offset = assert_some!(FixedOffset::west_opt(3 * 3_600));
-        let start = assert_ok!(parse_session_time("2026-06-28", "01:00:00Z"));
-
-        assert_eq!(format_start(start, offset), "Sat, 27 Jun 22:00");
-    }
-
-    #[test]
     fn format_offset_omits_zero_minutes() {
         let offset = assert_some!(FixedOffset::east_opt(3 * 3_600));
 

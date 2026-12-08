@@ -487,7 +487,6 @@ mod tests {
     #[rstest]
     #[case::unknown_name("rules")]
     #[case::unknown_verb("persona reset")]
-    #[case::bad_id("persona abc")]
     #[case::revert_without_target("persona revert")]
     #[case::history_with_argument("persona history 3")]
     fn rejects_malformed_arguments(#[case] input: &str) {

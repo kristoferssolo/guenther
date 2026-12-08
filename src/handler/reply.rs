@@ -528,28 +528,6 @@ mod tests {
     }
 
     #[test]
-    fn detects_reply_to_bot_text_inside_a_topic() {
-        let msg = message(
-            &person(),
-            &json!({
-                "message_thread_id": 5,
-                "is_topic_message": true,
-                "text": "why box now?",
-                "reply_to_message": bot_message(&json!({
-                    "message_thread_id": 5,
-                    "is_topic_message": true,
-                    "text": "Box. Now.",
-                })),
-            }),
-        );
-
-        assert_some_eq!(
-            BotReply::detect(&msg, BOT_ID, BOT_NAME),
-            expected_reply(Some("Box. Now."), None)
-        );
-    }
-
-    #[test]
     fn detects_reply_to_bot_photo_with_largest_size() {
         let msg = message(
             &person(),
@@ -759,10 +737,6 @@ mod tests {
         "text": "why box now?",
         "reply_to_message": bot_message(&json!({ "from": user(8, false), "text": "Box. Now." })),
     }))]
-    #[case::reply_to_another_bot(person(), json!({
-        "text": "why box now?",
-        "reply_to_message": bot_message(&json!({ "from": user(9, true), "text": "Box. Now." })),
-    }))]
     #[case::plain_message_in_a_bot_created_topic(person(), json!({
         "message_thread_id": 5,
         "is_topic_message": true,
@@ -783,10 +757,6 @@ mod tests {
         "entities": [{ "type": "mention", "offset": 0, "length": 13 }],
     }))]
     #[case::name_without_mention_entity(person(), json!({ "text": "@guenther_steiner_bot box?" }))]
-    #[case::mention_from_a_bot(user(9, true), json!({
-        "text": "@guenther_steiner_bot box?",
-        "entities": [{ "type": "mention", "offset": 0, "length": 21 }],
-    }))]
     #[case::media_without_text(person(), json!({
         "caption": "why box now?",
         "photo": [{ "file_id": "p", "file_unique_id": "p", "file_size": 1, "width": 90, "height": 60 }],

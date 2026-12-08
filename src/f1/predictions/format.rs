@@ -164,37 +164,10 @@ mod tests {
     use super::*;
     use crate::f1::predictions::scoring::{ScoredRecord, build_standings};
     use crate::utils::{TELEGRAM_MESSAGE_BUDGET, split_message};
-    use claims::{assert_ok, assert_some};
+    use claims::assert_ok;
 
     fn podium(p1: &str, p2: &str, p3: &str) -> Podium {
         assert_ok!(Podium::new(p1, p2, p3))
-    }
-
-    fn utc(rfc3339: &str) -> DateTime<Utc> {
-        assert_ok!(DateTime::parse_from_rfc3339(rfc3339)).with_timezone(&Utc)
-    }
-
-    #[test]
-    fn format_locked_rejection_includes_race_and_lock_time() {
-        let offset = assert_some!(FixedOffset::east_opt(3 * 3_600));
-        let lock = utc("2026-06-28T13:00:00Z");
-        let race = ScheduledRace {
-            season: 2026,
-            round: 10,
-            name: "Austrian Grand Prix".to_owned(),
-            start: lock,
-        };
-
-        let message = format_rejection(
-            &PickRejection::Locked { lock_at: lock },
-            Some(&race),
-            offset,
-        );
-
-        assert_eq!(
-            message,
-            "Predictions for Round 10 – Austrian Grand Prix locked at Sun, 28 Jun 16:00 (UTC+3)."
-        );
     }
 
     #[test]

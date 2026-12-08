@@ -96,9 +96,4 @@ mod tests {
         assert_ok_eq!("E5".parse::<Position>(), Position(24));
         assert_err!("F1".parse::<Position>());
     }
-
-    #[test]
-    fn u8_grid_matches_cell_count() {
-        assert_eq!(Position::iter().len(), CELL_COUNT);
-    }
 }

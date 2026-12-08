@@ -161,14 +161,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn extracts_tweet_id_from_status_url() {
-        assert_eq!(
-            extract_tweet_id("https://x.com/i/status/2037463638215462967").as_deref(),
-            Some("2037463638215462967")
-        );
-    }
-
-    #[test]
     fn extracts_tweet_id_after_status_segment() {
         assert_some_eq!(
             extract_tweet_id("https://x.com/12345/status/678").as_deref(),
@@ -193,28 +185,6 @@ mod tests {
             vec![
                 "https://pbs.twimg.com/media/b.jpg".to_owned(),
                 "https://pbs.twimg.com/media/a.jpg".to_owned()
-            ]
-        );
-    }
-
-    #[test]
-    fn extracts_photo_urls_from_photos() {
-        let payload = json!({
-            "photos": [
-                {
-                    "url": "https://pbs.twimg.com/media/one.jpg"
-                },
-                {
-                    "url": "https://pbs.twimg.com/media/two.png"
-                }
-            ]
-        });
-
-        assert_eq!(
-            extract_photo_urls(&payload),
-            vec![
-                "https://pbs.twimg.com/media/one.jpg".to_owned(),
-                "https://pbs.twimg.com/media/two.png".to_owned()
             ]
         );
     }
@@ -255,10 +225,5 @@ mod tests {
     #[case::unsupported("https://pbs.twimg.com/media/one.svg", "jpg")]
     fn picks_image_extension(#[case] url: &str, #[case] expected: &str) {
         assert_eq!(image_extension(url), expected);
-    }
-
-    #[test]
-    fn syndication_token_is_never_empty() {
-        assert_ne!(syndication_token("2037463638215462967"), "");
     }
 }

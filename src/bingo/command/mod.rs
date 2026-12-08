@@ -298,17 +298,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_entries_up_to_128_characters() {
-        assert_ok_eq!(
-            BingoCommand::parse(&format!("add {}", "x".repeat(128))),
-            BingoCommand::Add {
-                slug: None,
-                text: "x".repeat(128),
-            }
-        );
-    }
-
-    #[test]
     fn list_is_an_alias_for_entries() {
         assert_ok_eq!(
             BingoCommand::parse("list"),

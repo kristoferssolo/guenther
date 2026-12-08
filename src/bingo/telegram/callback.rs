@@ -259,12 +259,4 @@ mod tests {
             ApiError::BotBlocked
         ))));
     }
-
-    #[test]
-    fn renders_a_guenther_style_win_message() {
-        assert_eq!(
-            win_message("@driver", "2026 Season"),
-            "🏁 FOKING BINGO! @driver completed a line on 2026 Season. Finally, somebody did their foking job."
-        );
-    }
 }

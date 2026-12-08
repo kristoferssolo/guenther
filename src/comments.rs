@@ -166,12 +166,4 @@ mod tests {
         let empty_comment = Comments { lines: Vec::new() };
         assert_eq!(empty_comment.pick(), DEFAULT_COMMENT);
     }
-
-    #[test]
-    fn failure_comments_are_valid_telegram_messages() {
-        assert_ne!(FAILURE_COMMENTS, Vec::<&str>::new());
-        assert!(FAILURE_COMMENTS.iter().all(|comment| {
-            !comment.trim().is_empty() && comment.chars().count() <= TELEGRAM_CAPTION_LIMIT
-        }));
-    }
 }

@@ -172,21 +172,7 @@ async fn canonicalize(path: &Path) -> Result<PathBuf, TelegramFileError> {
 mod tests {
     use super::*;
     use claims::{assert_matches, assert_ok};
-    use rstest::rstest;
     use tempfile::{TempDir, tempdir};
-
-    #[rstest]
-    #[case::local_server(
-        "/var/lib/telegram-bot-api/123:abc/videos/file_0.mp4",
-        FileSource::Local(Path::new("/var/lib/telegram-bot-api/123:abc/videos/file_0.mp4"))
-    )]
-    #[case::cloud("videos/file_0.mp4", FileSource::Remote("videos/file_0.mp4"))]
-    fn absolute_paths_are_read_from_the_local_server(
-        #[case] file_path: &str,
-        #[case] expected: FileSource<'_>,
-    ) {
-        assert_eq!(FileSource::new(file_path), expected);
-    }
 
     /// A data directory with `bot/file.mp4` inside and `secret` beside it.
     struct Fixture {

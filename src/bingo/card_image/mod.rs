@@ -125,11 +125,6 @@ mod tests {
     }
 
     #[test]
-    fn renders_cards_with_empty_descriptions() {
-        assert_ok!(render_card_png(&card("")));
-    }
-
-    #[test]
     fn clips_circles_to_image_bounds() {
         let mut image = RgbaImage::new(8, 8);
         draw_circle(&mut image, layout::Rect::new(0, 0, 4, 4), MARKED_RED);

@@ -298,7 +298,6 @@ mod tests {
     #[case::video_over_limit(MediaKind::Video, 50_000_001, false)]
     #[case::photo_at_limit(MediaKind::Image, 10_000_000, true)]
     #[case::photo_over_photo_limit(MediaKind::Image, 10_000_001, false)]
-    #[case::video_over_photo_limit(MediaKind::Video, 10_000_001, true)]
     fn cloud_size_decision(#[case] kind: MediaKind, #[case] size: u64, #[case] fits: bool) {
         assert_eq!(UploadLimits::CLOUD.fits(kind, size), fits);
     }

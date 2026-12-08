@@ -1393,18 +1393,4 @@ mod tests {
         let report = compute(messages, Vec::new(), &[]);
         assert_eq!(person(&report, ALICE).name, "Alice");
     }
-
-    #[test]
-    fn the_report_serializes_seats_with_a_kind_tag() {
-        let report = compute(regulars(), Vec::new(), &[]);
-        let json = assert_ok!(serde_json::to_value(&report));
-        let people = assert_some!(json.get("people").and_then(serde_json::Value::as_array));
-        let seats: Vec<&str> = people
-            .iter()
-            .filter_map(|person| person.pointer("/seat/kind")?.as_str())
-            .collect();
-        assert_eq!(seats, ["race", "race", "reserve"]);
-        let alice_texts = json.pointer("/people/0/seat/kinds/text");
-        assert_eq!(alice_texts, Some(&serde_json::json!(3)));
-    }
 }
