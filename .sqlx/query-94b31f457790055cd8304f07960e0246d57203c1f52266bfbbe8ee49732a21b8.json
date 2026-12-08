@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                chat_id\n            FROM\n                chat_messages\n            WHERE\n                created_at >= ?1\n                AND created_at < ?2\n            GROUP BY\n                chat_id\n            ORDER BY\n                COUNT(*) DESC,\n                chat_id\n            LIMIT\n                1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "chat_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "chat_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "94b31f457790055cd8304f07960e0246d57203c1f52266bfbbe8ee49732a21b8"
+}

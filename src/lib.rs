@@ -26,3 +26,4 @@ pub mod utils;
 pub mod voice_lines;
 #[cfg(feature = "llm-captions")]
 pub mod web_page;
+pub mod wrapped;

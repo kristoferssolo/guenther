@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                p.sender_id,\n                p.platform,\n                p.cache_key,\n                p.url,\n                p.created_at\n            FROM\n                media_posts AS p\n            WHERE\n                p.chat_id = ?1\n                AND p.created_at < ?2\n                AND p.sender_id > 0\n                AND NOT EXISTS (\n                    SELECT\n                        1\n                    FROM\n                        chat_message_optouts AS o\n                    WHERE\n                        o.chat_id = p.chat_id\n                        AND o.user_id = p.sender_id\n                        AND (\n                            o.recorded_since IS NULL\n                            OR p.created_at < o.recorded_since\n                            OR (\n                                p.created_at = o.recorded_since\n                                AND p.message_id < o.recorded_from_message_id\n                            )\n                        )\n                )\n            ORDER BY\n                p.id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "sender_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_posts",
+            "name": "sender_id"
+          }
+        }
+      },
+      {
+        "name": "platform",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_posts",
+            "name": "platform"
+          }
+        }
+      },
+      {
+        "name": "cache_key",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_posts",
+            "name": "cache_key"
+          }
+        }
+      },
+      {
+        "name": "url",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_posts",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_posts",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9d3e9f0a790419b6ef9495a936c4d73b9dce5b4def40f2abc04830686e08fee1"
+}

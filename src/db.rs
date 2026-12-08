@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use sqlx::{
     SqlitePool,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
@@ -7,6 +7,8 @@ use std::{path::Path, str::FromStr, time::Duration};
 use thiserror::Error;
 
 pub const DEFAULT_DATABASE_URL: &str = "sqlite://data/bingo.sqlite3";
+
+const TIMESTAMP_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -54,7 +56,14 @@ pub async fn connect(database_url: &str) -> Result<SqlitePool> {
 /// Format `time` like SQLite's `CURRENT_TIMESTAMP`, so text comparisons of
 /// stored timestamps order by time.
 pub fn timestamp(time: DateTime<Utc>) -> String {
-    time.format("%Y-%m-%d %H:%M:%S").to_string()
+    time.format(TIMESTAMP_FORMAT).to_string()
+}
+
+/// Parse a timestamp stored by [`timestamp`], or `None` when it is malformed.
+pub fn parse_timestamp(stored: &str) -> Option<DateTime<Utc>> {
+    NaiveDateTime::parse_from_str(stored, TIMESTAMP_FORMAT)
+        .ok()
+        .map(|time| time.and_utc())
 }
 
 async fn create_database_parent(database_url: &str) -> Result<()> {
