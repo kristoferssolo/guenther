@@ -418,6 +418,10 @@ async fn wrapped_setting_reply(
     if !is_recorded_chat(&message.chat) {
         return "Wrapped only records group chats.";
     }
+    // A forward carries the forwarder as `from`, who did not send the command.
+    if message.forward_origin().is_some() {
+        return "Send /wrapped yourself instead of forwarding it.";
+    }
     // Anonymous admins and channels send with a placeholder `from` user.
     let Some(user) = message
         .from
@@ -447,7 +451,9 @@ async fn wrapped_setting_reply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use claims::assert_ok;
     use rstest::rstest;
+    use serde_json::json;
     use std::assert_matches;
 
     #[test]
@@ -489,6 +495,43 @@ mod tests {
             RouteAction::HandleCommand(Command::Wrapped(argument.to_owned()))
         );
         assert_eq!(argument.parse().ok(), setting);
+    }
+
+    #[tokio::test]
+    async fn forwarded_wrapped_commands_change_nothing() {
+        let chat_messages =
+            ChatMessages::new(assert_ok!(crate::db::connect("sqlite::memory:").await));
+        let message = |message_id: i32, content: serde_json::Value| -> Message {
+            let mut value = json!({
+                "message_id": message_id,
+                "date": 1_763_035_200,
+                "chat": { "id": -100, "type": "supergroup", "title": "Group" },
+                "from": { "id": 7, "is_bot": false, "first_name": "Alice" },
+            });
+            if let (Some(base), serde_json::Value::Object(content)) =
+                (value.as_object_mut(), content)
+            {
+                base.extend(content);
+            }
+            assert_ok!(serde_json::from_value(value))
+        };
+        let forwarded = message(
+            1,
+            json!({
+                "text": "/wrapped optout",
+                "forward_origin": {
+                    "type": "user",
+                    "date": 1_763_035_100,
+                    "sender_user": { "id": 7, "is_bot": false, "first_name": "Alice" },
+                },
+            }),
+        );
+
+        let reply = wrapped_setting_reply(&forwarded, &chat_messages, "optout").await;
+
+        assert_eq!(reply, "Send /wrapped yourself instead of forwarding it.");
+        let next = message(2, json!({ "text": "still here" }));
+        assert!(assert_ok!(chat_messages.record_message(&next).await));
     }
 
     #[test]
