@@ -42,7 +42,7 @@ run-capture:
     cargo run --no-default-features --features voice-line-capture --release
 
 # sleek reads stdin when invoked without arguments
-sqlx_fmt := 'sqlx-inline-fmt --quiet --min-hashes 1 --formatter "sh -c sleek --" src tests'
+sqlx_fmt := 'sqrub --quiet --min-hashes 1 --formatter sleek src tests'
 
 # The second SQL pass restores indentation after rustfmt.
 # Format Rust and inline SQL; if SQL changes, run `just prepare` and commit .sqlx
