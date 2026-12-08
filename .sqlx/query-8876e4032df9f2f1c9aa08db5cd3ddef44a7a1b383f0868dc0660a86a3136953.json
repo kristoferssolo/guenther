@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            UPDATE\n                chat_messages\n            SET\n                text = ?,\n                char_len = ?,\n                edited_at = ?\n            WHERE\n                chat_id = ?\n                AND message_id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "8876e4032df9f2f1c9aa08db5cd3ddef44a7a1b383f0868dc0660a86a3136953"
+}

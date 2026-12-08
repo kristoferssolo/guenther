@@ -5,6 +5,7 @@ use crate::{
 };
 use crate::{
     cache::MediaCache,
+    chat_messages::{ChatMessages, is_recorded_chat},
     comments::Comments,
     f1::{F1, PredictionUser, ScheduleView},
     handler::MediaHandlers,
@@ -17,12 +18,13 @@ use crate::{
 #[cfg(feature = "llm-captions")]
 use crate::{handler::ReplyResponder, prompt_store::answer_prompt};
 use chrono::Utc;
-use strum::IntoStaticStr;
+use strum::{EnumString, IntoStaticStr};
 #[cfg(feature = "llm-captions")]
 use teloxide::types::ParseMode;
 use teloxide::{
     RequestError,
     prelude::*,
+    types::ReplyParameters,
     utils::command::{BotCommands, ParseError},
 };
 use thiserror::Error;
@@ -72,6 +74,9 @@ pub enum Command {
     /// Show link stats for this chat: /stats [week|month|year|all]
     #[command(parse_with = whole_argument)]
     Stats(String),
+    /// Stop or resume recording your messages for Wrapped: /wrapped optout|optin
+    #[command(parse_with = whole_argument)]
+    Wrapped(String),
     /// Reply to a message for Guenther's analysis: /analysis [your question]
     #[cfg(feature = "llm-captions")]
     #[command(parse_with = whole_argument)]
@@ -121,6 +126,7 @@ pub struct CommandContext<'a> {
     pub comments: &'a Comments,
     pub f1: &'a F1,
     pub media_posts: &'a MediaPosts,
+    pub chat_messages: &'a ChatMessages,
     pub admin: AdminContext<'a>,
     /// In-character replies; `None` when `OpenRouter` is not configured.
     #[cfg(feature = "llm-captions")]
@@ -170,6 +176,7 @@ pub async fn answer(
         comments,
         f1,
         media_posts,
+        chat_messages,
         admin,
         #[cfg(feature = "llm-captions")]
         replies,
@@ -201,6 +208,12 @@ pub async fn answer(
             return Ok(());
         }
         Command::Stats(input) => send_link_stats(bot, chat_id, media_posts, &input).await?,
+        Command::Wrapped(input) => {
+            let reply = wrapped_setting_reply(message, chat_messages, &input).await;
+            bot.send_message(chat_id, reply)
+                .reply_parameters(ReplyParameters::new(message.id))
+                .await?
+        }
         #[cfg(feature = "llm-captions")]
         Command::Analysis(question) => {
             let Some(replies) = replies else {
@@ -384,6 +397,53 @@ async fn send_link_stats(
         .await
 }
 
+/// `/wrapped` arguments that change whether the sender is recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString)]
+#[strum(serialize_all = "lowercase", ascii_case_insensitive)]
+enum WrappedSetting {
+    OptOut,
+    OptIn,
+}
+
+/// Apply `/wrapped optout` or `/wrapped optin` for the sender of `message`
+/// in its chat, and describe the outcome for a reply to only them.
+async fn wrapped_setting_reply(
+    message: &Message,
+    chat_messages: &ChatMessages,
+    input: &str,
+) -> &'static str {
+    let Ok(setting) = input.trim().parse::<WrappedSetting>() else {
+        return "Usage: /wrapped optout|optin";
+    };
+    if !is_recorded_chat(&message.chat) {
+        return "Wrapped only records group chats.";
+    }
+    // Anonymous admins and channels send with a placeholder `from` user.
+    let Some(user) = message
+        .from
+        .as_ref()
+        .filter(|_| message.sender_chat.is_none())
+    else {
+        return "Send /wrapped from your own account.";
+    };
+    let chat_id = message.chat.id;
+    let (updated, reply) = match setting {
+        WrappedSetting::OptOut => (
+            chat_messages.opt_out(chat_id, user.id).await,
+            "Opted out of Wrapped here. Your recorded messages in this chat are deleted.",
+        ),
+        WrappedSetting::OptIn => (
+            chat_messages.opt_in(chat_id, user.id).await,
+            "Opted back into Wrapped here.",
+        ),
+    };
+    if let Err(err) = updated {
+        warn!(error = %ErrorChain(&err), ?setting, "Failed to update the Wrapped setting");
+        return "Failed to update your Wrapped setting.";
+    }
+    reply
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,6 +473,22 @@ mod tests {
             route_message(Some("/stats"), "guenther_bot"),
             RouteAction::HandleCommand(Command::Stats(String::new()))
         );
+    }
+
+    #[rstest]
+    #[case("/wrapped optout", "optout", Some(WrappedSetting::OptOut))]
+    #[case("/wrapped OptIn", "OptIn", Some(WrappedSetting::OptIn))]
+    #[case("/wrapped", "", None)]
+    fn wrapped_takes_a_setting(
+        #[case] text: &str,
+        #[case] argument: &str,
+        #[case] setting: Option<WrappedSetting>,
+    ) {
+        assert_eq!(
+            route_message(Some(text), "guenther_bot"),
+            RouteAction::HandleCommand(Command::Wrapped(argument.to_owned()))
+        );
+        assert_eq!(argument.parse().ok(), setting);
     }
 
     #[test]

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            INSERT INTO\n                chat_message_optouts (chat_id, user_id)\n            VALUES\n                (?, ?) ON CONFLICT (chat_id, user_id) DO NOTHING\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4df01c5abc84b01732c32f3bc6428ba3fb756ca8a53d55cc1d95b4c97c696fc8"
+}

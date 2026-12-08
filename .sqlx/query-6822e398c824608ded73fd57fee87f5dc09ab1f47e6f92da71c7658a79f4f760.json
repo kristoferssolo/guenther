@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            UPDATE\n                chat_messages\n            SET\n                reply_to_sender_id = NULL\n            WHERE\n                chat_id = ?\n                AND reply_to_sender_id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "6822e398c824608ded73fd57fee87f5dc09ab1f47e6f92da71c7658a79f4f760"
+}
