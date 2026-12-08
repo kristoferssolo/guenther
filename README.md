@@ -389,7 +389,7 @@ The bot currently exposes:
 - `/predict [P1 P2 P3]`: set or replace your podium pick for the next F1 race before race start, or show your current pick and lock time
 - `/predictions`: show this chat's F1 prediction standings and the last scored race
 - `/stats [week|month|year|all]`: show this chat's delivered links per sender and per platform, plus links shared more than once; defaults to `all`
-- `/wrapped optout` or `/wrapped optin`: stop or resume recording your messages in this chat for Wrapped; opting out also deletes your recorded messages here. The bot replies only to you
+- `/wrapped optout` or `/wrapped optin`: stop or resume recording your messages in this chat for Wrapped; opting out also deletes your recorded messages here. The bot answers in the group as a reply to your command, which other members can see, and posts no other announcement
 - `/bingo`: show F1 bingo help when built with the `bingo` feature
 - `/analysis [your question]`: as a reply to any message, Guenther analyses its
   text, first link, and photo, video, or GIF in character, answering the
