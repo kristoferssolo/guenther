@@ -7,17 +7,18 @@ use crate::{
     cache::MediaCache,
     chat_messages::{ChatMessages, is_recorded_chat},
     comments::Comments,
-    f1::{F1, PredictionUser, ScheduleView},
+    f1::{F1, PredictionUser, ScheduleView, ScheduledRace},
     handler::MediaHandlers,
     media_posts::{MediaPosts, StatsPeriod},
     purge::purge,
     status::BotStatus,
     telemetry::ErrorChain,
-    utils::NO_LINK_PREVIEW,
+    utils::{NO_LINK_PREVIEW, split_first_word, split_message},
+    wrapped::{self, Wrapped, WrappedReport},
 };
 #[cfg(feature = "llm-captions")]
 use crate::{handler::ReplyResponder, prompt_store::answer_prompt};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use strum::{EnumString, IntoStaticStr};
 #[cfg(feature = "llm-captions")]
 use teloxide::types::ParseMode;
@@ -127,6 +128,7 @@ pub struct CommandContext<'a> {
     pub f1: &'a F1,
     pub media_posts: &'a MediaPosts,
     pub chat_messages: &'a ChatMessages,
+    pub wrapped: &'a Wrapped,
     pub admin: AdminContext<'a>,
     /// In-character replies; `None` when `OpenRouter` is not configured.
     #[cfg(feature = "llm-captions")]
@@ -176,7 +178,8 @@ pub async fn answer(
         comments,
         f1,
         media_posts,
-        chat_messages,
+        chat_messages: _,
+        wrapped: _,
         admin,
         #[cfg(feature = "llm-captions")]
         replies,
@@ -208,9 +211,7 @@ pub async fn answer(
             return Ok(());
         }
         Command::Stats(input) => send_link_stats(bot, chat_id, media_posts, &input).await?,
-        Command::Wrapped(input) => {
-            send_wrapped_setting(bot, message, chat_messages, &input).await?
-        }
+        Command::Wrapped(input) => return Ok(answer_wrapped(bot, message, context, &input).await?),
         #[cfg(feature = "llm-captions")]
         Command::Analysis(question) => {
             let Some(replies) = replies else {
@@ -392,6 +393,86 @@ async fn send_link_stats(
     bot.send_message(chat_id, message)
         .link_preview_options(NO_LINK_PREVIEW)
         .await
+}
+
+/// Answer `/wrapped optout|optin`, or `/wrapped preview [season]`, which
+/// only works in the admin chat.
+async fn answer_wrapped(
+    bot: &Bot,
+    message: &Message,
+    context: CommandContext<'_>,
+    input: &str,
+) -> ResponseResult<()> {
+    let (argument, season) = split_first_word(input);
+    if !argument.eq_ignore_ascii_case("preview") {
+        send_wrapped_setting(bot, message, context.chat_messages, input).await?;
+        return Ok(());
+    }
+    let chat_id = message.chat.id;
+    if !is_admin_chat(chat_id, context.admin.chat_id) {
+        debug!("Ignoring /wrapped preview outside the admin chat");
+        return Ok(());
+    }
+    let preview = wrapped_preview(context.f1, context.wrapped, season, Utc::now()).await;
+    for chunk in split_message(&preview) {
+        bot.send_message(chat_id, chunk)
+            .link_preview_options(NO_LINK_PREVIEW)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Describe `/wrapped preview [season]` with the season's report for the chat
+/// with the most recorded messages; the season defaults to the current year.
+async fn wrapped_preview(f1: &F1, wrapped: &Wrapped, input: &str, now: DateTime<Utc>) -> String {
+    let year = match input.trim() {
+        "" => wrapped.current_year(now).ok(),
+        raw => raw.parse::<u32>().ok(),
+    };
+    let Some(year) = year else {
+        return "Usage: /wrapped preview [season]".to_owned();
+    };
+    let races = match f1.season_races(year).await {
+        Ok(races) => races,
+        Err(err) => {
+            warn!(error = %ErrorChain(&err), year, "Failed to load the season schedule");
+            return format!("Failed to load the {year} F1 schedule: {err}");
+        }
+    };
+    match busiest_chat_report(f1, wrapped, year, &races, now).await {
+        Ok(Some(report)) => wrapped.preview(&report),
+        Ok(None) => format!("No messages recorded in the {year} season."),
+        Err(err) => {
+            warn!(error = %ErrorChain(&err), year, "Failed to compute Wrapped");
+            format!("Failed to compute Wrapped: {err}")
+        }
+    }
+}
+
+async fn busiest_chat_report(
+    f1: &F1,
+    wrapped: &Wrapped,
+    year: u32,
+    races: &[ScheduledRace],
+    now: DateTime<Utc>,
+) -> wrapped::Result<Option<WrappedReport>> {
+    let season = wrapped.season(year, races, now)?;
+    let Some(chat_id) = wrapped.busiest_chat(&season).await? else {
+        return Ok(None);
+    };
+    // Predictions are optional in the report, so a Jolpica failure leaves
+    // them out instead of failing the preview.
+    let predictions = f1
+        .prediction_standings(chat_id, year, now)
+        .await
+        .unwrap_or_else(|err| {
+            warn!(error = %ErrorChain(&err), "Failed to load race predictions for Wrapped");
+            Vec::new()
+        });
+    wrapped
+        .report(chat_id, &season, &predictions)
+        .await
+        .map(Some)
 }
 
 /// `/wrapped` arguments that change whether the sender is recorded.

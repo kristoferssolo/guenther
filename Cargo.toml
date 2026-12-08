@@ -14,7 +14,7 @@ llm-captions = ["dep:base64", "dep:encoding_rs", "dep:scraper"]
 
 [dependencies]
 base64 = { version = "0.23", optional = true }
-chrono = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
 color-eyre = "0.6"
 dotenvy = "0.15"
 encoding_rs = { version = "0.8", optional = true }
@@ -23,6 +23,8 @@ infer = "0.22"
 image = { version = "0.25", default-features = false, features = [
   "png",
 ], optional = true }
+# The runtime image has no system tz database, so bundle one as a fallback.
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 noto-sans-mono-bitmap = { version = "0.4", default-features = false, features = [
   "bold",
   "regular",

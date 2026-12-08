@@ -56,6 +56,7 @@ Optional:
 - `COBALT_PROXY_URL`: HTTP(S) proxy used only by the Compose Cobalt service; useful when a hosting provider's IP is blocked by a media platform
 - `ENABLED_PLATFORMS`: comma-separated platforms to enable; defaults to all platforms
 - `F1_UTC_OFFSET`: offset for F1 schedule output, for example `+3` or `+03:00`
+- `TIME_ZONE`: the chats' IANA time zone, for example `Europe/Riga`; Wrapped race weekends run from Friday 00:00 to Monday 00:00 in it. Defaults to UTC
 - `DATABASE_URL`: SQLx SQLite URL; defaults to `sqlite://data/bingo.sqlite3`; also stores the media `file_id` cache and link stats
 - `VOICE_LINES_PATH`: override the path to `voice_lines.toml`
 - `FFMPEG_BIN`: override the `ffmpeg` executable
@@ -80,6 +81,7 @@ CHAT_ID=123456789
 COBALT_API_URL=http://127.0.0.1:9000/
 ENABLED_PLATFORMS=instagram,reddit,tiktok,twitter,youtube
 F1_UTC_OFFSET=+3
+TIME_ZONE=Europe/Riga
 DATABASE_URL=sqlite://data/bingo.sqlite3
 ```
 
@@ -416,6 +418,15 @@ unset:
 - `/purge all`: clear the whole media cache
 
 The reply reports how many rows were deleted, one per cached media item.
+
+- `/wrapped preview [season]`: print the Wrapped stats of the chat with the
+  most recorded messages in the season, which defaults to the current year,
+  for checking the numbers. The season runs from 1 January in `TIME_ZONE` to
+  the end of the last race weekend on the Jolpica schedule. Bots, messages
+  sent on behalf of a chat, and opted-out users are left out. People with
+  fewer than 100 messages or 3 race weekends get the short Reserve Driver
+  summary. Driver and team aliases for the "Your driver" stat live in
+  `src/wrapped/aliases.toml`
 
 With the `llm-captions` feature and `OpenRouter` configured, `/prompt` edits
 Guenther's system prompts without a deploy. Each prompt is built from three

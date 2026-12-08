@@ -1,0 +1,193 @@
+# Driver and team aliases for the Wrapped "Your driver" stat, 2026 grid.
+#
+# Aliases match whole words, ignoring case and punctuation, so "Red-Bull" and
+# "red bull" both match the alias "red bull". Driver codes match only when
+# written in capitals, because several are common words (NOR, GAS, LAW, PER,
+# BOT, HAD, ANT). A driver mention also counts for their team.
+
+[[teams]]
+id = "mclaren"
+name = "McLaren"
+aliases = ["mclaren", "macca", "papaya"]
+
+[[teams]]
+id = "ferrari"
+name = "Ferrari"
+aliases = ["ferrari", "scuderia", "scuderia ferrari", "prancing horse"]
+
+[[teams]]
+id = "red_bull"
+name = "Red Bull Racing"
+aliases = ["red bull", "redbull", "red bull racing", "rbr"]
+
+[[teams]]
+id = "mercedes"
+name = "Mercedes"
+aliases = ["mercedes", "merc", "mercs", "silver arrows"]
+
+[[teams]]
+id = "aston_martin"
+name = "Aston Martin"
+aliases = ["aston martin", "aston", "amr"]
+
+[[teams]]
+id = "alpine"
+name = "Alpine"
+aliases = ["alpine", "enstone"]
+
+[[teams]]
+id = "williams"
+name = "Williams"
+aliases = ["williams", "grove"]
+
+[[teams]]
+id = "racing_bulls"
+name = "Racing Bulls"
+aliases = ["racing bulls", "vcarb", "visa cash app", "toro rosso"]
+
+[[teams]]
+id = "audi"
+name = "Audi"
+aliases = ["audi", "sauber", "kick sauber", "hinwil"]
+
+[[teams]]
+id = "haas"
+name = "Haas"
+aliases = ["haas"]
+
+[[teams]]
+id = "cadillac"
+name = "Cadillac"
+aliases = ["cadillac", "caddy"]
+
+[[drivers]]
+code = "NOR"
+name = "Lando Norris"
+team = "mclaren"
+aliases = ["norris", "lando"]
+
+[[drivers]]
+code = "PIA"
+name = "Oscar Piastri"
+team = "mclaren"
+aliases = ["piastri", "oscar"]
+
+[[drivers]]
+code = "LEC"
+name = "Charles Leclerc"
+team = "ferrari"
+aliases = ["leclerc", "charles", "sharl"]
+
+[[drivers]]
+code = "HAM"
+name = "Lewis Hamilton"
+team = "ferrari"
+aliases = ["hamilton", "lewis", "sir lewis"]
+
+[[drivers]]
+code = "VER"
+name = "Max Verstappen"
+team = "red_bull"
+aliases = ["verstappen", "max", "mad max", "super max"]
+
+[[drivers]]
+code = "HAD"
+name = "Isack Hadjar"
+team = "red_bull"
+aliases = ["hadjar", "isack"]
+
+[[drivers]]
+code = "RUS"
+name = "George Russell"
+team = "mercedes"
+aliases = ["russell", "russel", "george"]
+
+[[drivers]]
+code = "ANT"
+name = "Kimi Antonelli"
+team = "mercedes"
+aliases = ["antonelli", "kimi"]
+
+[[drivers]]
+code = "ALO"
+name = "Fernando Alonso"
+team = "aston_martin"
+aliases = ["alonso", "fernando", "nando", "magic alonso"]
+
+[[drivers]]
+code = "STR"
+name = "Lance Stroll"
+team = "aston_martin"
+aliases = ["stroll", "lance"]
+
+[[drivers]]
+code = "GAS"
+name = "Pierre Gasly"
+team = "alpine"
+aliases = ["gasly", "pierre"]
+
+[[drivers]]
+code = "COL"
+name = "Franco Colapinto"
+team = "alpine"
+aliases = ["colapinto", "franco"]
+
+[[drivers]]
+code = "ALB"
+name = "Alexander Albon"
+team = "williams"
+aliases = ["albon", "alex albon"]
+
+[[drivers]]
+code = "SAI"
+name = "Carlos Sainz"
+team = "williams"
+aliases = ["sainz", "carlos", "smooth operator"]
+
+[[drivers]]
+code = "LAW"
+name = "Liam Lawson"
+team = "racing_bulls"
+aliases = ["lawson", "liam"]
+
+[[drivers]]
+code = "LIN"
+name = "Arvid Lindblad"
+team = "racing_bulls"
+aliases = ["lindblad", "arvid"]
+
+[[drivers]]
+code = "HUL"
+name = "Nico Hülkenberg"
+team = "audi"
+aliases = ["hulkenberg", "hülkenberg", "hulk", "hulkengoat"]
+
+[[drivers]]
+code = "BOR"
+name = "Gabriel Bortoleto"
+team = "audi"
+aliases = ["bortoleto", "bortoletto", "gabriel"]
+
+[[drivers]]
+code = "OCO"
+name = "Esteban Ocon"
+team = "haas"
+aliases = ["ocon", "esteban"]
+
+[[drivers]]
+code = "BEA"
+name = "Oliver Bearman"
+team = "haas"
+aliases = ["bearman", "ollie"]
+
+[[drivers]]
+code = "PER"
+name = "Sergio Pérez"
+team = "cadillac"
+aliases = ["perez", "pérez", "checo"]
+
+[[drivers]]
+code = "BOT"
+name = "Valtteri Bottas"
+team = "cadillac"
+aliases = ["bottas", "valtteri"]

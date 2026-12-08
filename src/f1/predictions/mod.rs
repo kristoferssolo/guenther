@@ -3,16 +3,19 @@ mod format;
 mod scoring;
 mod store;
 
+pub use crate::f1::predictions::scoring::StandingRow;
+
 use crate::f1::{
     error::{F1Error, Result},
     predictions::{
         api::{fetch_driver_roster, fetch_race_result},
-        format::{format_current_pick, format_rejection, format_saved_pick, split_message},
+        format::{format_current_pick, format_rejection, format_saved_pick},
         scoring::{build_standings, check_lock, parse_pick, validate_pick},
         store::{NewPrediction, PredictionStore, SaveOutcome},
     },
-    schedule::{UpcomingRace, upcoming_race},
+    schedule::{ScheduledRace, upcoming_race},
 };
+use crate::utils::split_message;
 use chrono::{DateTime, FixedOffset, Utc};
 use reqwest::Client;
 use sqlx::SqlitePool;
@@ -128,23 +131,49 @@ impl RacePredictions {
             ]);
         };
 
-        for (unscored_season, round) in self.store.unscored_races(chat_id).await? {
-            if let Some(result) = fetch_race_result(client, unscored_season, round).await? {
-                self.store.save_result(&result, now).await?;
-            }
-        }
-
+        self.fetch_new_results(client, chat_id, now).await?;
         let records = self.store.scored_records(chat_id, season).await?;
         Ok(split_message(
             &build_standings(season, &records).to_string(),
         ))
     }
 
+    /// Fetch any newly available race results and rank this chat's predictions for `season`
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if Jolpica or SQLite fails.
+    pub async fn season_standings(
+        &self,
+        client: &Client,
+        chat_id: ChatId,
+        season: u32,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<StandingRow>> {
+        self.fetch_new_results(client, chat_id, now).await?;
+        let records = self.store.scored_records(chat_id, season).await?;
+        Ok(build_standings(season, &records).standings)
+    }
+
+    async fn fetch_new_results(
+        &self,
+        client: &Client,
+        chat_id: ChatId,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        for (unscored_season, round) in self.store.unscored_races(chat_id).await? {
+            if let Some(result) = fetch_race_result(client, unscored_season, round).await? {
+                self.store.save_result(&result, now).await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn save_validated_pick(
         &self,
         chat_id: ChatId,
         user: &PredictionUser,
-        race: &UpcomingRace,
+        race: &ScheduledRace,
         input: &str,
         valid_drivers: &HashSet<String>,
         now: DateTime<Utc>,
@@ -185,8 +214,8 @@ mod tests {
 
     const CHAT: ChatId = ChatId(-100);
 
-    fn race_at(rfc3339: &str) -> UpcomingRace {
-        UpcomingRace {
+    fn race_at(rfc3339: &str) -> ScheduledRace {
+        ScheduledRace {
             season: 2026,
             round: 10,
             name: "Austrian Grand Prix".to_owned(),

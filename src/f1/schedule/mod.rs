@@ -1,10 +1,8 @@
 mod format;
 mod race;
 
-pub(super) use crate::f1::schedule::{
-    format::{format_offset, format_start},
-    race::UpcomingRace,
-};
+pub(super) use crate::f1::schedule::format::{format_offset, format_start};
+pub use crate::f1::schedule::race::ScheduledRace;
 
 use crate::f1::{
     error::{F1Error, Result},
@@ -104,13 +102,36 @@ pub(super) async fn countdown_message(client: &Client, offset: FixedOffset) -> R
 ///
 /// Returns an error if the API request fails, no race is available, or the race
 /// metadata cannot be parsed.
-pub(super) async fn upcoming_race(client: &Client) -> Result<UpcomingRace> {
-    next_race(client).await?.upcoming()
+pub(super) async fn upcoming_race(client: &Client) -> Result<ScheduledRace> {
+    next_race(client).await?.scheduled()
+}
+
+/// Fetch every race of `season` with its scheduled start time, in round order
+///
+/// # Errors
+///
+/// Returns an error if the API request fails or any race's metadata cannot be parsed.
+pub(super) async fn season_races(client: &Client, season: u32) -> Result<Vec<ScheduledRace>> {
+    // Jolpica pages 30 results by default; a season has about 24 races.
+    let url = format!("https://api.jolpi.ca/ergast/f1/{season}.json?limit=100");
+    fetch_races(client, &url)
+        .await?
+        .iter()
+        .map(Race::scheduled)
+        .collect()
 }
 
 async fn next_race(client: &Client) -> Result<Race> {
+    fetch_races(client, NEXT_RACE_URL)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(F1Error::MissingRace)
+}
+
+async fn fetch_races(client: &Client, url: &str) -> Result<Vec<Race>> {
     let response = client
-        .get(NEXT_RACE_URL)
+        .get(url)
         .send()
         .await
         .map_err(F1Error::FetchSchedule)?
@@ -119,12 +140,5 @@ async fn next_race(client: &Client) -> Result<Race> {
         .json::<JolpicaResponse>()
         .await
         .map_err(F1Error::DecodeSchedule)?;
-
-    response
-        .mr_data
-        .race_table
-        .races
-        .into_iter()
-        .next()
-        .ok_or(F1Error::MissingRace)
+    Ok(response.mr_data.race_table.races)
 }

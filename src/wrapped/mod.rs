@@ -1,0 +1,127 @@
+//! Chat Wrapped: per-person and group stats of a chat's F1 season, computed
+//! from `chat_messages`, `media_posts`, race predictions, and the season's
+//! schedule.
+
+mod aliases;
+mod preview;
+mod report;
+mod season;
+mod stats;
+mod store;
+
+pub use crate::wrapped::{
+    aliases::AliasError,
+    report::{
+        Attendance, Championship, ChampionshipEntry, DriverStats, Finisher, GroupReport,
+        KindCounts, LinkEconomy, LoudestMinute, Mention, PartsSupplier, PersonReport,
+        PlatformCount, PredictionResult, ReactedPost, ReplyPartner, ResharedLink, RoundCount,
+        RoundResult, RoundSummary, Seat, Teammate, TopFile, WrappedReport,
+    },
+    season::{Season, Weekend},
+    stats::Thresholds,
+};
+
+use crate::{
+    f1::{ScheduledRace, StandingRow},
+    wrapped::{aliases::Aliases, stats::Tally, store::WrappedStore},
+};
+use chrono::{DateTime, Utc};
+use jiff::tz::TimeZone;
+use sqlx::SqlitePool;
+use std::sync::Arc;
+use teloxide::types::ChatId;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum WrappedError {
+    #[error("Database error: {0}")]
+    Database(#[from] sqlx::Error),
+
+    #[error("Time zone error: {0}")]
+    Time(#[from] jiff::Error),
+
+    #[error("Season {0} is out of range")]
+    SeasonOutOfRange(u32),
+
+    #[error("Time is out of range")]
+    TimeOutOfRange,
+}
+
+pub type Result<T> = std::result::Result<T, WrappedError>;
+
+/// Computes Wrapped reports in the chats' time zone.
+#[derive(Debug, Clone)]
+pub struct Wrapped {
+    store: WrappedStore,
+    aliases: Arc<Aliases>,
+    time_zone: TimeZone,
+    thresholds: Thresholds,
+}
+
+impl Wrapped {
+    /// # Errors
+    ///
+    /// Returns an error when the built-in driver aliases are invalid.
+    pub fn new(pool: SqlitePool, time_zone: TimeZone) -> std::result::Result<Self, AliasError> {
+        Ok(Self {
+            store: WrappedStore::new(pool),
+            aliases: Arc::new(Aliases::builtin()?),
+            time_zone,
+            thresholds: Thresholds::default(),
+        })
+    }
+
+    /// The year of `now` in the chats' time zone.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `now` is out of range.
+    pub fn current_year(&self, now: DateTime<Utc>) -> Result<u32> {
+        season::current_year(&self.time_zone, now)
+    }
+
+    /// The `year` season with its race weekends, as of `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a date is out of range.
+    pub fn season(&self, year: u32, races: &[ScheduledRace], now: DateTime<Utc>) -> Result<Season> {
+        Season::new(year, races, &self.time_zone, now)
+    }
+
+    /// The chat with the most recorded messages in `season`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the query fails.
+    pub async fn busiest_chat(&self, season: &Season) -> Result<Option<ChatId>> {
+        self.store.busiest_chat(season).await
+    }
+
+    /// Compute `chat_id`'s Wrapped for `season`, with `predictions`, the
+    /// chat's prediction standings for the season, leader first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a query fails.
+    pub async fn report(
+        &self,
+        chat_id: ChatId,
+        season: &Season,
+        predictions: &[StandingRow],
+    ) -> Result<WrappedReport> {
+        let mut tally = Tally::new(season, &self.aliases, self.thresholds);
+        self.store.add_messages(chat_id, season, &mut tally).await?;
+        tally.add_links(self.store.links(chat_id, season).await?);
+        Ok(tally.finish(chat_id.0, self.time_zone_name(), predictions))
+    }
+
+    /// The report as plain text, for checking the numbers.
+    pub fn preview(&self, report: &WrappedReport) -> String {
+        preview::render(report, &self.time_zone)
+    }
+
+    fn time_zone_name(&self) -> &str {
+        self.time_zone.iana_name().unwrap_or("UTC")
+    }
+}

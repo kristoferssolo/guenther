@@ -1,7 +1,7 @@
 use crate::{
     f1::{
         predictions::scoring::{PickRejection, Podium, SeasonStandings, check_lock},
-        schedule::{UpcomingRace, format_offset, format_start},
+        schedule::{ScheduledRace, format_offset, format_start},
     },
     utils::truncate_with_ellipsis,
 };
@@ -10,9 +10,6 @@ use std::fmt;
 
 /// Longest player name rendered per line so chat standings stay compact
 const MAX_PLAYER_NAME_CHARS: usize = 64;
-
-/// Telegram allows 4096 UTF-16 code units per message; leave conservative headroom
-const TELEGRAM_MESSAGE_BUDGET: usize = 3_800;
 
 impl fmt::Display for SeasonStandings {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -87,7 +84,7 @@ pub fn format_lock_time(lock_at: DateTime<Utc>, offset: FixedOffset) -> String {
 /// Format a user-facing rejection message for `/predict`
 pub fn format_rejection(
     rejection: &PickRejection,
-    race: Option<&UpcomingRace>,
+    race: Option<&ScheduledRace>,
     offset: FixedOffset,
 ) -> String {
     match rejection {
@@ -117,7 +114,7 @@ pub fn format_rejection(
 
 /// Format the caller's current pick status for `/predict` with no arguments
 pub fn format_current_pick(
-    race: &UpcomingRace,
+    race: &ScheduledRace,
     pick: Option<&Podium>,
     now: DateTime<Utc>,
     offset: FixedOffset,
@@ -148,7 +145,7 @@ pub fn format_current_pick(
 
 /// Format confirmation after saving or replacing a podium pick
 pub fn format_saved_pick(
-    race: &UpcomingRace,
+    race: &ScheduledRace,
     pick: &Podium,
     replaced: bool,
     offset: FixedOffset,
@@ -162,59 +159,11 @@ pub fn format_saved_pick(
     )
 }
 
-/// Split a multi-line reply on line boundaries so every chunk fits Telegram's limit
-pub fn split_message(text: &str) -> Vec<String> {
-    split_message_with_budget(text, TELEGRAM_MESSAGE_BUDGET)
-}
-
-fn split_message_with_budget(text: &str, max_units: usize) -> Vec<String> {
-    let mut chunks = Vec::new();
-    let mut current = String::new();
-    let mut current_units = 0usize;
-
-    for line in text.split('\n') {
-        if current.is_empty() && line.is_empty() {
-            continue;
-        }
-        let line_units = line.encode_utf16().count();
-        let added_units = if current.is_empty() {
-            line_units
-        } else {
-            line_units.saturating_add(1)
-        };
-
-        if !current.is_empty() && current_units.saturating_add(added_units) > max_units {
-            let trimmed = current.trim_end_matches('\n').to_owned();
-            if !trimmed.is_empty() {
-                chunks.push(trimmed);
-            }
-            current.clear();
-            current_units = 0;
-            if line.is_empty() {
-                continue;
-            }
-        }
-
-        if !current.is_empty() {
-            current.push('\n');
-            current_units = current_units.saturating_add(1);
-        }
-        current.push_str(line);
-        current_units = current_units.saturating_add(line_units);
-    }
-
-    let trimmed = current.trim_end_matches('\n').to_owned();
-    if !trimmed.is_empty() || chunks.is_empty() {
-        chunks.push(trimmed);
-    }
-
-    chunks
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::f1::predictions::scoring::{ScoredRecord, build_standings};
+    use crate::utils::{TELEGRAM_MESSAGE_BUDGET, split_message};
     use claims::{assert_ok, assert_some};
 
     fn podium(p1: &str, p2: &str, p3: &str) -> Podium {
@@ -229,7 +178,7 @@ mod tests {
     fn format_locked_rejection_includes_race_and_lock_time() {
         let offset = assert_some!(FixedOffset::east_opt(3 * 3_600));
         let lock = utc("2026-06-28T13:00:00Z");
-        let race = UpcomingRace {
+        let race = ScheduledRace {
             season: 2026,
             round: 10,
             name: "Austrian Grand Prix".to_owned(),
