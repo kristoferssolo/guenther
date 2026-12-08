@@ -1,7 +1,7 @@
 use crate::{
     f1::{
         predictions::scoring::{PickRejection, Podium, SeasonStandings, check_lock},
-        schedule::{UpcomingRace, format_offset, format_start},
+        schedule::{ScheduledRace, format_offset, format_start},
     },
     utils::truncate_with_ellipsis,
 };
@@ -84,7 +84,7 @@ pub fn format_lock_time(lock_at: DateTime<Utc>, offset: FixedOffset) -> String {
 /// Format a user-facing rejection message for `/predict`
 pub fn format_rejection(
     rejection: &PickRejection,
-    race: Option<&UpcomingRace>,
+    race: Option<&ScheduledRace>,
     offset: FixedOffset,
 ) -> String {
     match rejection {
@@ -114,7 +114,7 @@ pub fn format_rejection(
 
 /// Format the caller's current pick status for `/predict` with no arguments
 pub fn format_current_pick(
-    race: &UpcomingRace,
+    race: &ScheduledRace,
     pick: Option<&Podium>,
     now: DateTime<Utc>,
     offset: FixedOffset,
@@ -145,7 +145,7 @@ pub fn format_current_pick(
 
 /// Format confirmation after saving or replacing a podium pick
 pub fn format_saved_pick(
-    race: &UpcomingRace,
+    race: &ScheduledRace,
     pick: &Podium,
     replaced: bool,
     offset: FixedOffset,
@@ -178,7 +178,7 @@ mod tests {
     fn format_locked_rejection_includes_race_and_lock_time() {
         let offset = assert_some!(FixedOffset::east_opt(3 * 3_600));
         let lock = utc("2026-06-28T13:00:00Z");
-        let race = UpcomingRace {
+        let race = ScheduledRace {
             season: 2026,
             round: 10,
             name: "Austrian Grand Prix".to_owned(),

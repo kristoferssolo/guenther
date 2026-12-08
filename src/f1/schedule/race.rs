@@ -3,9 +3,9 @@ use crate::f1::schedule::format::{format_offset, parse_session_time};
 use chrono::{DateTime, FixedOffset, Utc};
 use serde::Deserialize;
 
-/// Identity and scheduled start time of the next Grand Prix
+/// Identity and scheduled start time of a Grand Prix
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UpcomingRace {
+pub struct ScheduledRace {
     pub season: u32,
     pub round: u32,
     pub name: String,
@@ -155,8 +155,8 @@ impl Race {
         )
     }
 
-    pub(super) fn upcoming(&self) -> Result<UpcomingRace> {
-        Ok(UpcomingRace {
+    pub(super) fn scheduled(&self) -> Result<ScheduledRace> {
+        Ok(ScheduledRace {
             season: parse_positive_u32("season", &self.season)?,
             round: parse_positive_u32("round", &self.round)?,
             name: self.name.clone(),

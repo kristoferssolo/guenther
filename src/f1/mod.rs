@@ -13,8 +13,8 @@ use sqlx::SqlitePool;
 use teloxide::types::ChatId;
 
 pub use crate::f1::error::F1Error;
-pub use crate::f1::predictions::PredictionUser;
-pub use crate::f1::schedule::ScheduleView;
+pub use crate::f1::predictions::{PredictionUser, StandingRow};
+pub use crate::f1::schedule::{ScheduleView, ScheduledRace};
 
 /// Fetches and formats Formula 1 data using one reusable HTTP client
 #[derive(Debug, Clone)]
@@ -68,6 +68,15 @@ impl F1 {
         standings::standings_message(&self.http).await
     }
 
+    /// Fetch every race of `season` with its scheduled start time, in round order
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the request fails or any race's metadata cannot be parsed.
+    pub async fn season_races(&self, season: u32) -> Result<Vec<ScheduledRace>> {
+        schedule::season_races(&self.http, season).await
+    }
+
     /// Set, replace, or inspect a user's podium prediction for the next race
     ///
     /// # Errors
@@ -92,5 +101,21 @@ impl F1 {
     /// Returns an error if Jolpica or SQLite fails.
     pub async fn predictions(&self, chat_id: ChatId, now: DateTime<Utc>) -> Result<Vec<String>> {
         self.predictions.standings(&self.http, chat_id, now).await
+    }
+
+    /// Fetch any newly available race results and rank this chat's predictions for `season`
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if Jolpica or SQLite fails.
+    pub async fn prediction_standings(
+        &self,
+        chat_id: ChatId,
+        season: u32,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<StandingRow>> {
+        self.predictions
+            .season_standings(&self.http, chat_id, season, now)
+            .await
     }
 }
