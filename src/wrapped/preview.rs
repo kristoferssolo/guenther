@@ -23,10 +23,10 @@ pub fn render(report: &WrappedReport, time_zone: &TimeZone) -> String {
             report.season, report.chat_id, report.time_zone
         ),
         format!(
-            "{} to {}: {} messages from {} people, {} of {} rounds complete",
+            "{} to {}: {} from {} people, {} of {} rounds complete",
             local(report.start, time_zone, "%-d %b %Y"),
             local(report.end, time_zone, "%-d %b %Y %H:%M"),
-            report.group.messages,
+            counted(report.group.messages, "message"),
             report.people.len(),
             report.completed_rounds,
             report.rounds.len(),
@@ -47,11 +47,11 @@ fn group_lines(report: &WrappedReport, time_zone: &TimeZone, lines: &mut Vec<Str
         lines.push("Chat Constructors' Championship".to_owned());
         for (place, entry) in group.championship.standings.iter().enumerate() {
             lines.push(format!(
-                "{}. {}: {} pts, {} wins",
+                "{}. {}: {} pts, {}",
                 place.saturating_add(1),
                 label(&entry.name),
                 entry.points,
-                entry.wins
+                counted(entry.wins, "win")
             ));
         }
     }
@@ -67,9 +67,9 @@ fn group_lines(report: &WrappedReport, time_zone: &TimeZone, lines: &mut Vec<Str
             .round
             .map_or_else(String::new, |round| format!(", R{round}"));
         lines.push(format!(
-            "Loudest minute: {}, {} messages{round}",
+            "Loudest minute: {}, {}{round}",
             local(minute.start, time_zone, "%a %-d %b %Y %H:%M"),
-            minute.messages
+            counted(minute.messages, "message")
         ));
     }
     lines.push(format!(
@@ -92,9 +92,9 @@ fn person_lines(person: &PersonReport, lines: &mut Vec<String>) {
         Seat::Reserve => " (Reserve Driver)",
     };
     lines.push(format!(
-        "{}{reserve}: {} messages, {}/{} weekends",
+        "{}{reserve}: {}, {}/{} weekends",
         label(&person.name),
-        person.messages,
+        counted(person.messages, "message"),
         person.attendance.weekends,
         person.attendance.rounds
     ));
@@ -113,11 +113,7 @@ fn person_lines(person: &PersonReport, lines: &mut Vec<String>) {
 }
 
 fn stats_lines(stats: &DriverStats, lines: &mut Vec<String>) {
-    lines.push(format!(
-        "  {}, voice {} min",
-        kinds(&stats.kinds),
-        stats.voice_seconds.div_ceil(60)
-    ));
+    lines.push(format!("  {}", kinds(&stats.kinds, stats.voice_seconds)));
     if let Some(round) = &stats.grand_prix {
         lines.push(format!("  Grand Prix: {}", round_count(round)));
     }
@@ -141,10 +137,10 @@ fn stats_lines(stats: &DriverStats, lines: &mut Vec<String>) {
     let supplier = &stats.parts_supplier;
     if supplier.links > 0 {
         lines.push(format!(
-            "  Links: {}{}, {} reposts",
+            "  Links: {}{}, {}",
             supplier.links,
             platforms(&supplier.platforms),
-            supplier.reposts
+            counted(supplier.reposts, "repost")
         ));
     }
     if let Some(result) = &stats.predictions {
@@ -155,16 +151,17 @@ fn stats_lines(stats: &DriverStats, lines: &mut Vec<String>) {
     }
 }
 
-fn kinds(kinds: &KindCounts) -> String {
+fn kinds(kinds: &KindCounts, voice_seconds: u32) -> String {
+    let voice = format!("{} ({} min)", kinds.voice, voice_seconds.div_ceil(60));
     [
-        ("text", kinds.text),
-        ("photos", kinds.photos),
-        ("videos", kinds.videos),
-        ("GIFs", kinds.gifs),
-        ("stickers", kinds.stickers),
-        ("voice", kinds.voice),
-        ("video notes", kinds.video_notes),
-        ("other", kinds.other),
+        ("text", kinds.text.to_string()),
+        ("photos", kinds.photos.to_string()),
+        ("videos", kinds.videos.to_string()),
+        ("GIFs", kinds.gifs.to_string()),
+        ("stickers", kinds.stickers.to_string()),
+        ("voice", voice),
+        ("video notes", kinds.video_notes.to_string()),
+        ("other", kinds.other.to_string()),
     ]
     .into_iter()
     .map(|(name, count)| format!("{name} {count}"))
@@ -174,9 +171,17 @@ fn kinds(kinds: &KindCounts) -> String {
 
 fn round_count(round: &RoundCount) -> String {
     format!(
-        "R{} {}, {} messages",
-        round.round, round.name, round.messages
+        "R{} {}, {}",
+        round.round,
+        round.name,
+        counted(round.messages, "message")
     )
+}
+
+/// `count` and `noun`, plural unless `count` is 1.
+fn counted(count: u32, noun: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{plural}")
 }
 
 fn mention_label(mention: &Mention) -> String {
@@ -200,7 +205,7 @@ fn file_label(file: &TopFile) -> String {
     } else {
         name.as_str()
     };
-    format!("{} ({} uses)", label(name), file.uses)
+    format!("{} ({})", label(name), counted(file.uses, "use"))
 }
 
 fn platforms(platforms: &[PlatformCount]) -> String {
@@ -293,7 +298,7 @@ mod tests {
              1 Jan 2026 to 9 Mar 2026 00:00: 3 messages from 2 people, 1 of 1 rounds complete\n\
              \n\
              Chat Constructors' Championship\n\
-             1. Alice: 25 pts, 1 wins\n\
+             1. Alice: 25 pts, 1 win\n\
              \n\
              Busiest round: R1 Australian Grand Prix, 3 messages\n\
              Quietest round: R1 Australian Grand Prix, 3 messages\n\
@@ -302,10 +307,10 @@ mod tests {
              \n\
              Alice: 2 messages, 1/1 weekends\n  \
              Driver: Max Verstappen (2), Team: Red Bull Racing (2)\n  \
-             text 2, photos 0, videos 0, GIFs 0, stickers 0, voice 0, video notes 0, other 0, voice 0 min\n  \
+             text 2, photos 0, videos 0, GIFs 0, stickers 0, voice 0 (0 min), video notes 0, other 0\n  \
              Grand Prix: R1 Australian Grand Prix, 2 messages\n\
              \n\
-             Bob (Reserve Driver): 1 messages, 1/1 weekends\n  \
+             Bob (Reserve Driver): 1 message, 1/1 weekends\n  \
              Team: Ferrari (1)"
         );
     }
