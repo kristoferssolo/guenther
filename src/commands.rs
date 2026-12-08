@@ -209,10 +209,7 @@ pub async fn answer(
         }
         Command::Stats(input) => send_link_stats(bot, chat_id, media_posts, &input).await?,
         Command::Wrapped(input) => {
-            let reply = wrapped_setting_reply(message, chat_messages, &input).await;
-            bot.send_message(chat_id, reply)
-                .reply_parameters(ReplyParameters::new(message.id))
-                .await?
+            send_wrapped_setting(bot, message, chat_messages, &input).await?
         }
         #[cfg(feature = "llm-captions")]
         Command::Analysis(question) => {
@@ -405,8 +402,21 @@ enum WrappedSetting {
     OptIn,
 }
 
+/// Answer `/wrapped` with a reply to the command.
+async fn send_wrapped_setting(
+    bot: &Bot,
+    message: &Message,
+    chat_messages: &ChatMessages,
+    input: &str,
+) -> ResponseResult<Message> {
+    let reply = wrapped_setting_reply(message, chat_messages, input).await;
+    bot.send_message(message.chat.id, reply)
+        .reply_parameters(ReplyParameters::new(message.id))
+        .await
+}
+
 /// Apply `/wrapped optout` or `/wrapped optin` for the sender of `message`
-/// in its chat, and describe the outcome for a reply to only them.
+/// in its chat, and describe the outcome.
 async fn wrapped_setting_reply(
     message: &Message,
     chat_messages: &ChatMessages,
