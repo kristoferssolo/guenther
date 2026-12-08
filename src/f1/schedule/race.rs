@@ -1,7 +1,16 @@
-use crate::f1::error::Result;
+use crate::f1::error::{F1Error, Result};
 use crate::f1::schedule::format::{format_offset, parse_session_time};
 use chrono::{DateTime, FixedOffset, Utc};
 use serde::Deserialize;
+
+/// Identity and scheduled start time of the next Grand Prix
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpcomingRace {
+    pub season: u32,
+    pub round: u32,
+    pub name: String,
+    pub start: DateTime<Utc>,
+}
 
 /// A session of a race weekend, in the order it appears on the schedule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +69,8 @@ pub(super) struct RaceTable {
 
 #[derive(Debug, Deserialize)]
 pub(super) struct Race {
+    season: String,
+    round: String,
     #[serde(rename = "raceName")]
     name: String,
     #[serde(rename = "Circuit")]
@@ -143,6 +154,25 @@ impl Race {
             format_offset(offset),
         )
     }
+
+    pub(super) fn upcoming(&self) -> Result<UpcomingRace> {
+        Ok(UpcomingRace {
+            season: parse_positive_u32("season", &self.season)?,
+            round: parse_positive_u32("round", &self.round)?,
+            name: self.name.clone(),
+            start: parse_session_time(&self.date, &self.time)?,
+        })
+    }
+}
+
+fn parse_positive_u32(field: &'static str, raw: &str) -> Result<u32> {
+    raw.parse::<u32>()
+        .ok()
+        .filter(|&value| value > 0)
+        .ok_or_else(|| F1Error::InvalidRaceNumber {
+            field,
+            raw: raw.to_owned(),
+        })
 }
 
 /// First session whose start time is after `now`.
@@ -170,6 +200,8 @@ mod tests {
                 "MRData": {
                     "RaceTable": {
                         "Races": [{
+                            "season": "2026",
+                            "round": "10",
                             "raceName": "Austrian Grand Prix",
                             "Circuit": {
                                 "circuitName": "Red Bull Ring",
@@ -204,6 +236,8 @@ mod tests {
                 "MRData": {
                     "RaceTable": {
                         "Races": [{
+                            "season": "2026",
+                            "round": "10",
                             "raceName": "Austrian Grand Prix",
                             "Circuit": {
                                 "circuitName": "Red Bull Ring",

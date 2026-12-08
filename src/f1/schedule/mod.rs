@@ -1,10 +1,15 @@
 mod format;
 mod race;
 
+pub(super) use crate::f1::schedule::{
+    format::{format_offset, format_start},
+    race::UpcomingRace,
+};
+
 use crate::f1::{
     error::{F1Error, Result},
     schedule::{
-        format::{format_duration, format_start},
+        format::format_duration,
         race::{JolpicaResponse, Race, SessionKind, next_session},
     },
 };
@@ -91,6 +96,16 @@ pub(super) async fn countdown_message(client: &Client, offset: FixedOffset) -> R
         format_duration(start.signed_duration_since(now)),
         format_start(start, offset),
     ))
+}
+
+/// Fetch the next race's season, round, name, and scheduled start time
+///
+/// # Errors
+///
+/// Returns an error if the API request fails, no race is available, or the race
+/// metadata cannot be parsed.
+pub(super) async fn upcoming_race(client: &Client) -> Result<UpcomingRace> {
+    next_race(client).await?.upcoming()
 }
 
 async fn next_race(client: &Client) -> Result<Race> {

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            INSERT INTO\n                race_results (\n                    season,\n                    round,\n                    race_name,\n                    p1,\n                    p2,\n                    p3,\n                    fetched_at\n                )\n            VALUES\n                (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (season, round) DO NOTHING\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "a691ec585ecf0befb271bcedd4453ed94b21807e1e84d224e3fabe1e5e02b02c"
+}

@@ -6,7 +6,7 @@ use crate::{
 use crate::{
     cache::MediaCache,
     comments::Comments,
-    f1::{F1, ScheduleView},
+    f1::{F1, PredictionUser, ScheduleView},
     handler::MediaHandlers,
     media_posts::{MediaPosts, StatsPeriod},
     purge::purge,
@@ -63,6 +63,12 @@ pub enum Command {
     /// Show the current F1 driver and constructor standings
     #[command()]
     Standings,
+    /// Predict the next F1 podium or show your pick: /predict [P1 P2 P3]
+    #[command(parse_with = whole_argument)]
+    Predict(String),
+    /// Show this chat's F1 prediction standings
+    #[command()]
+    Predictions,
     /// Show link stats for this chat: /stats [week|month|year|all]
     #[command(parse_with = whole_argument)]
     Stats(String),
@@ -189,6 +195,8 @@ pub async fn answer(
         Command::Race => send_f1_schedule(bot, chat_id, ScheduleView::Race, f1).await?,
         Command::Countdown => send_f1_countdown(bot, chat_id, f1).await?,
         Command::Standings => send_f1_standings(bot, chat_id, f1).await?,
+        Command::Predict(input) => send_f1_predict(bot, message, f1, &input).await?,
+        Command::Predictions => send_f1_predictions(bot, chat_id, f1).await?,
         Command::Stats(input) => send_link_stats(bot, chat_id, media_posts, &input).await?,
         #[cfg(feature = "llm-captions")]
         Command::Analysis(question) => {
@@ -313,6 +321,41 @@ async fn send_f1_standings(bot: &Bot, chat_id: ChatId, f1: &F1) -> ResponseResul
     bot.send_message(chat_id, message).await
 }
 
+async fn send_f1_predict(
+    bot: &Bot,
+    message: &Message,
+    f1: &F1,
+    input: &str,
+) -> ResponseResult<Message> {
+    let chat_id = message.chat.id;
+    let reply = match PredictionUser::from_message(message) {
+        Ok(Some(user)) => f1
+            .predict(chat_id, &user, input, Utc::now())
+            .await
+            .unwrap_or_else(|err| {
+                warn!(error = %ErrorChain(&err), "Failed to handle race prediction");
+                format!("Failed to handle race prediction: {err}")
+            }),
+        Ok(None) => "Race predictions can only be submitted by a user account.".to_owned(),
+        Err(err) => {
+            warn!(error = %ErrorChain(&err), "Failed to identify prediction sender");
+            format!("Failed to handle race prediction: {err}")
+        }
+    };
+    bot.send_message(chat_id, reply).await
+}
+
+async fn send_f1_predictions(bot: &Bot, chat_id: ChatId, f1: &F1) -> ResponseResult<Message> {
+    let reply = f1
+        .predictions(chat_id, Utc::now())
+        .await
+        .unwrap_or_else(|err| {
+            warn!(error = %ErrorChain(&err), "Failed to load race predictions");
+            format!("Failed to load race predictions: {err}")
+        });
+    bot.send_message(chat_id, reply).await
+}
+
 async fn send_link_stats(
     bot: &Bot,
     chat_id: ChatId,
@@ -363,6 +406,22 @@ mod tests {
         assert_eq!(
             route_message(Some("/stats"), "guenther_bot"),
             RouteAction::HandleCommand(Command::Stats(String::new()))
+        );
+    }
+
+    #[test]
+    fn predict_and_predictions_route_correctly() {
+        assert_eq!(
+            route_message(Some("/predict VER NOR LEC"), "guenther_bot"),
+            RouteAction::HandleCommand(Command::Predict("VER NOR LEC".to_owned()))
+        );
+        assert_eq!(
+            route_message(Some("/predict"), "guenther_bot"),
+            RouteAction::HandleCommand(Command::Predict(String::new()))
+        );
+        assert_eq!(
+            route_message(Some("/predictions"), "guenther_bot"),
+            RouteAction::HandleCommand(Command::Predictions)
         );
     }
 

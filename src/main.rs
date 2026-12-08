@@ -89,7 +89,6 @@ async fn main() -> color_eyre::Result<()> {
     let voice_lines = VoiceLines::from_env();
     #[cfg(feature = "voice-line-capture")]
     let voice_lines = voice_lines.with_telegram_files(telegram_files.clone());
-    let f1 = F1::new(config.f1)?;
 
     let mut bot = Bot::from_env();
     if let Some(api_url) = config.telegram.api_url.clone() {
@@ -109,6 +108,7 @@ async fn main() -> color_eyre::Result<()> {
     );
 
     let pool = db::connect(&config.database_url).await?;
+    let f1 = F1::new(config.f1, pool.clone())?;
     let media_cache = MediaCache::new(pool.clone());
     let media_posts = MediaPosts::new(pool.clone());
     info!("Database ready");

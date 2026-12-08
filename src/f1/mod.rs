@@ -1,34 +1,47 @@
 mod error;
+mod predictions;
 mod schedule;
 mod standings;
 
-use crate::{config::F1Config, f1::error::Result};
+use crate::{
+    config::F1Config,
+    f1::{error::Result, predictions::RacePredictions},
+};
+use chrono::{DateTime, Utc};
 use reqwest::Client;
+use sqlx::SqlitePool;
+use teloxide::types::ChatId;
 
 pub use crate::f1::error::F1Error;
+pub use crate::f1::predictions::PredictionUser;
 pub use crate::f1::schedule::ScheduleView;
 
-/// Fetches and formats Formula 1 data using one reusable HTTP client.
+/// Fetches and formats Formula 1 data using one reusable HTTP client
 #[derive(Debug, Clone)]
 pub struct F1 {
     http: Client,
     config: F1Config,
+    predictions: RacePredictions,
 }
 
 impl F1 {
-    /// Build the Formula 1 client.
+    /// Build the Formula 1 client
     ///
     /// # Errors
     ///
     /// Returns an error if the HTTP client cannot be built.
-    pub fn new(config: F1Config) -> Result<Self> {
+    pub fn new(config: F1Config, pool: SqlitePool) -> Result<Self> {
         let http = Client::builder()
             .build()
             .map_err(F1Error::BuildHttpClient)?;
-        Ok(Self { http, config })
+        Ok(Self {
+            http,
+            config,
+            predictions: RacePredictions::new(pool, config.utc_offset),
+        })
     }
 
-    /// Fetch and format the requested sessions from the next race weekend.
+    /// Fetch and format the requested sessions from the next race weekend
     ///
     /// # Errors
     ///
@@ -37,7 +50,7 @@ impl F1 {
         schedule::next_race_message(&self.http, view, self.config.utc_offset).await
     }
 
-    /// Fetch and format the countdown to the next race-weekend session.
+    /// Fetch and format the countdown to the next race-weekend session
     ///
     /// # Errors
     ///
@@ -46,12 +59,38 @@ impl F1 {
         schedule::countdown_message(&self.http, self.config.utc_offset).await
     }
 
-    /// Fetch and format the current driver and constructor standings.
+    /// Fetch and format the current driver and constructor standings
     ///
     /// # Errors
     ///
     /// Returns an error if either request fails or either standings list is empty.
     pub async fn standings(&self) -> Result<String> {
         standings::standings_message(&self.http).await
+    }
+
+    /// Set, replace, or inspect a user's podium prediction for the next race
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if Jolpica or SQLite fails.
+    pub async fn predict(
+        &self,
+        chat_id: ChatId,
+        user: &PredictionUser,
+        input: &str,
+        now: DateTime<Utc>,
+    ) -> Result<String> {
+        self.predictions
+            .predict(&self.http, chat_id, user, input, now)
+            .await
+    }
+
+    /// Fetch any newly available race results and format this chat's prediction standings
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if Jolpica or SQLite fails.
+    pub async fn predictions(&self, chat_id: ChatId, now: DateTime<Utc>) -> Result<String> {
+        self.predictions.standings(&self.http, chat_id, now).await
     }
 }
