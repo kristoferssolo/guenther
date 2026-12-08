@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                m.sender_id,\n                m.created_at,\n                m.text AS \"text!\"\n            FROM\n                chat_messages AS m\n            WHERE\n                m.chat_id = ?1\n                AND m.created_at < ?2\n                AND m.text LIKE '%http%'\n                AND m.sender_is_bot = 0\n                AND m.sender_id > 0\n                AND NOT EXISTS (\n                    SELECT\n                        1\n                    FROM\n                        chat_message_optouts AS o\n                    WHERE\n                        o.chat_id = m.chat_id\n                        AND o.user_id = m.sender_id\n                        AND (\n                            o.recorded_since IS NULL\n                            OR m.created_at < o.recorded_since\n                            OR (\n                                m.created_at = o.recorded_since\n                                AND m.message_id < o.recorded_from_message_id\n                            )\n                        )\n                )\n            ORDER BY\n                m.created_at,\n                m.message_id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "sender_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "sender_id"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "text!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "text"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "bdcbf2ba5fd5e6ea34d1d149c1be71b3b41cc9c1916f09e6748b3ae8ab0fbfc8"
+}

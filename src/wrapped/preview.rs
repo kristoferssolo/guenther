@@ -73,9 +73,10 @@ fn group_lines(report: &WrappedReport, time_zone: &TimeZone, lines: &mut Vec<Str
         ));
     }
     lines.push(format!(
-        "Links: {}{}",
+        "Links: {}{}, {}",
         group.links.links,
-        platforms(&group.links.platforms)
+        platforms(&group.links.platforms),
+        counted(group.links.reposts, "repost")
     ));
     if let Some(link) = &group.links.most_reshared {
         lines.push(format!(
@@ -135,7 +136,7 @@ fn stats_lines(stats: &DriverStats, lines: &mut Vec<String>) {
         lines.push(format!("  {}", files.join(", ")));
     }
     let supplier = &stats.parts_supplier;
-    if supplier.links > 0 {
+    if supplier.links > 0 || supplier.reposts > 0 {
         lines.push(format!(
             "  Links: {}{}, {}",
             supplier.links,
@@ -240,7 +241,7 @@ mod tests {
         wrapped::{
             aliases::Aliases,
             season::Season,
-            stats::{MessageRow, Tally, Thresholds},
+            stats::{LinkRow, MessageRow, Tally, Thresholds},
         },
     };
     use claims::assert_ok;
@@ -290,6 +291,17 @@ mod tests {
         tally.add_message(message(1, "Alice", "2026-03-08T04:00:10Z", "Max!"));
         tally.add_message(message(1, "Alice", "2026-03-08T04:00:20Z", "Verstappen"));
         tally.add_message(message(2, "Bob", "2026-03-08T05:00:00Z", "Ferrari"));
+        let link = |sender_id, at| LinkRow {
+            sender_id,
+            platform: "YouTube".to_owned(),
+            key: "youtube:video:a".to_owned(),
+            url: "https://youtu.be/a".to_owned(),
+            created_at: utc(at),
+        };
+        tally.add_links([
+            link(1, "2026-03-08T04:00:10Z"),
+            link(2, "2026-03-08T05:00:00Z"),
+        ]);
         let report = tally.finish(-100, "Europe/Riga", &[]);
 
         assert_eq!(
@@ -303,12 +315,14 @@ mod tests {
              Busiest round: R1 Australian Grand Prix, 3 messages\n\
              Quietest round: R1 Australian Grand Prix, 3 messages\n\
              Loudest minute: Sun 8 Mar 2026 06:00, 2 messages, R1\n\
-             Links: 0\n\
+             Links: 1 (YouTube 1), 1 repost\n\
+             Most reshared: 2x https://youtu.be/a\n\
              \n\
              Alice: 2 messages, 1/1 weekends\n  \
              Driver: Max Verstappen (2), Team: Red Bull Racing (2)\n  \
              text 2, photos 0, videos 0, GIFs 0, stickers 0, voice 0 (0 min), video notes 0, other 0\n  \
-             Grand Prix: R1 Australian Grand Prix, 2 messages\n\
+             Grand Prix: R1 Australian Grand Prix, 2 messages\n  \
+             Links: 1 (YouTube 1), 0 reposts\n\
              \n\
              Bob (Reserve Driver): 1 message, 1/1 weekends\n  \
              Team: Ferrari (1)"

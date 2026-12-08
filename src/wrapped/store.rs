@@ -4,17 +4,26 @@ use crate::{
     wrapped::{
         Result,
         season::Season,
-        stats::{LinkRow, MessageRow, Tally},
+        stats::{MessageRow, Tally},
     },
 };
+use chrono::{DateTime, Utc};
 use futures::TryStreamExt;
 use sqlx::SqlitePool;
 use teloxide::types::ChatId;
 
-// Both queries leave out what `ChatMessages::record` would not store now:
-// messages of users who are opted out, or that predate their opt-in. Link
-// posts are not deleted on opt-out, so this matters most for them. They also
-// leave out bots and messages sent on behalf of a chat (negative ids).
+// The message queries leave out what `ChatMessages::record` would not store
+// now: messages of users who are opted out, or that predate their opt-in.
+// They also leave out bots and messages sent on behalf of a chat (negative
+// ids).
+
+/// A message whose text may contain a link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkMessage {
+    pub sender_id: i64,
+    pub created_at: DateTime<Utc>,
+    pub text: String,
+}
 
 /// Reads a chat's season from the database.
 #[derive(Debug, Clone)]
@@ -108,47 +117,53 @@ impl WrappedStore {
         Ok(())
     }
 
-    /// `chat_id`'s delivered links up to the end of `season`, including the
-    /// ones before it, which mark later shares as reposts.
+    /// `chat_id`'s messages that may contain a link, up to the end of
+    /// `season`, oldest first. Earlier seasons' links mark later posts as
+    /// reposts.
     ///
     /// # Errors
     ///
     /// Returns an error when the query fails.
-    pub async fn links(&self, chat_id: ChatId, season: &Season) -> Result<Vec<LinkRow>> {
+    pub async fn link_messages(
+        &self,
+        chat_id: ChatId,
+        season: &Season,
+    ) -> Result<Vec<LinkMessage>> {
         let end = db::timestamp(season.end);
         let rows = sqlx::query!(
             r#"
             SELECT
-                p.sender_id,
-                p.platform,
-                p.cache_key,
-                p.url,
-                p.created_at
+                m.sender_id,
+                m.created_at,
+                m.text AS "text!"
             FROM
-                media_posts AS p
+                chat_messages AS m
             WHERE
-                p.chat_id = ?1
-                AND p.created_at < ?2
-                AND p.sender_id > 0
+                m.chat_id = ?1
+                AND m.created_at < ?2
+                AND m.text LIKE '%http%'
+                AND m.sender_is_bot = 0
+                AND m.sender_id > 0
                 AND NOT EXISTS (
                     SELECT
                         1
                     FROM
                         chat_message_optouts AS o
                     WHERE
-                        o.chat_id = p.chat_id
-                        AND o.user_id = p.sender_id
+                        o.chat_id = m.chat_id
+                        AND o.user_id = m.sender_id
                         AND (
                             o.recorded_since IS NULL
-                            OR p.created_at < o.recorded_since
+                            OR m.created_at < o.recorded_since
                             OR (
-                                p.created_at = o.recorded_since
-                                AND p.message_id < o.recorded_from_message_id
+                                m.created_at = o.recorded_since
+                                AND m.message_id < o.recorded_from_message_id
                             )
                         )
                 )
             ORDER BY
-                p.id
+                m.created_at,
+                m.message_id
             "#,
             chat_id.0,
             end,
@@ -158,12 +173,10 @@ impl WrappedStore {
         Ok(rows
             .into_iter()
             .filter_map(|row| {
-                Some(LinkRow {
+                Some(LinkMessage {
                     sender_id: row.sender_id,
-                    platform: row.platform,
-                    cache_key: row.cache_key,
-                    url: row.url,
                     created_at: db::parse_timestamp(&row.created_at)?,
+                    text: row.text,
                 })
             })
             .collect())
@@ -225,6 +238,32 @@ mod tests {
         assert_ok!(DateTime::parse_from_rfc3339(rfc3339)).with_timezone(&Utc)
     }
 
+    async fn insert_text(
+        pool: &SqlitePool,
+        chat_id: ChatId,
+        message_id: i64,
+        sender_id: i64,
+        is_bot: bool,
+        created_at: &str,
+        text: &str,
+    ) {
+        assert_ok!(
+            sqlx::query(
+                "INSERT INTO chat_messages (chat_id, message_id, sender_id, sender_name, \
+                 sender_is_bot, created_at, kind, text, char_len, is_forward, source) \
+                 VALUES (?, ?, ?, 'Name', ?, ?, 'text', ?, 2, 0, 'import')",
+            )
+            .bind(chat_id.0)
+            .bind(message_id)
+            .bind(sender_id)
+            .bind(is_bot)
+            .bind(created_at)
+            .bind(text)
+            .execute(pool)
+            .await
+        );
+    }
+
     async fn insert_message(
         pool: &SqlitePool,
         chat_id: ChatId,
@@ -233,37 +272,21 @@ mod tests {
         is_bot: bool,
         created_at: &str,
     ) {
-        assert_ok!(
-            sqlx::query(
-                "INSERT INTO chat_messages (chat_id, message_id, sender_id, sender_name, \
-                 sender_is_bot, created_at, kind, text, char_len, is_forward, source) \
-                 VALUES (?, ?, ?, 'Name', ?, ?, 'text', 'hi', 2, 0, 'import')",
-            )
-            .bind(chat_id.0)
-            .bind(message_id)
-            .bind(sender_id)
-            .bind(is_bot)
-            .bind(created_at)
-            .execute(pool)
-            .await
-        );
+        insert_text(
+            pool, chat_id, message_id, sender_id, is_bot, created_at, "hi",
+        )
+        .await;
     }
 
-    async fn insert_link(pool: &SqlitePool, message_id: i64, sender_id: i64, created_at: &str) {
-        assert_ok!(
-            sqlx::query(
-                "INSERT INTO media_posts (chat_id, message_id, sender_id, sender_name, platform, \
-                 cache_key, url, cache_hit, created_at) \
-                 VALUES (?, ?, ?, 'Name', 'instagram', ?, 'https://example.com', 0, ?)",
-            )
-            .bind(CHAT.0)
-            .bind(message_id)
-            .bind(sender_id)
-            .bind(format!("key-{message_id}"))
-            .bind(created_at)
-            .execute(pool)
-            .await
-        );
+    async fn insert_link(
+        pool: &SqlitePool,
+        message_id: i64,
+        sender_id: i64,
+        is_bot: bool,
+        created_at: &str,
+        text: &str,
+    ) {
+        insert_text(pool, CHAT, message_id, sender_id, is_bot, created_at, text).await;
     }
 
     async fn opt_out(pool: &SqlitePool, user_id: i64, since: Option<&str>) {
@@ -297,11 +320,61 @@ mod tests {
         insert_message(&pool, OTHER_CHAT, 1, ALICE, false, "2026-02-01 10:00:00").await;
         opt_out(&pool, DAVE, None).await;
         opt_out(&pool, EVE, Some("2026-02-10 12:00:00")).await;
-        // Link posts are kept on opt-out, so the report must skip them.
-        insert_link(&pool, 1, ALICE, "2026-02-01 10:00:00").await;
-        insert_link(&pool, 4, DAVE, "2026-02-01 10:00:03").await;
-        insert_link(&pool, 5, EVE, "2026-02-05 10:00:00").await;
-        insert_link(&pool, 51, EVE, "2026-02-10 12:00:00").await;
+        // Last season's post makes this season's post of the video a repost.
+        insert_link(
+            &pool,
+            70,
+            ALICE,
+            false,
+            "2025-12-01 10:00:00",
+            "https://youtu.be/a",
+        )
+        .await;
+        insert_link(
+            &pool,
+            71,
+            ALICE,
+            false,
+            "2026-02-02 10:00:00",
+            "https://www.youtube.com/watch?v=a and https://formula1.com/x",
+        )
+        .await;
+        insert_link(
+            &pool,
+            72,
+            BOT,
+            true,
+            "2026-02-02 10:00:01",
+            "https://bot.example",
+        )
+        .await;
+        insert_link(
+            &pool,
+            73,
+            DAVE,
+            false,
+            "2026-02-02 10:00:02",
+            "https://dave.example",
+        )
+        .await;
+        insert_link(
+            &pool,
+            74,
+            EVE,
+            false,
+            "2026-02-02 10:00:03",
+            "https://eve.example",
+        )
+        .await;
+        insert_link(
+            &pool,
+            75,
+            EVE,
+            false,
+            "2026-02-11 10:00:00",
+            "https://eve.example/a",
+        )
+        .await;
 
         let wrapped = assert_ok!(Wrapped::new(pool, TimeZone::UTC));
         let season = assert_ok!(wrapped.season(2026, &[], utc("2027-02-01T00:00:00Z")));
@@ -314,9 +387,16 @@ mod tests {
             .iter()
             .map(|person| (person.user_id, person.messages))
             .collect();
-        assert_eq!(people, [(ALICE, 1), (EVE, 1)]);
-        assert_eq!(report.group.messages, 2);
-        assert_eq!(report.group.links.links, 2);
+        assert_eq!(people, [(ALICE, 2), (EVE, 2)]);
+        assert_eq!(report.group.messages, 4);
+        let links = &report.group.links;
+        assert_eq!((links.links, links.reposts), (2, 1));
+        let platforms: Vec<&str> = links
+            .platforms
+            .iter()
+            .map(|platform| platform.platform.as_str())
+            .collect();
+        assert_eq!(platforms, ["eve.example", "formula1.com"]);
         assert_eq!(report.time_zone, "UTC");
         assert!(
             report

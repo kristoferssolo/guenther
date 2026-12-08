@@ -65,12 +65,13 @@ pub struct MessageRow {
     pub sticker_set_name: Option<String>,
 }
 
-/// One delivered media link, as Wrapped reads it.
+/// One link posted in a message, as Wrapped reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkRow {
     pub sender_id: i64,
     pub platform: String,
-    pub cache_key: String,
+    /// Equal for links to the same thing.
+    pub key: String,
     pub url: String,
     pub created_at: DateTime<Utc>,
 }
@@ -204,8 +205,9 @@ impl<'a> Tally<'a> {
         }
     }
 
-    /// Count the chat's delivered links. Links shared before the season
-    /// only mark later shares of the same media as reposts.
+    /// Count the chat's posted links. The first post of a key is a link of
+    /// its sender; later posts are reposts of theirs. Links posted before the
+    /// season only mark later posts as reposts.
     pub fn add_links(&mut self, links: impl IntoIterator<Item = LinkRow>) {
         self.links.extend(links);
     }
@@ -604,13 +606,13 @@ impl<'a> Tally<'a> {
         let mut group = LinkTally::default();
         let mut shares: HashMap<&str, (u32, &LinkRow)> = HashMap::new();
         for link in links {
-            let repost = !seen.insert(link.cache_key.as_str());
+            let repost = !seen.insert(link.key.as_str());
             if !self.season.contains(link.created_at) {
                 continue;
             }
             group.add(link, repost);
             people.entry(link.sender_id).or_default().add(link, repost);
-            let (count, latest) = shares.entry(&link.cache_key).or_insert((0, link));
+            let (count, latest) = shares.entry(&link.key).or_insert((0, link));
             *count = count.saturating_add(1);
             *latest = link;
         }
@@ -628,6 +630,7 @@ impl<'a> Tally<'a> {
             economy: LinkEconomy {
                 links: supplier.links,
                 platforms: supplier.platforms,
+                reposts: supplier.reposts,
                 most_reshared,
             },
         }
@@ -649,10 +652,11 @@ struct LinkTally {
 
 impl LinkTally {
     fn add(&mut self, link: &LinkRow, repost: bool) {
-        self.links = self.links.saturating_add(1);
-        increment(&mut self.platforms, link.platform.clone());
         if repost {
             self.reposts = self.reposts.saturating_add(1);
+        } else {
+            self.links = self.links.saturating_add(1);
+            increment(&mut self.platforms, link.platform.clone());
         }
     }
 
@@ -891,12 +895,12 @@ mod tests {
         }
     }
 
-    fn link(sender_id: i64, at: &str, platform: &str, cache_key: &str) -> LinkRow {
+    fn link(sender_id: i64, at: &str, platform: &str, key: &str) -> LinkRow {
         LinkRow {
             sender_id,
             platform: platform.to_owned(),
-            cache_key: cache_key.to_owned(),
-            url: format!("https://example.com/{cache_key}?at={at}"),
+            key: key.to_owned(),
+            url: format!("https://example.com/{key}?at={at}"),
             created_at: utc(at),
         }
     }
@@ -1316,31 +1320,35 @@ mod tests {
     }
 
     #[test]
-    fn links_count_platforms_and_reposts() {
+    fn the_first_sender_of_a_link_gets_it_and_later_posts_are_reposts() {
         let links = vec![
-            link(BOB, "2025-12-01T10:00:00Z", "instagram", "reel-1"),
-            link(ALICE, "2026-02-01T10:00:00Z", "instagram", "reel-1"),
-            link(ALICE, "2026-02-01T11:00:00Z", "tiktok", "clip-1"),
-            link(ALICE, "2026-02-01T12:00:00Z", "instagram", "reel-2"),
-            link(BOB, "2026-02-02T10:00:00Z", "tiktok", "clip-1"),
-            link(CARL, "2026-02-03T10:00:00Z", "tiktok", "clip-1"),
-            link(ALICE, "2026-03-21T12:00:00Z", "instagram", "reel-3"),
+            link(BOB, "2025-12-01T10:00:00Z", "Instagram", "reel-1"),
+            link(ALICE, "2026-02-01T10:00:00Z", "Instagram", "reel-1"),
+            link(ALICE, "2026-02-01T11:00:00Z", "TikTok", "clip-1"),
+            link(ALICE, "2026-02-01T12:00:00Z", "Instagram", "reel-2"),
+            link(ALICE, "2026-02-01T12:30:00Z", "YouTube", "video-1"),
+            link(BOB, "2026-02-02T10:00:00Z", "TikTok", "clip-1"),
+            link(CARL, "2026-02-03T10:00:00Z", "TikTok", "clip-1"),
+            link(ALICE, "2026-02-04T10:00:00Z", "Instagram", "reel-2"),
+            link(ALICE, "2026-03-21T12:00:00Z", "Instagram", "reel-3"),
         ];
         let report = compute(regulars(), links, &[]);
 
         let supplier = &stats(&report, ALICE).parts_supplier;
         assert_eq!(supplier.links, 3);
-        assert_eq!(supplier.reposts, 1);
+        // Her post of Bob's pre-season reel-1 and her second reel-2.
+        assert_eq!(supplier.reposts, 2);
         let platforms: Vec<(&str, u32)> = supplier
             .platforms
             .iter()
             .map(|platform| (platform.platform.as_str(), platform.links))
             .collect();
-        assert_eq!(platforms, [("instagram", 2), ("tiktok", 1)]);
-        assert_eq!(stats(&report, BOB).parts_supplier.reposts, 1);
+        assert_eq!(platforms, [("Instagram", 1), ("TikTok", 1), ("YouTube", 1)]);
+        let bob = &stats(&report, BOB).parts_supplier;
+        assert_eq!((bob.links, bob.reposts), (0, 1));
 
         let economy = &report.group.links;
-        assert_eq!(economy.links, 5);
+        assert_eq!((economy.links, economy.reposts), (3, 4));
         assert_eq!(
             economy.most_reshared,
             Some(ResharedLink {

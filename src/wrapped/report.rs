@@ -138,18 +138,21 @@ pub struct TopFile {
     pub uses: u32,
 }
 
-/// Links this person shared that Guenther delivered.
+/// Links in this person's messages.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PartsSupplier {
+    /// Links nobody had posted in the chat before.
     pub links: u32,
     /// Most links first.
     pub platforms: Vec<PlatformCount>,
-    /// Links someone had already shared in the chat.
+    /// Posts of links someone, maybe this person, had already posted.
     pub reposts: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlatformCount {
+    /// A platform name, such as `YouTube` or `X`, or else the link's host
+    /// without `www.`, such as `formula1.com`.
     pub platform: String,
     pub links: u32,
 }
@@ -239,13 +242,17 @@ pub struct LoudestMinute {
     pub round: Option<u32>,
 }
 
-/// Links Guenther delivered in the chat.
+/// Links posted in the chat. Variants of one link, such as `youtu.be` and
+/// `youtube.com` or with tracking parameters, count as the same link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LinkEconomy {
+    /// Links first posted this season.
     pub links: u32,
     /// Most links first.
     pub platforms: Vec<PlatformCount>,
-    /// The link shared most often this season, if any was shared twice.
+    /// Later posts of a link.
+    pub reposts: u32,
+    /// The link posted most often this season, if any was posted twice.
     pub most_reshared: Option<ResharedLink>,
 }
 
