@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n                SELECT\n                    message_id,\n                    sender_id,\n                    sender_name,\n                    sender_is_bot AS \"sender_is_bot: bool\",\n                    created_at,\n                    kind,\n                    text,\n                    char_len,\n                    reply_to_message_id,\n                    reply_to_sender_id,\n                    media_group_id,\n                    is_forward AS \"is_forward: bool\",\n                    duration_secs,\n                    file_unique_id,\n                    sticker_set_name,\n                    sticker_emoji,\n                    source,\n                    edited_at\n                FROM\n                    chat_messages\n                WHERE\n                    chat_id = ?\n                ORDER BY\n                    message_id\n                ",
+  "query": "\n                SELECT\n                    message_id,\n                    sender_id,\n                    sender_name,\n                    sender_is_bot AS \"sender_is_bot: bool\",\n                    created_at,\n                    kind,\n                    text,\n                    char_len,\n                    reply_to_message_id,\n                    reply_to_sender_id,\n                    media_group_id,\n                    is_forward AS \"is_forward: bool\",\n                    duration_secs,\n                    file_unique_id,\n                    file_id,\n                    sticker_set_name,\n                    sticker_emoji,\n                    source,\n                    edited_at\n                FROM\n                    chat_messages\n                WHERE\n                    chat_id = ?\n                ORDER BY\n                    message_id\n                ",
   "describe": {
     "columns": [
       {
@@ -158,8 +158,19 @@
         }
       },
       {
-        "name": "sticker_set_name",
+        "name": "file_id",
         "ordinal": 14,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "file_id"
+          }
+        }
+      },
+      {
+        "name": "sticker_set_name",
+        "ordinal": 15,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -170,7 +181,7 @@
       },
       {
         "name": "sticker_emoji",
-        "ordinal": 15,
+        "ordinal": 16,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -181,7 +192,7 @@
       },
       {
         "name": "source",
-        "ordinal": 16,
+        "ordinal": 17,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -192,7 +203,7 @@
       },
       {
         "name": "edited_at",
-        "ordinal": 17,
+        "ordinal": 18,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -222,9 +233,10 @@
       true,
       true,
       true,
+      true,
       false,
       true
     ]
   },
-  "hash": "511e2b5a499991ada567b6ab2f2c4b994d7c1e8355fcdd3d5eabc5af8afa5635"
+  "hash": "4532cb21ef8b9d8294b3dfbbf2fb0f4f82b136586878226f42604a32b5cd2e32"
 }

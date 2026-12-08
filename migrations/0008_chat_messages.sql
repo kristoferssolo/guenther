@@ -37,8 +37,10 @@ CREATE TABLE chat_messages (
     is_forward INTEGER NOT NULL CHECK (is_forward IN (0, 1)),
     -- Voice messages, video notes, and videos only.
     duration_secs INTEGER CHECK (duration_secs >= 0),
-    -- Stickers and animations only.
+    -- Stickers and animations only. `file_unique_id` is stable and groups
+    -- repeats; `file_id` is what the bot needs to send the file again.
     file_unique_id TEXT,
+    file_id TEXT,
     sticker_set_name TEXT,
     sticker_emoji TEXT,
     source TEXT NOT NULL CHECK (source IN ('live', 'import')),

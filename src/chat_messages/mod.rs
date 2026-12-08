@@ -47,6 +47,9 @@ pub struct ChatMessage {
     pub duration_secs: Option<u32>,
     /// Stable file id of stickers and animations, the same for every bot.
     pub file_unique_id: Option<String>,
+    /// This bot's id for sending the sticker or animation again; unlike
+    /// `file_unique_id`, it can change over time.
+    pub file_id: Option<String>,
     pub sticker_set_name: Option<String>,
     pub sticker_emoji: Option<String>,
     pub source: MessageSource,
@@ -78,9 +81,9 @@ impl ChatMessage {
             .or_else(|| msg.video_note().map(|note| note.duration))
             .or_else(|| msg.video().map(|video| video.duration));
         let sticker = msg.sticker();
-        let file_unique_id = sticker
-            .map(|sticker| &sticker.file.unique_id)
-            .or_else(|| msg.animation().map(|animation| &animation.file.unique_id));
+        let file = sticker
+            .map(|sticker| &sticker.file)
+            .or_else(|| msg.animation().map(|animation| &animation.file));
         Ok(Some(Self {
             chat_id: msg.chat.id,
             message_id: msg.id,
@@ -93,7 +96,8 @@ impl ChatMessage {
             media_group_id: msg.media_group_id().map(|id| id.0.clone()),
             is_forward: msg.forward_origin().is_some(),
             duration_secs: duration.map(Seconds::seconds),
-            file_unique_id: file_unique_id.map(|id| id.0.clone()),
+            file_unique_id: file.map(|file| file.unique_id.0.clone()),
+            file_id: file.map(|file| file.id.0.clone()),
             sticker_set_name: sticker.and_then(|sticker| sticker.set_name.clone()),
             sticker_emoji: sticker.and_then(|sticker| sticker.emoji.clone()),
             source: MessageSource::Live,
@@ -168,6 +172,7 @@ impl ChatMessages {
                     is_forward,
                     duration_secs,
                     file_unique_id,
+                    file_id,
                     sticker_set_name,
                     sticker_emoji,
                     source,
@@ -189,6 +194,7 @@ impl ChatMessages {
                 ?13,
                 ?14,
                 ?15,
+                ?20,
                 ?16,
                 ?17,
                 ?18,
@@ -215,6 +221,7 @@ impl ChatMessages {
             message.sticker_emoji,
             source,
             edited_at,
+            message.file_id,
         )
         .execute(&self.pool)
         .await?;
@@ -438,6 +445,7 @@ mod tests {
         is_forward: bool,
         duration_secs: Option<i64>,
         file_unique_id: Option<String>,
+        file_id: Option<String>,
         sticker_set_name: Option<String>,
         sticker_emoji: Option<String>,
         source: String,
@@ -468,6 +476,7 @@ mod tests {
                     is_forward AS "is_forward: bool",
                     duration_secs,
                     file_unique_id,
+                    file_id,
                     sticker_set_name,
                     sticker_emoji,
                     source,
@@ -538,47 +547,55 @@ mod tests {
     }
 
     #[rstest]
-    #[case::text(json!({ "text": "hello" }), "text")]
+    #[case::text(json!({ "text": "hello" }), "text", None)]
     #[case::photo(
         json!({ "photo": [with(file("p"), json!({ "width": 1, "height": 1 }))] }),
-        "photo"
+        "photo", None
     )]
     #[case::video(
         json!({ "video": with(file("v"), json!({ "width": 1, "height": 1, "duration": 3, "mime_type": "video/mp4" })) }),
-        "video"
+        "video", None
     )]
     #[case::animation(
         json!({ "animation": with(file("a"), json!({ "width": 1, "height": 1, "duration": 2, "mime_type": "video/mp4" })) }),
-        "animation"
+        "animation", Some("a")
     )]
     #[case::sticker(
         json!({ "sticker": with(file("s"), json!({
             "width": 1, "height": 1, "is_animated": false, "is_video": false, "type": "regular",
         })) }),
-        "sticker"
+        "sticker", Some("s")
     )]
-    #[case::voice(json!({ "voice": with(file("vo"), json!({ "duration": 4, "mime_type": "audio/ogg" })) }), "voice")]
+    #[case::voice(json!({ "voice": with(file("vo"), json!({ "duration": 4, "mime_type": "audio/ogg" })) }), "voice", None)]
     #[case::video_note(
         json!({ "video_note": with(file("n"), json!({ "length": 1, "duration": 5 })) }),
-        "video_note"
+        "video_note", None
     )]
-    #[case::audio(json!({ "audio": with(file("au"), json!({ "duration": 6, "mime_type": "audio/mpeg" })) }), "audio")]
-    #[case::document(json!({ "document": file("d") }), "document")]
+    #[case::audio(json!({ "audio": with(file("au"), json!({ "duration": 6, "mime_type": "audio/mpeg" })) }), "audio", None)]
+    #[case::document(json!({ "document": file("d") }), "document", None)]
     #[case::poll(
         json!({ "poll": {
             "id": "1", "question": "Who wins?", "options": [], "total_voter_count": 0,
             "is_closed": false, "is_anonymous": false, "type": "regular",
             "allows_multiple_answers": false,
         } }),
-        "poll"
+        "poll", None
     )]
-    #[case::location(json!({ "location": { "latitude": 1.0, "longitude": 2.0 } }), "other")]
-    #[case::dice(json!({ "dice": { "emoji": "🎲", "value": 3 } }), "other")]
+    #[case::location(json!({ "location": { "latitude": 1.0, "longitude": 2.0 } }), "other", None)]
+    #[case::dice(json!({ "dice": { "emoji": "🎲", "value": 3 } }), "other", None)]
     #[tokio::test]
-    async fn records_each_kind(#[case] content: Value, #[case] kind: &str) {
+    async fn records_each_kind(
+        #[case] content: Value,
+        #[case] kind: &str,
+        #[case] file_unique_id: Option<&str>,
+    ) {
         let store = store().await;
         assert!(assert_ok!(store.record_message(&message(1, content)).await));
-        assert_eq!(only_row(&store).await.kind, kind);
+        let row = only_row(&store).await;
+        assert_eq!(row.kind, kind);
+        assert_eq!(row.file_unique_id.as_deref(), file_unique_id);
+        let file_id = file_unique_id.map(|unique_id| format!("id-{unique_id}"));
+        assert_eq!(row.file_id, file_id);
     }
 
     #[rstest]
