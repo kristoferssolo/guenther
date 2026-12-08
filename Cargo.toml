@@ -22,6 +22,8 @@ infer = "0.22"
 image = { version = "0.25", default-features = false, features = [
   "png",
 ], optional = true }
+# The runtime image has no system tz database, so bundle one as a fallback.
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 noto-sans-mono-bitmap = { version = "0.4", default-features = false, features = [
   "bold",
   "regular",

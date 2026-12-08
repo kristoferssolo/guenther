@@ -6,6 +6,7 @@ mod openrouter;
 mod platform;
 mod telegram;
 
+use jiff::tz::TimeZone;
 use std::env;
 use tracing::warn;
 
@@ -21,6 +22,8 @@ pub use crate::config::telegram::TelegramConfig;
 pub struct Config {
     pub chat_id: Option<i64>,
     pub database_url: String,
+    /// The chats' time zone, from the IANA name in `TIME_ZONE`; UTC by default.
+    pub time_zone: TimeZone,
     pub cobalt: CobaltConfig,
     pub platforms: PlatformConfig,
     pub f1: F1Config,
@@ -43,6 +46,7 @@ impl Config {
             chat_id,
             database_url: get_string_from_env("DATABASE_URL")
                 .unwrap_or_else(|| crate::db::DEFAULT_DATABASE_URL.to_owned()),
+            time_zone: time_zone_from_env(),
             cobalt: CobaltConfig::from_env(),
             platforms: PlatformConfig::from_env(),
             f1: F1Config::from_env(),
@@ -52,6 +56,16 @@ impl Config {
             openrouter: OpenRouterConfig::from_env(),
         }
     }
+}
+
+fn time_zone_from_env() -> TimeZone {
+    let Some(raw) = get_string_from_env("TIME_ZONE") else {
+        return TimeZone::UTC;
+    };
+    TimeZone::get(&raw).unwrap_or_else(|err| {
+        warn!(raw = %raw, error = %err, "TIME_ZONE is set but invalid; expected an IANA name such as Europe/Riga");
+        TimeZone::UTC
+    })
 }
 
 fn get_string_from_env(env_key: &str) -> Option<String> {

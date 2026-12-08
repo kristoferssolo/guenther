@@ -20,6 +20,7 @@ fn with_clean_config_env<T>(f: impl FnOnce() -> T) -> T {
             ("COBALT_API_KEY", None),
             ("ENABLED_PLATFORMS", None),
             ("F1_UTC_OFFSET", None),
+            ("TIME_ZONE", None),
             ("DATABASE_URL", None),
             ("OPENROUTER_API_KEY", None),
             ("OPENROUTER_MODEL", None),
@@ -111,6 +112,17 @@ fn platforms_parse_and_display_with_standard_traits() {
 fn f1_utc_offset(#[case] raw: Option<&str>, #[case] expected_seconds: i32) {
     let offset = config_with(&[("F1_UTC_OFFSET", raw)]).f1.utc_offset;
     assert_eq!(offset.local_minus_utc(), expected_seconds);
+}
+
+#[rstest]
+#[case::iana(Some("Europe/Riga"), "Europe/Riga")]
+#[case::padded(Some(" America/New_York "), "America/New_York")]
+#[case::invalid(Some("Mars/Olympus"), "UTC")]
+#[case::offset(Some("+3"), "UTC")]
+#[case::missing(None, "UTC")]
+fn time_zone(#[case] raw: Option<&str>, #[case] expected: &str) {
+    let time_zone = config_with(&[("TIME_ZONE", raw)]).time_zone;
+    assert_eq!(time_zone.iana_name(), Some(expected));
 }
 
 #[rstest]
