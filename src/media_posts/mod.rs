@@ -6,10 +6,14 @@ pub use crate::media_posts::{
     report::{LinkStats, ShareCount},
 };
 
-use crate::{db, handler::MediaLink};
+use crate::{
+    db,
+    handler::MediaLink,
+    utils::{MessageSender, UserIdOutOfRange},
+};
 use chrono::{DateTime, Utc};
 use sqlx::{SqliteConnection, SqlitePool};
-use teloxide::types::{Chat, ChatId, Message, MessageId};
+use teloxide::types::{ChatId, Message, MessageId};
 use thiserror::Error;
 
 const TOP_SENDERS: i64 = 10;
@@ -20,8 +24,8 @@ pub enum MediaPostsError {
     #[error("Database error: {0}")]
     Database(#[from] sqlx::Error),
 
-    #[error("Telegram user id `{0}` does not fit in the database")]
-    UserIdOutOfRange(u64),
+    #[error(transparent)]
+    UserIdOutOfRange(#[from] UserIdOutOfRange),
 }
 
 pub type Result<T> = std::result::Result<T, MediaPostsError>;
@@ -48,21 +52,12 @@ impl MediaPost {
     ///
     /// Returns an error when the sender's user id does not fit in SQLite.
     pub fn new(msg: &Message, link: &MediaLink, cache_hit: bool) -> Result<Self> {
-        // Messages sent on behalf of a chat carry a placeholder `from` user.
-        let (sender_id, sender_name) = match (&msg.sender_chat, &msg.from) {
-            (Some(chat), _) => (chat.id.0, chat_name(chat)),
-            (None, Some(user)) => (
-                i64::try_from(user.id.0)
-                    .map_err(|_| MediaPostsError::UserIdOutOfRange(user.id.0))?,
-                user.full_name(),
-            ),
-            (None, None) => (msg.chat.id.0, chat_name(&msg.chat)),
-        };
+        let sender = MessageSender::of(msg)?;
         Ok(Self {
             chat_id: msg.chat.id,
             message_id: msg.id,
-            sender_id,
-            sender_name,
+            sender_id: sender.id,
+            sender_name: sender.name,
             link: link.clone(),
             cache_hit,
             shared_at: msg.date,
@@ -290,13 +285,6 @@ async fn top_links(
             count: row.count,
         })
         .collect())
-}
-
-fn chat_name(chat: &Chat) -> String {
-    chat.title()
-        .or_else(|| chat.username())
-        .unwrap_or("unknown")
-        .to_owned()
 }
 
 #[cfg(test)]
