@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            INSERT INTO\n                race_predictions (\n                    chat_id,\n                    season,\n                    round,\n                    user_id,\n                    user_name,\n                    p1,\n                    p2,\n                    p3,\n                    submitted_at\n                )\n            VALUES\n                (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT (chat_id, season, round, user_id) DO NOTHING\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "feed723cb79f9c7324c2ef89f2349ad49b8b9218f985b23e9dd9cde0ca8e01dd"
+}

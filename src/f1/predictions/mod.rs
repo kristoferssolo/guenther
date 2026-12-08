@@ -6,8 +6,8 @@ mod store;
 use crate::f1::{
     error::{F1Error, Result},
     predictions::{
-        api::{fetch_current_drivers, fetch_race_result},
-        format::{format_current_pick, format_rejection, format_saved_pick},
+        api::{fetch_driver_roster, fetch_race_result},
+        format::{format_current_pick, format_rejection, format_saved_pick, split_message},
         scoring::{build_standings, check_lock, parse_pick, validate_pick},
         store::{NewPrediction, PredictionStore, SaveOutcome},
     },
@@ -103,12 +103,14 @@ impl RacePredictions {
             return Ok(format_rejection(&rejection, Some(&race), self.offset));
         }
 
-        let valid_drivers = fetch_current_drivers(client).await?;
+        let valid_drivers = fetch_driver_roster(client, race.season, race.round).await?;
         self.save_validated_pick(chat_id, user, &race, trimmed, &valid_drivers, now)
             .await
     }
 
     /// Handle `/predictions` for one chat, fetching and caching any newly finished rounds
+    ///
+    /// Returns one or more message chunks that each fit within Telegram's message limit.
     ///
     /// # Errors
     ///
@@ -118,22 +120,24 @@ impl RacePredictions {
         client: &Client,
         chat_id: ChatId,
         now: DateTime<Utc>,
-    ) -> Result<String> {
+    ) -> Result<Vec<String>> {
         let Some(season) = self.store.latest_season(chat_id).await? else {
-            return Ok(
+            return Ok(vec![
                 "No race predictions recorded in this chat yet. Use /predict VER NOR LEC to set your podium."
                     .to_owned(),
-            );
+            ]);
         };
 
-        for round in self.store.unscored_rounds(chat_id, season).await? {
-            if let Some(result) = fetch_race_result(client, season, round).await? {
+        for (unscored_season, round) in self.store.unscored_races(chat_id).await? {
+            if let Some(result) = fetch_race_result(client, unscored_season, round).await? {
                 self.store.save_result(&result, now).await?;
             }
         }
 
         let records = self.store.scored_records(chat_id, season).await?;
-        Ok(build_standings(season, &records).to_string())
+        Ok(split_message(
+            &build_standings(season, &records).to_string(),
+        ))
     }
 
     async fn save_validated_pick(

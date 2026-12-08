@@ -44,9 +44,12 @@ impl PredictionStore {
 
     /// Insert or replace a user's podium prediction for one race in one chat
     ///
+    /// Uses write-first statements so SQLite WAL connections acquire the write
+    /// lock directly instead of upgrading a deferred read snapshot.
+    ///
     /// # Errors
     ///
-    /// Returns an error if the database transaction fails.
+    /// Returns an error if the database write fails.
     pub async fn save_pick(&self, pick: &NewPrediction<'_>) -> Result<SaveOutcome> {
         let chat_id = pick.chat_id.0;
         let season = i64::from(pick.season);
@@ -56,28 +59,7 @@ impl PredictionStore {
         let p3 = pick.podium.p3();
         let submitted_at = db::timestamp(pick.submitted_at);
 
-        let mut transaction = self.pool.begin().await?;
-        let existing = sqlx::query_scalar!(
-            r#"
-            SELECT
-                1 AS "exists!: i64"
-            FROM
-                race_predictions
-            WHERE
-                chat_id = ?1
-                AND season = ?2
-                AND round = ?3
-                AND user_id = ?4
-            "#,
-            chat_id,
-            season,
-            round,
-            pick.user_id,
-        )
-        .fetch_optional(&mut *transaction)
-        .await?;
-
-        sqlx::query!(
+        let inserted = sqlx::query!(
             r#"
             INSERT INTO
                 race_predictions (
@@ -92,14 +74,7 @@ impl PredictionStore {
                     submitted_at
                 )
             VALUES
-                (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT (chat_id, season, round, user_id) DO
-            UPDATE
-            SET
-                user_name = excluded.user_name,
-                p1 = excluded.p1,
-                p2 = excluded.p2,
-                p3 = excluded.p3,
-                submitted_at = excluded.submitted_at
+                (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT (chat_id, season, round, user_id) DO NOTHING
             "#,
             chat_id,
             season,
@@ -111,15 +86,43 @@ impl PredictionStore {
             p3,
             submitted_at,
         )
-        .execute(&mut *transaction)
+        .execute(&self.pool)
         .await?;
-        transaction.commit().await?;
 
-        Ok(if existing.is_some() {
-            SaveOutcome::Replaced
-        } else {
-            SaveOutcome::Created
-        })
+        if inserted.rows_affected() > 0 {
+            return Ok(SaveOutcome::Created);
+        }
+
+        sqlx::query!(
+            r#"
+            UPDATE
+                race_predictions
+            SET
+                user_name = ?5,
+                p1 = ?6,
+                p2 = ?7,
+                p3 = ?8,
+                submitted_at = ?9
+            WHERE
+                chat_id = ?1
+                AND season = ?2
+                AND round = ?3
+                AND user_id = ?4
+            "#,
+            chat_id,
+            season,
+            round,
+            pick.user_id,
+            pick.user_name,
+            p1,
+            p2,
+            p3,
+            submitted_at,
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(SaveOutcome::Replaced)
     }
 
     /// Look up one user's saved podium prediction for a specific race
@@ -188,38 +191,42 @@ impl PredictionStore {
         season.map(|value| decode_u32("season", value)).transpose()
     }
 
-    /// Return predicted rounds in `chat_id` and `season` that lack a cached result
+    /// Return every predicted `(season, round)` in `chat_id` that lacks a cached result
     ///
     /// # Errors
     ///
-    /// Returns an error if the query fails or a stored round number is invalid.
-    pub async fn unscored_rounds(&self, chat_id: ChatId, season: u32) -> Result<Vec<u32>> {
+    /// Returns an error if the query fails or a stored season or round number is invalid.
+    pub async fn unscored_races(&self, chat_id: ChatId) -> Result<Vec<(u32, u32)>> {
         let chat_id = chat_id.0;
-        let season = i64::from(season);
 
-        let rows = sqlx::query_scalar!(
+        let rows = sqlx::query!(
             r#"
             SELECT
-                DISTINCT p.round
+                DISTINCT p.season,
+                p.round
             FROM
                 race_predictions AS p
                 LEFT JOIN race_results AS r ON r.season = p.season
                 AND r.round = p.round
             WHERE
                 p.chat_id = ?1
-                AND p.season = ?2
                 AND r.round IS NULL
             ORDER BY
+                p.season ASC,
                 p.round ASC
             "#,
             chat_id,
-            season,
         )
         .fetch_all(&self.pool)
         .await?;
 
         rows.into_iter()
-            .map(|round| decode_u32("round", round))
+            .map(|row| {
+                Ok((
+                    decode_u32("season", row.season)?,
+                    decode_u32("round", row.round)?,
+                ))
+            })
             .collect()
     }
 
@@ -443,10 +450,10 @@ mod tests {
                 .await
         );
 
-        assert_ok_eq!(store.unscored_rounds(CHAT_A, 2026).await, vec![10]);
+        assert_ok_eq!(store.unscored_races(CHAT_A).await, vec![(2026, 10)]);
         assert_ok!(store.save_result(&result, at(16)).await);
-        assert_ok_eq!(store.unscored_rounds(CHAT_A, 2026).await, Vec::<u32>::new());
-        assert_ok_eq!(store.unscored_rounds(CHAT_B, 2026).await, Vec::<u32>::new());
+        assert_ok_eq!(store.unscored_races(CHAT_A).await, Vec::<(u32, u32)>::new());
+        assert_ok_eq!(store.unscored_races(CHAT_B).await, Vec::<(u32, u32)>::new());
 
         let chat_a = build_standings(2026, &assert_ok!(store.scored_records(CHAT_A, 2026).await));
         let chat_b = build_standings(2026, &assert_ok!(store.scored_records(CHAT_B, 2026).await));
@@ -464,5 +471,66 @@ mod tests {
             Some("Bob")
         );
         assert_eq!(chat_b.standings.first().map(|row| row.points), Some(0));
+    }
+
+    #[tokio::test]
+    async fn unscored_races_retains_previous_season_after_rollover() {
+        let store = store().await;
+        let pick = podium("VER", "NOR", "LEC");
+        for (season, round, hour) in [(2026, 24, 10), (2027, 1, 11)] {
+            assert_ok!(
+                store
+                    .save_pick(&NewPrediction {
+                        chat_id: CHAT_A,
+                        season,
+                        round,
+                        user_id: 1,
+                        user_name: "Alice",
+                        podium: &pick,
+                        submitted_at: at(hour),
+                    })
+                    .await
+            );
+        }
+
+        assert_ok_eq!(store.latest_season(CHAT_A).await, Some(2027));
+        assert_ok_eq!(
+            store.unscored_races(CHAT_A).await,
+            vec![(2026, 24), (2027, 1)]
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_save_pick_on_wal_database_succeeds() {
+        let dir = assert_ok!(tempfile::tempdir());
+        let url = format!(
+            "sqlite://{}",
+            dir.path().join("predictions.sqlite3").display()
+        );
+        let store = PredictionStore::new(assert_ok!(db::connect(&url).await));
+        let pick = podium("VER", "NOR", "LEC");
+
+        let tasks: Vec<_> = (1_i64..=12)
+            .map(|id| {
+                let (store, pick) = (store.clone(), pick.clone());
+                tokio::spawn(async move {
+                    store
+                        .save_pick(&NewPrediction {
+                            chat_id: ChatId(-id),
+                            season: 2026,
+                            round: 10,
+                            user_id: id,
+                            user_name: "Player",
+                            podium: &pick,
+                            submitted_at: at(10),
+                        })
+                        .await
+                })
+            })
+            .collect();
+
+        for task in tasks {
+            assert_ok_eq!(assert_ok!(task.await), SaveOutcome::Created);
+        }
     }
 }

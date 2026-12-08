@@ -4,10 +4,9 @@ use crate::f1::{
 };
 use reqwest::Client;
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::{collections::HashSet, future::Future};
 
-const CURRENT_DRIVERS_URL: &str = "https://api.jolpi.ca/ergast/f1/current/drivers.json?limit=100";
-const RESULTS_BASE_URL: &str = "https://api.jolpi.ca/ergast/f1";
+const API_BASE_URL: &str = "https://api.jolpi.ca/ergast/f1";
 
 /// Official podium for one completed Grand Prix
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +43,37 @@ struct ApiDriver {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
+struct QualifyingResponse {
+    #[serde(rename = "MRData")]
+    mr_data: QualifyingMrData,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct QualifyingMrData {
+    race_table: QualifyingRaceTable,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct QualifyingRaceTable {
+    races: Vec<QualifyingRace>,
+}
+
+#[derive(Debug, Deserialize)]
+struct QualifyingRace {
+    #[serde(rename = "QualifyingResults")]
+    qualifying_results: Vec<QualifyingEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct QualifyingEntry {
+    #[serde(rename = "Driver")]
+    driver: ApiDriver,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct ResultsResponse {
     #[serde(rename = "MRData")]
     mr_data: ResultsMrData,
@@ -76,15 +106,62 @@ struct ClassificationEntry {
     driver: ApiDriver,
 }
 
-/// Fetch the current season's uppercase 3-letter driver codes from Jolpica
+/// Fetch eligible uppercase 3-letter driver codes for `season` round `round`
+///
+/// Merges drivers who have participated in `season` with the round's qualifying
+/// grid (covering round 1 after qualifying and midseason debutants). Before the
+/// season opener has any recorded sessions, falls back to the previous season's
+/// roster so predictions stay open before round 1.
 ///
 /// # Errors
 ///
-/// Returns an error if the request fails, the JSON cannot be decoded, or no
-/// driver codes are returned.
-pub async fn fetch_current_drivers(client: &Client) -> Result<HashSet<String>> {
+/// Returns an error if a Jolpica request or JSON decode fails, or if no driver
+/// codes are available from either the target season or the fallback season.
+pub async fn fetch_driver_roster(
+    client: &Client,
+    season: u32,
+    round: u32,
+) -> Result<HashSet<String>> {
+    resolve_driver_roster(
+        season,
+        |year| fetch_season_drivers(client, year),
+        || fetch_round_qualifying_drivers(client, season, round),
+    )
+    .await
+}
+
+async fn resolve_driver_roster<SeasonFn, SeasonFut, QualiFn, QualiFut>(
+    season: u32,
+    fetch_season: SeasonFn,
+    fetch_qualifying: QualiFn,
+) -> Result<HashSet<String>>
+where
+    SeasonFn: Fn(u32) -> SeasonFut,
+    SeasonFut: Future<Output = Result<HashSet<String>>>,
+    QualiFn: FnOnce() -> QualiFut,
+    QualiFut: Future<Output = Result<HashSet<String>>>,
+{
+    let (mut season_drivers, qualifying_drivers) =
+        tokio::try_join!(fetch_season(season), fetch_qualifying())?;
+    season_drivers.extend(qualifying_drivers);
+    if !season_drivers.is_empty() {
+        return Ok(season_drivers);
+    }
+
+    if let Some(previous_season) = season.checked_sub(1).filter(|&year| year > 0) {
+        let fallback = fetch_season(previous_season).await?;
+        if !fallback.is_empty() {
+            return Ok(fallback);
+        }
+    }
+
+    Err(F1Error::MissingDrivers)
+}
+
+async fn fetch_season_drivers(client: &Client, season: u32) -> Result<HashSet<String>> {
+    let url = format!("{API_BASE_URL}/{season}/drivers.json?limit=100");
     let response = client
-        .get(CURRENT_DRIVERS_URL)
+        .get(url)
         .send()
         .await
         .map_err(F1Error::FetchDrivers)?
@@ -94,12 +171,27 @@ pub async fn fetch_current_drivers(client: &Client) -> Result<HashSet<String>> {
         .await
         .map_err(F1Error::DecodeDrivers)?;
 
-    let codes = extract_driver_codes(response);
-    if codes.is_empty() {
-        return Err(F1Error::MissingDrivers);
-    }
+    Ok(extract_driver_codes(response))
+}
 
-    Ok(codes)
+async fn fetch_round_qualifying_drivers(
+    client: &Client,
+    season: u32,
+    round: u32,
+) -> Result<HashSet<String>> {
+    let url = format!("{API_BASE_URL}/{season}/{round}/qualifying.json?limit=100");
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(F1Error::FetchDrivers)?
+        .error_for_status()
+        .map_err(F1Error::FetchDrivers)?
+        .json::<QualifyingResponse>()
+        .await
+        .map_err(F1Error::DecodeDrivers)?;
+
+    Ok(extract_qualifying_driver_codes(response))
 }
 
 /// Fetch the official podium for `season` round `round` from Jolpica
@@ -115,7 +207,7 @@ pub async fn fetch_race_result(
     season: u32,
     round: u32,
 ) -> Result<Option<RaceResult>> {
-    let url = format!("{RESULTS_BASE_URL}/{season}/{round}/results.json?limit=3");
+    let url = format!("{API_BASE_URL}/{season}/{round}/results.json?limit=3");
     let response = client
         .get(url)
         .send()
@@ -137,6 +229,19 @@ fn extract_driver_codes(response: DriversResponse) -> HashSet<String> {
         .drivers
         .into_iter()
         .filter_map(|driver| driver.code)
+        .map(|code| code.trim().to_ascii_uppercase())
+        .filter(|code| !code.is_empty())
+        .collect()
+}
+
+fn extract_qualifying_driver_codes(response: QualifyingResponse) -> HashSet<String> {
+    response
+        .mr_data
+        .race_table
+        .races
+        .into_iter()
+        .flat_map(|race| race.qualifying_results)
+        .filter_map(|entry| entry.driver.code)
         .map(|code| code.trim().to_ascii_uppercase())
         .filter(|code| !code.is_empty())
         .collect()
@@ -172,7 +277,7 @@ fn extract_race_result(season: u32, round: u32, response: ResultsResponse) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
-    use claims::{assert_none, assert_ok, assert_some};
+    use claims::{assert_err, assert_none, assert_ok, assert_some};
 
     #[test]
     fn decodes_jolpica_drivers_and_normalizes_codes() {
@@ -193,6 +298,83 @@ mod tests {
 
         let codes = extract_driver_codes(response);
         assert_eq!(codes, HashSet::from(["VER".to_owned(), "NOR".to_owned()]));
+    }
+
+    #[test]
+    fn decodes_jolpica_qualifying_drivers() {
+        let response = assert_ok!(serde_json::from_str::<QualifyingResponse>(
+            r#"{
+                "MRData": {
+                    "RaceTable": {
+                        "season": "2026",
+                        "round": "1",
+                        "Races": [{
+                            "QualifyingResults": [
+                                { "Driver": { "code": "rus" } },
+                                { "Driver": { "code": "ANT" } },
+                                { "Driver": {} }
+                            ]
+                        }]
+                    }
+                }
+            }"#,
+        ));
+
+        let codes = extract_qualifying_driver_codes(response);
+        assert_eq!(codes, HashSet::from(["RUS".to_owned(), "ANT".to_owned()]));
+    }
+
+    #[tokio::test]
+    async fn resolve_roster_merges_qualifying_debutant_into_season_drivers() {
+        let roster = assert_ok!(
+            resolve_driver_roster(
+                2026,
+                |year| async move {
+                    assert_eq!(year, 2026);
+                    Ok(HashSet::from(["VER".to_owned(), "NOR".to_owned()]))
+                },
+                || async { Ok(HashSet::from(["NOR".to_owned(), "COL".to_owned()])) },
+            )
+            .await
+        );
+
+        assert_eq!(
+            roster,
+            HashSet::from(["VER".to_owned(), "NOR".to_owned(), "COL".to_owned()])
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_roster_falls_back_to_previous_season_before_opener() {
+        let roster = assert_ok!(
+            resolve_driver_roster(
+                2027,
+                |year| async move {
+                    if year == 2026 {
+                        Ok(HashSet::from(["VER".to_owned(), "LEC".to_owned()]))
+                    } else {
+                        Ok(HashSet::new())
+                    }
+                },
+                || async { Ok(HashSet::new()) },
+            )
+            .await
+        );
+
+        assert_eq!(roster, HashSet::from(["VER".to_owned(), "LEC".to_owned()]));
+    }
+
+    #[tokio::test]
+    async fn resolve_roster_errors_when_target_and_fallback_are_both_empty() {
+        let err = assert_err!(
+            resolve_driver_roster(
+                2027,
+                |_| async { Ok(HashSet::new()) },
+                || async { Ok(HashSet::new()) },
+            )
+            .await
+        );
+        assert!(matches!(err, F1Error::MissingDrivers));
     }
 
     #[test]

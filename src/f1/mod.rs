@@ -90,7 +90,7 @@ impl F1 {
     /// # Errors
     ///
     /// Returns an error if Jolpica or SQLite fails.
-    pub async fn predictions(&self, chat_id: ChatId, now: DateTime<Utc>) -> Result<String> {
+    pub async fn predictions(&self, chat_id: ChatId, now: DateTime<Utc>) -> Result<Vec<String>> {
         self.predictions.standings(&self.http, chat_id, now).await
     }
 }

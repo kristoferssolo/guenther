@@ -196,7 +196,10 @@ pub async fn answer(
         Command::Countdown => send_f1_countdown(bot, chat_id, f1).await?,
         Command::Standings => send_f1_standings(bot, chat_id, f1).await?,
         Command::Predict(input) => send_f1_predict(bot, message, f1, &input).await?,
-        Command::Predictions => send_f1_predictions(bot, chat_id, f1).await?,
+        Command::Predictions => {
+            send_f1_predictions(bot, chat_id, f1).await?;
+            return Ok(());
+        }
         Command::Stats(input) => send_link_stats(bot, chat_id, media_posts, &input).await?,
         #[cfg(feature = "llm-captions")]
         Command::Analysis(question) => {
@@ -345,15 +348,18 @@ async fn send_f1_predict(
     bot.send_message(chat_id, reply).await
 }
 
-async fn send_f1_predictions(bot: &Bot, chat_id: ChatId, f1: &F1) -> ResponseResult<Message> {
-    let reply = f1
+async fn send_f1_predictions(bot: &Bot, chat_id: ChatId, f1: &F1) -> ResponseResult<()> {
+    let chunks = f1
         .predictions(chat_id, Utc::now())
         .await
         .unwrap_or_else(|err| {
             warn!(error = %ErrorChain(&err), "Failed to load race predictions");
-            format!("Failed to load race predictions: {err}")
+            vec![format!("Failed to load race predictions: {err}")]
         });
-    bot.send_message(chat_id, reply).await
+    for chunk in chunks {
+        bot.send_message(chat_id, chunk).await?;
+    }
+    Ok(())
 }
 
 async fn send_link_stats(
