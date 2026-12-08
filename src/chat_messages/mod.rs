@@ -145,6 +145,10 @@ impl ChatMessages {
                     AND (
                         recorded_since IS NULL
                         OR ?6 < recorded_since
+                        OR (
+                            ?6 = recorded_since
+                            AND ?2 < recorded_from_message_id
+                        )
                     )
             )
             INSERT INTO
@@ -286,12 +290,18 @@ impl ChatMessages {
         sqlx::query!(
             r#"
             INSERT INTO
-                chat_message_optouts (chat_id, user_id, recorded_since)
+                chat_message_optouts (
+                    chat_id,
+                    user_id,
+                    recorded_since,
+                    recorded_from_message_id
+                )
             VALUES
-                (?, ?, NULL) ON CONFLICT (chat_id, user_id) DO
+                (?, ?, NULL, NULL) ON CONFLICT (chat_id, user_id) DO
             UPDATE
             SET
-                recorded_since = NULL
+                recorded_since = NULL,
+                recorded_from_message_id = NULL
             "#,
             chat_id.0,
             user_id,
@@ -330,8 +340,9 @@ impl ChatMessages {
         Ok(())
     }
 
-    /// Resume recording `user_id` in `chat_id` for messages sent at or after
-    /// `since`. Earlier messages stay excluded, also from imports.
+    /// Resume recording `user_id` in `chat_id` from the opt-in message
+    /// `from_message_id`, sent at `since`. Earlier messages stay excluded,
+    /// also from imports. Message ids order messages sent in the same second.
     ///
     /// # Errors
     ///
@@ -342,21 +353,25 @@ impl ChatMessages {
         chat_id: ChatId,
         user_id: UserId,
         since: DateTime<Utc>,
+        from_message_id: MessageId,
     ) -> Result<()> {
         let user_id = i64::try_from(user_id.0).map_err(|_| UserIdOutOfRange(user_id.0))?;
         let since = db::timestamp(since);
+        let from_message_id = i64::from(from_message_id.0);
         sqlx::query!(
             r#"
             UPDATE
                 chat_message_optouts
             SET
-                recorded_since = ?
+                recorded_since = ?,
+                recorded_from_message_id = ?
             WHERE
                 chat_id = ?
                 AND user_id = ?
                 AND recorded_since IS NULL
             "#,
             since,
+            from_message_id,
             chat_id.0,
             user_id,
         )
@@ -728,7 +743,11 @@ mod tests {
             store.record_message(&from(ALICE, "Alice", 3)).await
         ));
 
-        assert_ok!(store.opt_in(CHAT, UserId(ALICE), sent_at(0)).await);
+        assert_ok!(
+            store
+                .opt_in(CHAT, UserId(ALICE), sent_at(0), MessageId(4))
+                .await
+        );
         assert!(assert_ok!(
             store.record_message(&from(ALICE, "Alice", 4)).await
         ));
@@ -762,7 +781,11 @@ mod tests {
         let store = store().await;
         assert_ok!(store.record(&imported(1, 0)).await);
         assert_ok!(store.opt_out(CHAT, UserId(ALICE)).await);
-        assert_ok!(store.opt_in(CHAT, UserId(ALICE), sent_at(120)).await);
+        assert_ok!(
+            store
+                .opt_in(CHAT, UserId(ALICE), sent_at(120), MessageId(3))
+                .await
+        );
 
         assert!(!assert_ok!(store.record(&imported(1, 0)).await));
         assert!(!assert_ok!(store.record(&imported(2, 60)).await));
@@ -773,6 +796,26 @@ mod tests {
             .map(|row| row.message_id)
             .collect::<Vec<_>>();
         assert_eq!(ids, [3]);
+    }
+
+    #[tokio::test]
+    async fn opting_in_excludes_earlier_messages_from_the_same_second() {
+        let store = store().await;
+        assert_ok!(store.opt_out(CHAT, UserId(ALICE)).await);
+        assert_ok!(
+            store
+                .opt_in(CHAT, UserId(ALICE), sent_at(120), MessageId(11))
+                .await
+        );
+
+        assert!(!assert_ok!(store.record(&imported(10, 120)).await));
+        assert!(assert_ok!(store.record(&imported(12, 120)).await));
+        let ids = rows(&store, CHAT)
+            .await
+            .iter()
+            .map(|row| row.message_id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, [12]);
     }
 
     #[tokio::test]

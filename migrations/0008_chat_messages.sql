@@ -51,11 +51,15 @@ CREATE INDEX chat_messages_chat_created ON chat_messages (chat_id, created_at);
 CREATE INDEX chat_messages_chat_sender ON chat_messages (chat_id, sender_id);
 
 -- Users who opted out of a chat. Their messages, and the reply sender id of
--- replies to them, are recorded only when sent at or after `recorded_since`.
+-- replies to them, are recorded only from the opt-in message on: sent after
+-- `recorded_since`, or in that second with an id of at least
+-- `recorded_from_message_id`.
 CREATE TABLE chat_message_optouts (
     chat_id INTEGER NOT NULL,
     user_id INTEGER NOT NULL,
     -- When the user opted back in; NULL while opted out.
     recorded_since TEXT,
-    PRIMARY KEY (chat_id, user_id)
+    recorded_from_message_id INTEGER,
+    PRIMARY KEY (chat_id, user_id),
+    CHECK ((recorded_since IS NULL) = (recorded_from_message_id IS NULL))
 );
