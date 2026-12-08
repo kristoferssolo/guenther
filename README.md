@@ -626,6 +626,9 @@ Inline queries search entries from `voice_lines.toml` and return cached Telegram
   logged and never stop link or command handling. Older history from a Telegram
   Desktop JSON export can be imported with `just import-chat data/result.json`;
   live rows take precedence over imported rows, and opt-outs are respected.
+  Exports do not mark bots, so pass each bot's user id with
+  `just import-chat data/result.json --bot-user-id <id>`; re-running an
+  import with the flag also marks the rows it imported earlier.
 - Group and supergroup reactions are recorded in `message_reactions` as emoji,
   `custom:<id>` for custom emoji, or `paid` for Telegram Stars reactions.
   Telegram only sends `message_reaction` updates in chats where Guenther is an

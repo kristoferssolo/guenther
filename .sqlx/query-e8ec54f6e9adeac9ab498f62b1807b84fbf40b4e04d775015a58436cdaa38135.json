@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                UPDATE\n                    chat_messages\n                SET\n                    sender_is_bot = 1\n                WHERE\n                    chat_id = ?\n                    AND sender_id = ?\n                    AND source = 'import'\n                    AND sender_is_bot = 0\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e8ec54f6e9adeac9ab498f62b1807b84fbf40b4e04d775015a58436cdaa38135"
+}

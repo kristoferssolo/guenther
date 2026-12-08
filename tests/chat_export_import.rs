@@ -13,6 +13,7 @@ use teloxide::types::{ChatId, Message, MessageId, UserId};
 
 const FIXTURE_CHAT: ChatId = ChatId(-1_001_234_567_890);
 const ALICE: u64 = 7;
+const BOB_ID: i64 = 8;
 
 #[derive(Debug)]
 struct Row {
@@ -92,7 +93,7 @@ fn fixture_path() -> &'static Path {
 async fn imports_text_replies_and_is_idempotent() {
     let (pool, store) = setup().await;
 
-    let first = assert_ok!(import_chat_export_file(&store, fixture_path()).await);
+    let first = assert_ok!(import_chat_export_file(&store, fixture_path(), &[]).await);
     assert_eq!(
         first,
         ImportSummary {
@@ -102,6 +103,7 @@ async fn imports_text_replies_and_is_idempotent() {
             skipped_opted_out: 0,
             skipped_service: 2,
             unknown_shapes: 2,
+            marked_bots: 0,
         }
     );
 
@@ -159,7 +161,7 @@ async fn imports_text_replies_and_is_idempotent() {
     assert_eq!(channel_sender.sender_id, FIXTURE_CHAT.0);
     assert_eq!(channel_sender.sender_name, "Paddock Club");
 
-    let second = assert_ok!(import_chat_export_file(&store, fixture_path()).await);
+    let second = assert_ok!(import_chat_export_file(&store, fixture_path(), &[]).await);
     assert_eq!(
         second,
         ImportSummary {
@@ -169,6 +171,7 @@ async fn imports_text_replies_and_is_idempotent() {
             skipped_opted_out: 0,
             skipped_service: 2,
             unknown_shapes: 2,
+            marked_bots: 0,
         }
     );
 }
@@ -176,7 +179,7 @@ async fn imports_text_replies_and_is_idempotent() {
 #[tokio::test]
 async fn imports_media_kinds_and_unknown_shapes() {
     let (pool, store) = setup().await;
-    assert_ok!(import_chat_export_file(&store, fixture_path()).await);
+    assert_ok!(import_chat_export_file(&store, fixture_path(), &[]).await);
     let rows = rows_by_id(&pool, FIXTURE_CHAT).await;
 
     let sticker = assert_some!(rows.get(&8));
@@ -258,7 +261,7 @@ async fn live_row_wins_over_imported_row() {
     })));
     assert!(assert_ok!(store.record_message(&live).await));
 
-    let summary = assert_ok!(import_chat_export_file(&store, fixture_path()).await);
+    let summary = assert_ok!(import_chat_export_file(&store, fixture_path(), &[]).await);
     assert_eq!(summary.inserted, 17);
     assert_eq!(summary.skipped_duplicates, 1);
 
@@ -271,6 +274,67 @@ async fn live_row_wins_over_imported_row() {
     assert_eq!(sticker.sticker_set_name.as_deref(), Some("PaddockPack"));
 }
 
+fn live_alice_sticker() -> Message {
+    assert_ok!(serde_json::from_value(json!({
+        "message_id": 8,
+        "date": 1_772_359_680,
+        "chat": { "id": FIXTURE_CHAT.0, "type": "supergroup", "title": "Paddock Club" },
+        "from": { "id": ALICE, "is_bot": false, "first_name": "Alice" },
+        "sticker": {
+            "file_id": "live-file-id",
+            "file_unique_id": "live-unique-id",
+            "file_size": 1,
+            "width": 512,
+            "height": 512,
+            "is_animated": false,
+            "is_video": false,
+            "type": "regular",
+            "emoji": "😂"
+        }
+    })))
+}
+
+#[tokio::test]
+async fn listed_bot_senders_are_stored_as_bots() {
+    let (pool, store) = setup().await;
+    let summary = assert_ok!(import_chat_export_file(&store, fixture_path(), &[BOB_ID]).await);
+    assert_eq!((summary.inserted, summary.marked_bots), (18, 0));
+
+    let rows = rows_by_id(&pool, FIXTURE_CHAT).await;
+    for row in rows.values() {
+        assert_eq!(row.sender_is_bot, row.sender_id == BOB_ID, "{row:?}");
+    }
+}
+
+#[tokio::test]
+async fn rerunning_with_bot_senders_marks_earlier_imported_rows() {
+    let (pool, store) = setup().await;
+    assert!(assert_ok!(
+        store.record_message(&live_alice_sticker()).await
+    ));
+    assert_ok!(import_chat_export_file(&store, fixture_path(), &[]).await);
+
+    let alice_id = assert_ok!(i64::try_from(ALICE));
+    let rerun = assert_ok!(import_chat_export_file(&store, fixture_path(), &[alice_id]).await);
+    // Alice's 7 messages (ids 3, 8, 10, 12, 14, 16, 20), less the live one.
+    assert_eq!(
+        (rerun.inserted, rerun.skipped_duplicates, rerun.marked_bots),
+        (0, 18, 6)
+    );
+
+    let rows = rows_by_id(&pool, FIXTURE_CHAT).await;
+    for row in rows.values() {
+        let imported_alice = row.sender_id == alice_id && row.source == "import";
+        assert_eq!(row.sender_is_bot, imported_alice, "{row:?}");
+    }
+    let live = assert_some!(rows.get(&8));
+    assert_eq!(live.source, "live");
+    assert_eq!(live.file_id.as_deref(), Some("live-file-id"));
+
+    let again = assert_ok!(import_chat_export_file(&store, fixture_path(), &[alice_id]).await);
+    assert_eq!(again.marked_bots, 0);
+}
+
 #[tokio::test]
 async fn respects_opt_out_and_opt_in_cutoff() {
     let (pool, store) = setup().await;
@@ -280,7 +344,7 @@ async fn respects_opt_out_and_opt_in_cutoff() {
             .await
     );
 
-    let summary = assert_ok!(import_chat_export_file(&store, fixture_path()).await);
+    let summary = assert_ok!(import_chat_export_file(&store, fixture_path(), &[]).await);
     // Alice sent 7 messages in the fixture (ids 3, 8, 10, 12, 14, 16, 20).
     assert_eq!(summary.skipped_opted_out, 7);
     assert_eq!(summary.inserted, 11);
@@ -300,7 +364,7 @@ async fn respects_opt_out_and_opt_in_cutoff() {
             .await
     );
 
-    let rerun = assert_ok!(import_chat_export_file(&store, fixture_path()).await);
+    let rerun = assert_ok!(import_chat_export_file(&store, fixture_path(), &[]).await);
     // Earlier Alice messages (3, 8, 10, 12) remain opted out; 14, 16, 20 are inserted.
     assert_eq!(rerun.inserted, 3);
     assert_eq!(rerun.skipped_opted_out, 4);
@@ -326,7 +390,7 @@ async fn overlapping_newer_export_inserts_only_new_messages() {
         ]
     });
     let first_bytes = assert_ok!(serde_json::to_vec(&first));
-    let summary = assert_ok!(import_chat_export(&store, &first_bytes).await);
+    let summary = assert_ok!(import_chat_export(&store, &first_bytes, &[]).await);
     assert_eq!(summary.chat_id, -555);
     assert_eq!(summary.inserted, 1);
 
@@ -354,7 +418,7 @@ async fn overlapping_newer_export_inserts_only_new_messages() {
         ]
     });
     let second_bytes = assert_ok!(serde_json::to_vec(&second));
-    let summary = assert_ok!(import_chat_export(&store, &second_bytes).await);
+    let summary = assert_ok!(import_chat_export(&store, &second_bytes, &[]).await);
     assert_eq!(summary.inserted, 1);
     assert_eq!(summary.skipped_duplicates, 1);
 
@@ -375,7 +439,7 @@ async fn rejects_personal_chat_exports() {
         "messages": []
     });
     let bytes = assert_ok!(serde_json::to_vec(&dm));
-    let err = assert_err!(import_chat_export(&store, &bytes).await);
+    let err = assert_err!(import_chat_export(&store, &bytes, &[]).await);
     assert!(matches!(err, ImportError::UnsupportedChatType { .. }));
 }
 
@@ -402,7 +466,7 @@ async fn handles_unknown_message_types_without_failing() {
         ]
     });
     let bytes = assert_ok!(serde_json::to_vec(&export));
-    let summary = assert_ok!(import_chat_export(&store, &bytes).await);
+    let summary = assert_ok!(import_chat_export(&store, &bytes, &[]).await);
     assert_eq!(summary.inserted, 1);
     assert_eq!(summary.unknown_shapes, 2);
 

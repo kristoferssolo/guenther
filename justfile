@@ -123,5 +123,5 @@ prepare: migrate
 
 # Import a Telegram Desktop JSON chat export into chat_messages
 [group("db")]
-import-chat path:
-    cargo run --bin import-chat -- {{ quote(path) }}
+import-chat path *flags:
+    cargo run --bin import-chat -- {{ quote(path) }} {{ flags }}
