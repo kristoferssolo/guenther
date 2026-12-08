@@ -22,7 +22,7 @@ use teloxide::{
     dispatching::{UpdateFilterExt, UpdateHandler},
     dptree,
     prelude::*,
-    types::{ChatId, InlineQuery},
+    types::{ChatId, InlineQuery, MessageReactionUpdated},
 };
 use tracing::{Instrument, Span, debug, error, error_span, info, warn};
 
@@ -173,7 +173,8 @@ async fn main() -> color_eyre::Result<()> {
 fn schema() -> UpdateHandler<color_eyre::Report> {
     let schema = dptree::entry()
         .branch(Update::filter_message().endpoint(message_handler))
-        .branch(Update::filter_edited_message().endpoint(edited_message_handler));
+        .branch(Update::filter_edited_message().endpoint(edited_message_handler))
+        .branch(Update::filter_message_reaction_updated().endpoint(message_reaction_handler));
     #[cfg(feature = "bingo")]
     let schema = schema.branch(Update::filter_callback_query().endpoint(bingo_callback_handler));
     schema.branch(Update::filter_inline_query().endpoint(inline_query_handler))
@@ -348,6 +349,26 @@ async fn edited_message_handler(msg: Message, state: AppState) -> color_eyre::Re
 }
 
 #[tracing::instrument(
+    name = "telegram.message_reaction",
+    level = "error",
+    skip_all,
+    fields(
+        chat_id = update.chat.id.0,
+        message_id = update.message_id.0,
+        user_id = update.user().map(|user| user.id.0),
+    )
+)]
+async fn message_reaction_handler(
+    update: MessageReactionUpdated,
+    state: AppState,
+) -> color_eyre::Result<()> {
+    if let Err(err) = state.chat_messages.record_reaction(&update).await {
+        warn!(error = %ErrorChain(&err), "Failed to record the message reaction");
+    }
+    Ok(())
+}
+
+#[tracing::instrument(
     name = "telegram.inline_query",
     level = "error",
     skip_all,
@@ -436,5 +457,140 @@ async fn report_media_failure(
         .await
     {
         warn!(error = %ErrorChain(&err), "Failed to report the failure to the admin chat");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use claims::assert_ok;
+    use futures::stream::{self, Empty};
+    use guenther::config::{CobaltConfig, F1Config, FfmpegConfig, PlatformConfig, TelegramConfig};
+    use std::{convert::Infallible, sync::Mutex};
+    use teloxide::{
+        dptree::di::DependencyMap,
+        stop::{StopToken, mk_stop_token},
+        types::AllowedUpdate,
+        update_listeners::{AsUpdateStream, UpdateListener},
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+    use url::Url;
+
+    struct HintRecorder {
+        allowed_updates: Arc<Mutex<Vec<AllowedUpdate>>>,
+        token: StopToken,
+    }
+
+    impl<'a> AsUpdateStream<'a> for HintRecorder {
+        type StreamErr = Infallible;
+        type Stream = Empty<Result<Update, Infallible>>;
+
+        fn as_stream(&'a mut self) -> Self::Stream {
+            stream::empty()
+        }
+    }
+
+    impl UpdateListener for HintRecorder {
+        type Err = Infallible;
+
+        fn stop_token(&mut self) -> StopToken {
+            self.token.clone()
+        }
+
+        fn hint_allowed_updates(&mut self, hint: &mut dyn Iterator<Item = AllowedUpdate>) {
+            let mut recorded = assert_ok!(self.allowed_updates.lock());
+            recorded.extend(hint);
+        }
+    }
+
+    async fn test_deps() -> DependencyMap {
+        let pool = assert_ok!(db::connect("sqlite::memory:").await);
+        let comments = Arc::new(Comments::default());
+        let f1 = assert_ok!(F1::new(F1Config::default(), pool.clone()));
+        let media_cache = MediaCache::new(pool.clone());
+        let media_posts = MediaPosts::new(pool.clone());
+        #[cfg(feature = "bingo")]
+        let bingo_store = BingoStore::new(pool.clone());
+        let chat_messages = ChatMessages::new(pool);
+        let downloader = assert_ok!(Downloader::new(CobaltConfig::default()));
+        let handlers = assert_ok!(MediaHandlers::new(
+            &PlatformConfig::default(),
+            downloader,
+            MediaFitter::new(
+                Ffmpeg::new(&FfmpegConfig::default()),
+                UploadLimits::for_telegram(&TelegramConfig::default()),
+            ),
+            Arc::clone(&comments),
+        ));
+        let status = Arc::new(BotStatus::new(handlers.clone(), media_cache.clone()));
+        let state = AppState {
+            bot_name: "guenther_bot".into(),
+            comments,
+            f1,
+            admin_chat_id: None,
+            voice_lines: VoiceLines::from_env(),
+            media_posts,
+            chat_messages,
+            #[cfg(feature = "bingo")]
+            telegram_files: TelegramFiles::default(),
+            #[cfg(feature = "llm-captions")]
+            replies: None,
+            status,
+        };
+        #[cfg_attr(not(feature = "bingo"), allow(unused_mut))]
+        let mut deps = dptree::deps![handlers, state, media_cache];
+        #[cfg(feature = "bingo")]
+        deps.insert(bingo_store);
+        #[cfg(feature = "bingo")]
+        deps.insert(AdminCache::default());
+        deps
+    }
+
+    #[tokio::test]
+    async fn dispatcher_hints_message_reaction_in_allowed_updates() {
+        let listener = assert_ok!(TcpListener::bind("127.0.0.1:0").await);
+        let addr = assert_ok!(listener.local_addr());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = assert_ok!(listener.accept().await);
+            let mut request = [0u8; 1024];
+            let _ = assert_ok!(socket.read(&mut request).await);
+            let body = r#"{"ok":true,"result":{"id":1,"is_bot":true,"first_name":"Guenther","username":"guenther_bot","can_join_groups":true,"can_read_all_group_messages":true,"supports_inline_queries":true,"can_connect_to_business":false,"has_main_web_app":false}}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len(),
+            );
+            assert_ok!(socket.write_all(response.as_bytes()).await);
+        });
+
+        let api_url = assert_ok!(Url::parse(&format!("http://{addr}")));
+        let bot = Bot::new("test-token").set_api_url(api_url);
+        let allowed_updates = Arc::new(Mutex::new(Vec::new()));
+        let (token, _flag) = mk_stop_token();
+        let recorder = HintRecorder {
+            allowed_updates: Arc::clone(&allowed_updates),
+            token,
+        };
+
+        assert_ok!(
+            Dispatcher::builder(bot, schema())
+                .dependencies(test_deps().await)
+                .build()
+                .try_dispatch_with_listener(recorder, LoggingErrorHandler::new())
+                .await
+        );
+        assert_ok!(server.await);
+
+        let hinted = assert_ok!(allowed_updates.lock()).clone();
+        assert!(hinted.contains(&AllowedUpdate::Message));
+        assert!(hinted.contains(&AllowedUpdate::EditedMessage));
+        assert!(hinted.contains(&AllowedUpdate::MessageReaction));
+        assert!(hinted.contains(&AllowedUpdate::InlineQuery));
+        #[cfg(feature = "bingo")]
+        assert!(hinted.contains(&AllowedUpdate::CallbackQuery));
+        #[cfg(not(feature = "bingo"))]
+        assert!(!hinted.contains(&AllowedUpdate::CallbackQuery));
     }
 }

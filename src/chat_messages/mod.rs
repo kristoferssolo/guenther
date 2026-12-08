@@ -1,6 +1,10 @@
 mod kind;
+mod reactions;
 
-pub use crate::chat_messages::kind::{ChatMessageKind, MessageSource};
+pub use crate::chat_messages::{
+    kind::{ChatMessageKind, MessageSource},
+    reactions::MessageReactionSet,
+};
 
 use crate::{
     db,
@@ -285,9 +289,10 @@ impl ChatMessages {
     }
 
     /// Stop recording `user_id` in `chat_id`, delete their stored messages
-    /// there, and drop their id from replies to them, for the opt-out command
-    /// `command_message_id`. A command no newer than the latest applied one
-    /// changes nothing, so redelivered updates cannot undo a newer choice.
+    /// and reactions there, and drop their id from replies to them, for the
+    /// opt-out command `command_message_id`. A command no newer than the
+    /// latest applied one changes nothing, so redelivered updates cannot undo
+    /// a newer choice.
     ///
     /// # Errors
     ///
@@ -353,6 +358,19 @@ impl ChatMessages {
             WHERE
                 chat_id = ?
                 AND reply_to_sender_id = ?
+            "#,
+            chat_id.0,
+            user_id,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query!(
+            r#"
+            DELETE FROM
+                message_reactions
+            WHERE
+                chat_id = ?
+                AND user_id = ?
             "#,
             chat_id.0,
             user_id,
