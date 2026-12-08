@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                EXISTS(\n                    SELECT\n                        1\n                    FROM\n                        chat_message_optouts\n                    WHERE\n                        chat_id = ?\n                        AND user_id = ?\n                        AND (\n                            recorded_since IS NULL\n                            OR ? < recorded_since\n                        )\n                ) AS \"excluded!: bool\"\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "excluded!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9318550f5a609693524c7c28ef884aea5ccf3e86018f64053b405a7f07473ce3"
+}

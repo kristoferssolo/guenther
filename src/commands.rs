@@ -74,7 +74,7 @@ pub enum Command {
     /// Show link stats for this chat: /stats [week|month|year|all]
     #[command(parse_with = whole_argument)]
     Stats(String),
-    /// Stop or resume recording your messages for Wrapped: /wrapped optout|optin
+    /// Stop or resume recording your messages and reactions for Wrapped: /wrapped optout|optin
     #[command(parse_with = whole_argument)]
     Wrapped(String),
     /// Reply to a message for Guenther's analysis: /analysis [your question]
@@ -444,7 +444,7 @@ async fn wrapped_setting_reply(
     let (updated, reply) = match setting {
         WrappedSetting::OptOut => (
             chat_messages.opt_out(chat_id, user.id, message.id).await,
-            "Opted out of Wrapped here. Your recorded messages in this chat are deleted.",
+            "Opted out of Wrapped here. Your recorded messages and reactions in this chat are deleted.",
         ),
         WrappedSetting::OptIn => (
             chat_messages

@@ -17,7 +17,7 @@ It currently supports:
 - Reads links from message text and document or media captions, while ignoring duplicates
 - Serves repeat links instantly from Telegram's servers using cached `file_id`s
 - Records delivered links per chat and shows who shares what with `/stats`
-- Records group messages and their edits for a per-person chat Wrapped; anyone can opt out per chat with `/wrapped optout`
+- Records group messages, edits, and reactions (when the bot is a chat admin) for a per-person chat Wrapped; anyone can opt out per chat with `/wrapped optout`
 - Re-encodes videos and photos over Telegram's upload limit, and links to the source when they still do not fit
 - Uses random caption lines from `comments.txt`
 - Can optionally replace those captions with LLM-written ones that react to the media and the sender's message
@@ -389,7 +389,7 @@ The bot currently exposes:
 - `/predict [P1 P2 P3]`: set or replace your podium pick for the next F1 race before race start, or show your current pick and lock time
 - `/predictions`: show this chat's F1 prediction standings and the last scored race
 - `/stats [week|month|year|all]`: show this chat's delivered links per sender and per platform, plus links shared more than once; defaults to `all`
-- `/wrapped optout` or `/wrapped optin`: stop or resume recording your messages in this chat for Wrapped; opting out also deletes your recorded messages here. The bot answers in the group as a reply to your command, which other members can see, and posts no other announcement
+- `/wrapped optout` or `/wrapped optin`: stop or resume recording your messages and reactions in this chat for Wrapped; opting out also deletes your recorded messages and reactions here. The bot answers in the group as a reply to your command, which other members can see, and posts no other announcement
 - `/bingo`: show F1 bingo help when built with the `bingo` feature
 - `/analysis [your question]`: as a reply to any message, Guenther analyses its
   text, first link, and photo, video, or GIF in character, answering the
@@ -613,6 +613,11 @@ Inline queries search entries from `voice_lines.toml` and return cached Telegram
   caption, reply target and its sender, album id, forward flag, durations, and
   sticker and GIF ids. Edits update the stored text. Recording failures are
   logged and never stop link or command handling.
+- Group and supergroup reactions are recorded in `message_reactions` as emoji,
+  `custom:<id>` for custom emoji, or `paid` for Telegram Stars reactions.
+  Telegram only sends `message_reaction` updates in chats where Guenther is an
+  administrator; chats without admin rights simply send no reaction updates and
+  keep working normally.
 - X/Twitter post text and the image-only fallback use its public syndication endpoint.
 - Do not point `COBALT_API_URL` at `api.cobalt.tools`; hosted Cobalt instances are not intended for third-party projects without permission.
 - Guenther is intended for self-hosting.

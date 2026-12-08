@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                INSERT INTO\n                    message_reactions (\n                        chat_id,\n                        message_id,\n                        user_id,\n                        reaction,\n                        created_at\n                    )\n                VALUES\n                    (?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id, user_id, reaction) DO NOTHING\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "8f21579a52f0852357bcc5d9fd03737e7ad52ef53edfb0a5b3c935d99a9da811"
+}
