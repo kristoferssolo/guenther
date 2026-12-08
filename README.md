@@ -27,6 +27,7 @@ It currently supports:
 - Can answer inline queries with saved voice lines
 - Can optionally capture incoming voice and audio messages into `voice_lines.toml`
 - Can show the next F1 weekend, qualifying, sprint, and race times
+- Tracks per-chat F1 podium predictions with `/predict` and `/predictions`
 - Can run concurrent season and race-weekend F1 bingo games with interactive 5×5 cards
 
 ## Requirements
@@ -383,6 +384,8 @@ The bot currently exposes:
 - `/race`: show the next F1 race sessions, including the sprint when available
 - `/countdown`: show how long until the next F1 session of the upcoming race weekend starts
 - `/standings`: show the current F1 driver and constructor standings
+- `/predict [P1 P2 P3]`: set or replace your podium pick for the next F1 race before race start, or show your current pick and lock time
+- `/predictions`: show this chat's F1 prediction standings and the last scored race
 - `/stats [week|month|year|all]`: show this chat's delivered links per sender and per platform, plus links shared more than once; defaults to `all`
 - `/bingo`: show F1 bingo help when built with the `bingo` feature
 - `/analysis [your question]`: as a reply to any message, Guenther analyses its

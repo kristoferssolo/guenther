@@ -12,8 +12,8 @@ pub(super) fn parse_session_time(date: &str, time: &str) -> Result<DateTime<Utc>
         .map_err(|source| F1Error::ParseSessionTime { raw, source })
 }
 
-/// Renders a session start in the viewer's offset.
-pub(super) fn format_start(start: DateTime<Utc>, offset: FixedOffset) -> String {
+/// Renders a session start in the viewer's offset
+pub fn format_start(start: DateTime<Utc>, offset: FixedOffset) -> String {
     start
         .with_timezone(&offset)
         .format(DISPLAY_FORMAT)
@@ -44,8 +44,8 @@ pub(super) fn format_duration(duration: TimeDelta) -> String {
     parts.join(" ")
 }
 
-/// Formats a UTC offset as `"+3"`, or `"+5:30"` when it is not a whole hour.
-pub(super) fn format_offset(offset: FixedOffset) -> String {
+/// Formats a UTC offset as `"+3"`, or `"+5:30"` when it is not a whole hour
+pub fn format_offset(offset: FixedOffset) -> String {
     let total_minutes = offset.local_minus_utc() / 60;
     let sign = if total_minutes >= 0 { '+' } else { '-' };
     let absolute_minutes = total_minutes.unsigned_abs();

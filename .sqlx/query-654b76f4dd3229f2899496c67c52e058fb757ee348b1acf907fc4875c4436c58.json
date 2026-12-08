@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                MAX(season) AS \"season: i64\"\n            FROM\n                race_predictions\n            WHERE\n                chat_id = ?1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "season: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "654b76f4dd3229f2899496c67c52e058fb757ee348b1acf907fc4875c4436c58"
+}

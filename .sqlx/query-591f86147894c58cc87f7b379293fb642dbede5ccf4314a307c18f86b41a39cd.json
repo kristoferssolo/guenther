@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            UPDATE\n                race_predictions\n            SET\n                user_name = ?5,\n                p1 = ?6,\n                p2 = ?7,\n                p3 = ?8,\n                submitted_at = ?9\n            WHERE\n                chat_id = ?1\n                AND season = ?2\n                AND round = ?3\n                AND user_id = ?4\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "591f86147894c58cc87f7b379293fb642dbede5ccf4314a307c18f86b41a39cd"
+}

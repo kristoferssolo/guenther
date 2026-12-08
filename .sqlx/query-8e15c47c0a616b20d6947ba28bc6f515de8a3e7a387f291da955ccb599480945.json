@@ -1,0 +1,134 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                p.round,\n                p.user_id,\n                p.user_name,\n                p.p1 AS pick_p1,\n                p.p2 AS pick_p2,\n                p.p3 AS pick_p3,\n                r.race_name,\n                r.p1 AS result_p1,\n                r.p2 AS result_p2,\n                r.p3 AS result_p3\n            FROM\n                race_predictions AS p\n                INNER JOIN race_results AS r ON r.season = p.season\n                AND r.round = p.round\n            WHERE\n                p.chat_id = ?1\n                AND p.season = ?2\n            ORDER BY\n                p.round ASC,\n                p.submitted_at ASC\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "round",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "race_predictions",
+            "name": "round"
+          }
+        }
+      },
+      {
+        "name": "user_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "race_predictions",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "user_name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "race_predictions",
+            "name": "user_name"
+          }
+        }
+      },
+      {
+        "name": "pick_p1",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "race_predictions",
+            "name": "p1"
+          }
+        }
+      },
+      {
+        "name": "pick_p2",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "race_predictions",
+            "name": "p2"
+          }
+        }
+      },
+      {
+        "name": "pick_p3",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "race_predictions",
+            "name": "p3"
+          }
+        }
+      },
+      {
+        "name": "race_name",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "race_results",
+            "name": "race_name"
+          }
+        }
+      },
+      {
+        "name": "result_p1",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "race_results",
+            "name": "p1"
+          }
+        }
+      },
+      {
+        "name": "result_p2",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "race_results",
+            "name": "p2"
+          }
+        }
+      },
+      {
+        "name": "result_p3",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "race_results",
+            "name": "p3"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "8e15c47c0a616b20d6947ba28bc6f515de8a3e7a387f291da955ccb599480945"
+}

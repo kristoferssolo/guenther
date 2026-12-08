@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                DISTINCT p.season,\n                p.round\n            FROM\n                race_predictions AS p\n                LEFT JOIN race_results AS r ON r.season = p.season\n                AND r.round = p.round\n            WHERE\n                p.chat_id = ?1\n                AND r.round IS NULL\n            ORDER BY\n                p.season ASC,\n                p.round ASC\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "season",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "race_predictions",
+            "name": "season"
+          }
+        }
+      },
+      {
+        "name": "round",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "race_predictions",
+            "name": "round"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "bb1e5d4e1adbf587c11d71a14f647a037c853da3b37dc6a59b350f11c8da5ee8"
+}
