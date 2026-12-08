@@ -60,6 +60,9 @@ CREATE TABLE chat_message_optouts (
     -- When the user opted back in; NULL while opted out.
     recorded_since TEXT,
     recorded_from_message_id INTEGER,
+    -- The latest applied `/wrapped` command. Older and redelivered commands
+    -- are ignored, so replayed updates cannot undo a newer choice.
+    command_message_id INTEGER NOT NULL,
     PRIMARY KEY (chat_id, user_id),
     CHECK ((recorded_since IS NULL) = (recorded_from_message_id IS NULL))
 );

@@ -443,7 +443,7 @@ async fn wrapped_setting_reply(
     let chat_id = message.chat.id;
     let (updated, reply) = match setting {
         WrappedSetting::OptOut => (
-            chat_messages.opt_out(chat_id, user.id).await,
+            chat_messages.opt_out(chat_id, user.id, message.id).await,
             "Opted out of Wrapped here. Your recorded messages in this chat are deleted.",
         ),
         WrappedSetting::OptIn => (

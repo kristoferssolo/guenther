@@ -278,36 +278,52 @@ impl ChatMessages {
     }
 
     /// Stop recording `user_id` in `chat_id`, delete their stored messages
-    /// there, and drop their id from replies to them.
+    /// there, and drop their id from replies to them, for the opt-out command
+    /// `command_message_id`. A command no newer than the latest applied one
+    /// changes nothing, so redelivered updates cannot undo a newer choice.
     ///
     /// # Errors
     ///
     /// Returns an error when the user id does not fit in SQLite or a query
     /// fails.
-    pub async fn opt_out(&self, chat_id: ChatId, user_id: UserId) -> Result<()> {
+    pub async fn opt_out(
+        &self,
+        chat_id: ChatId,
+        user_id: UserId,
+        command_message_id: MessageId,
+    ) -> Result<()> {
         let user_id = i64::try_from(user_id.0).map_err(|_| UserIdOutOfRange(user_id.0))?;
+        let command_message_id = i64::from(command_message_id.0);
         let mut transaction = self.pool.begin().await?;
-        sqlx::query!(
+        let applied = sqlx::query!(
             r#"
             INSERT INTO
                 chat_message_optouts (
                     chat_id,
                     user_id,
                     recorded_since,
-                    recorded_from_message_id
+                    recorded_from_message_id,
+                    command_message_id
                 )
             VALUES
-                (?, ?, NULL, NULL) ON CONFLICT (chat_id, user_id) DO
+                (?, ?, NULL, NULL, ?) ON CONFLICT (chat_id, user_id) DO
             UPDATE
             SET
                 recorded_since = NULL,
-                recorded_from_message_id = NULL
+                recorded_from_message_id = NULL,
+                command_message_id = excluded.command_message_id
+            WHERE
+                excluded.command_message_id > chat_message_optouts.command_message_id
             "#,
             chat_id.0,
             user_id,
+            command_message_id,
         )
         .execute(&mut *transaction)
         .await?;
+        if applied.rows_affected() == 0 {
+            return Ok(());
+        }
         sqlx::query!(
             r#"
             DELETE FROM
@@ -343,6 +359,8 @@ impl ChatMessages {
     /// Resume recording `user_id` in `chat_id` from the opt-in message
     /// `from_message_id`, sent at `since`. Earlier messages stay excluded,
     /// also from imports. Message ids order messages sent in the same second.
+    /// Like [`Self::opt_out`], an opt-in that is not newer than the latest
+    /// applied command changes nothing.
     ///
     /// # Errors
     ///
@@ -363,12 +381,14 @@ impl ChatMessages {
             UPDATE
                 chat_message_optouts
             SET
-                recorded_since = ?,
-                recorded_from_message_id = ?
+                recorded_since = ?1,
+                recorded_from_message_id = ?2,
+                command_message_id = ?2
             WHERE
-                chat_id = ?
-                AND user_id = ?
+                chat_id = ?3
+                AND user_id = ?4
                 AND recorded_since IS NULL
+                AND command_message_id < ?2
             "#,
             since,
             from_message_id,
@@ -730,7 +750,7 @@ mod tests {
         assert_ok!(store.record_message(&from(ALICE, "Alice", 1)).await);
         assert_ok!(store.record_message(&from(BOB, "Bob", 2)).await);
 
-        assert_ok!(store.opt_out(CHAT, UserId(ALICE)).await);
+        assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(3)).await);
         let remaining = rows(&store, CHAT).await;
         assert_eq!(
             remaining
@@ -780,7 +800,7 @@ mod tests {
     async fn opting_in_does_not_restore_earlier_messages() {
         let store = store().await;
         assert_ok!(store.record(&imported(1, 0)).await);
-        assert_ok!(store.opt_out(CHAT, UserId(ALICE)).await);
+        assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(2)).await);
         assert_ok!(
             store
                 .opt_in(CHAT, UserId(ALICE), sent_at(120), MessageId(3))
@@ -801,7 +821,7 @@ mod tests {
     #[tokio::test]
     async fn opting_in_excludes_earlier_messages_from_the_same_second() {
         let store = store().await;
-        assert_ok!(store.opt_out(CHAT, UserId(ALICE)).await);
+        assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(10)).await);
         assert_ok!(
             store
                 .opt_in(CHAT, UserId(ALICE), sent_at(120), MessageId(11))
@@ -816,6 +836,35 @@ mod tests {
             .map(|row| row.message_id)
             .collect::<Vec<_>>();
         assert_eq!(ids, [12]);
+    }
+
+    #[tokio::test]
+    async fn replayed_preference_commands_keep_the_newer_choice() {
+        let store = store().await;
+        let post = message(12, json!({ "text": "back" }));
+        let parent = assert_ok!(serde_json::to_value(&post));
+        let reply = message(
+            13,
+            json!({ "from": user(BOB, "Bob"), "text": "re", "reply_to_message": parent }),
+        );
+        // Telegram redelivers the whole unconfirmed tail in order.
+        for _ in 0..2 {
+            assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(10)).await);
+            assert_ok!(
+                store
+                    .opt_in(CHAT, UserId(ALICE), sent_at(0), MessageId(11))
+                    .await
+            );
+            assert_ok!(store.record_message(&post).await);
+            assert_ok!(store.record_message(&reply).await);
+        }
+
+        let rows = rows(&store, CHAT).await;
+        let replies = rows
+            .iter()
+            .map(|row| (row.message_id, row.reply_to_sender_id))
+            .collect::<Vec<_>>();
+        assert_eq!(replies, [(12, None), (13, Some(7))]);
     }
 
     #[tokio::test]
@@ -836,7 +885,7 @@ mod tests {
         };
         assert_ok!(store.record_message(&reply(2)).await);
 
-        assert_ok!(store.opt_out(CHAT, UserId(ALICE)).await);
+        assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(100)).await);
         assert_ok!(store.record_message(&reply(3)).await);
 
         let rows = rows(&store, CHAT).await;
@@ -854,7 +903,7 @@ mod tests {
         assert_ok!(store.record_message(&hello(CHAT, 1)).await);
         assert_ok!(store.record_message(&hello(OTHER_CHAT, 1)).await);
 
-        assert_ok!(store.opt_out(CHAT, UserId(ALICE)).await);
+        assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(100)).await);
         assert!(assert_ok!(
             store.record_message(&hello(OTHER_CHAT, 2)).await
         ));
