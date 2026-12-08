@@ -7,12 +7,13 @@ use crate::f1::{
     error::{F1Error, Result},
     predictions::{
         api::{fetch_driver_roster, fetch_race_result},
-        format::{format_current_pick, format_rejection, format_saved_pick, split_message},
+        format::{format_current_pick, format_rejection, format_saved_pick},
         scoring::{build_standings, check_lock, parse_pick, validate_pick},
         store::{NewPrediction, PredictionStore, SaveOutcome},
     },
     schedule::{UpcomingRace, upcoming_race},
 };
+use crate::utils::split_message;
 use chrono::{DateTime, FixedOffset, Utc};
 use reqwest::Client;
 use sqlx::SqlitePool;
