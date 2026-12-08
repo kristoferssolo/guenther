@@ -5,6 +5,7 @@ use crate::{
 };
 use crate::{
     cache::MediaCache,
+    chat_messages::{ChatMessages, is_recorded_chat},
     comments::Comments,
     f1::{F1, PredictionUser, ScheduleView},
     handler::MediaHandlers,
@@ -17,12 +18,13 @@ use crate::{
 #[cfg(feature = "llm-captions")]
 use crate::{handler::ReplyResponder, prompt_store::answer_prompt};
 use chrono::Utc;
-use strum::IntoStaticStr;
+use strum::{EnumString, IntoStaticStr};
 #[cfg(feature = "llm-captions")]
 use teloxide::types::ParseMode;
 use teloxide::{
     RequestError,
     prelude::*,
+    types::ReplyParameters,
     utils::command::{BotCommands, ParseError},
 };
 use thiserror::Error;
@@ -72,6 +74,9 @@ pub enum Command {
     /// Show link stats for this chat: /stats [week|month|year|all]
     #[command(parse_with = whole_argument)]
     Stats(String),
+    /// Stop or resume recording your messages for Wrapped: /wrapped optout|optin
+    #[command(parse_with = whole_argument)]
+    Wrapped(String),
     /// Reply to a message for Guenther's analysis: /analysis [your question]
     #[cfg(feature = "llm-captions")]
     #[command(parse_with = whole_argument)]
@@ -121,6 +126,7 @@ pub struct CommandContext<'a> {
     pub comments: &'a Comments,
     pub f1: &'a F1,
     pub media_posts: &'a MediaPosts,
+    pub chat_messages: &'a ChatMessages,
     pub admin: AdminContext<'a>,
     /// In-character replies; `None` when `OpenRouter` is not configured.
     #[cfg(feature = "llm-captions")]
@@ -170,6 +176,7 @@ pub async fn answer(
         comments,
         f1,
         media_posts,
+        chat_messages,
         admin,
         #[cfg(feature = "llm-captions")]
         replies,
@@ -201,6 +208,9 @@ pub async fn answer(
             return Ok(());
         }
         Command::Stats(input) => send_link_stats(bot, chat_id, media_posts, &input).await?,
+        Command::Wrapped(input) => {
+            send_wrapped_setting(bot, message, chat_messages, &input).await?
+        }
         #[cfg(feature = "llm-captions")]
         Command::Analysis(question) => {
             let Some(replies) = replies else {
@@ -384,10 +394,78 @@ async fn send_link_stats(
         .await
 }
 
+/// `/wrapped` arguments that change whether the sender is recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString)]
+#[strum(serialize_all = "lowercase", ascii_case_insensitive)]
+enum WrappedSetting {
+    OptOut,
+    OptIn,
+}
+
+/// Answer `/wrapped` with a reply to the command.
+async fn send_wrapped_setting(
+    bot: &Bot,
+    message: &Message,
+    chat_messages: &ChatMessages,
+    input: &str,
+) -> ResponseResult<Message> {
+    let reply = wrapped_setting_reply(message, chat_messages, input).await;
+    bot.send_message(message.chat.id, reply)
+        .reply_parameters(ReplyParameters::new(message.id))
+        .await
+}
+
+/// Apply `/wrapped optout` or `/wrapped optin` for the sender of `message`
+/// in its chat, and describe the outcome.
+async fn wrapped_setting_reply(
+    message: &Message,
+    chat_messages: &ChatMessages,
+    input: &str,
+) -> &'static str {
+    let Ok(setting) = input.trim().parse::<WrappedSetting>() else {
+        return "Usage: /wrapped optout|optin";
+    };
+    if !is_recorded_chat(&message.chat) {
+        return "Wrapped only records group chats.";
+    }
+    // A forward carries the forwarder as `from`, who did not send the command.
+    if message.forward_origin().is_some() {
+        return "Send /wrapped yourself instead of forwarding it.";
+    }
+    // Anonymous admins and channels send with a placeholder `from` user.
+    let Some(user) = message
+        .from
+        .as_ref()
+        .filter(|_| message.sender_chat.is_none())
+    else {
+        return "Send /wrapped from your own account.";
+    };
+    let chat_id = message.chat.id;
+    let (updated, reply) = match setting {
+        WrappedSetting::OptOut => (
+            chat_messages.opt_out(chat_id, user.id, message.id).await,
+            "Opted out of Wrapped here. Your recorded messages in this chat are deleted.",
+        ),
+        WrappedSetting::OptIn => (
+            chat_messages
+                .opt_in(chat_id, user.id, message.date, message.id)
+                .await,
+            "Opted back into Wrapped here.",
+        ),
+    };
+    if let Err(err) = updated {
+        warn!(error = %ErrorChain(&err), ?setting, "Failed to update the Wrapped setting");
+        return "Failed to update your Wrapped setting.";
+    }
+    reply
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use claims::assert_ok;
     use rstest::rstest;
+    use serde_json::json;
     use std::assert_matches;
 
     #[test]
@@ -413,6 +491,59 @@ mod tests {
             route_message(Some("/stats"), "guenther_bot"),
             RouteAction::HandleCommand(Command::Stats(String::new()))
         );
+    }
+
+    #[rstest]
+    #[case("/wrapped optout", "optout", Some(WrappedSetting::OptOut))]
+    #[case("/wrapped OptIn", "OptIn", Some(WrappedSetting::OptIn))]
+    #[case("/wrapped", "", None)]
+    fn wrapped_takes_a_setting(
+        #[case] text: &str,
+        #[case] argument: &str,
+        #[case] setting: Option<WrappedSetting>,
+    ) {
+        assert_eq!(
+            route_message(Some(text), "guenther_bot"),
+            RouteAction::HandleCommand(Command::Wrapped(argument.to_owned()))
+        );
+        assert_eq!(argument.parse().ok(), setting);
+    }
+
+    #[tokio::test]
+    async fn forwarded_wrapped_commands_change_nothing() {
+        let chat_messages =
+            ChatMessages::new(assert_ok!(crate::db::connect("sqlite::memory:").await));
+        let message = |message_id: i32, content: serde_json::Value| -> Message {
+            let mut value = json!({
+                "message_id": message_id,
+                "date": 1_763_035_200,
+                "chat": { "id": -100, "type": "supergroup", "title": "Group" },
+                "from": { "id": 7, "is_bot": false, "first_name": "Alice" },
+            });
+            if let (Some(base), serde_json::Value::Object(content)) =
+                (value.as_object_mut(), content)
+            {
+                base.extend(content);
+            }
+            assert_ok!(serde_json::from_value(value))
+        };
+        let forwarded = message(
+            1,
+            json!({
+                "text": "/wrapped optout",
+                "forward_origin": {
+                    "type": "user",
+                    "date": 1_763_035_100,
+                    "sender_user": { "id": 7, "is_bot": false, "first_name": "Alice" },
+                },
+            }),
+        );
+
+        let reply = wrapped_setting_reply(&forwarded, &chat_messages, "optout").await;
+
+        assert_eq!(reply, "Send /wrapped yourself instead of forwarding it.");
+        let next = message(2, json!({ "text": "still here" }));
+        assert!(assert_ok!(chat_messages.record_message(&next).await));
     }
 
     #[test]

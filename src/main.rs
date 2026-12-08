@@ -1,6 +1,7 @@
 use dotenvy::dotenv;
 use guenther::{
     cache::MediaCache,
+    chat_messages::ChatMessages,
     commands::{AdminContext, CommandContext, RouteAction, answer, route_message},
     comments::{Comments, failure_comment},
     config::Config,
@@ -18,7 +19,7 @@ use guenther::{
 };
 use std::{sync::Arc, time::Instant};
 use teloxide::{
-    dispatching::UpdateFilterExt,
+    dispatching::{UpdateFilterExt, UpdateHandler},
     dptree,
     prelude::*,
     types::{ChatId, InlineQuery},
@@ -52,6 +53,7 @@ struct AppState {
     admin_chat_id: Option<ChatId>,
     voice_lines: VoiceLines,
     media_posts: MediaPosts,
+    chat_messages: ChatMessages,
     #[cfg(feature = "bingo")]
     telegram_files: TelegramFiles,
     /// In-character replies; `None` when `OpenRouter` is not configured.
@@ -111,6 +113,7 @@ async fn main() -> color_eyre::Result<()> {
     let f1 = F1::new(config.f1, pool.clone())?;
     let media_cache = MediaCache::new(pool.clone());
     let media_posts = MediaPosts::new(pool.clone());
+    let chat_messages = ChatMessages::new(pool.clone());
     info!("Database ready");
 
     let downloader = Downloader::new(config.cobalt.clone())?;
@@ -134,17 +137,6 @@ async fn main() -> color_eyre::Result<()> {
     #[cfg(feature = "bingo")]
     let bingo_store = BingoStore::new(pool);
 
-    #[cfg(feature = "bingo")]
-    let schema = dptree::entry()
-        .branch(Update::filter_message().endpoint(message_handler))
-        .branch(Update::filter_callback_query().endpoint(bingo_callback_handler))
-        .branch(Update::filter_inline_query().endpoint(inline_query_handler));
-
-    #[cfg(not(feature = "bingo"))]
-    let schema = dptree::entry()
-        .branch(Update::filter_message().endpoint(message_handler))
-        .branch(Update::filter_inline_query().endpoint(inline_query_handler));
-
     let state = AppState {
         bot_name,
         comments,
@@ -152,6 +144,7 @@ async fn main() -> color_eyre::Result<()> {
         admin_chat_id: config.chat_id.map(ChatId),
         voice_lines,
         media_posts,
+        chat_messages,
         #[cfg(feature = "bingo")]
         telegram_files,
         #[cfg(feature = "llm-captions")]
@@ -166,7 +159,7 @@ async fn main() -> color_eyre::Result<()> {
     #[cfg(feature = "bingo")]
     deps.insert(AdminCache::default());
 
-    Dispatcher::builder(bot, schema)
+    Dispatcher::builder(bot, schema())
         .dependencies(deps)
         .enable_ctrlc_handler()
         .build()
@@ -175,6 +168,15 @@ async fn main() -> color_eyre::Result<()> {
     info!("Bot stopped");
 
     Ok(())
+}
+
+fn schema() -> UpdateHandler<color_eyre::Report> {
+    let schema = dptree::entry()
+        .branch(Update::filter_message().endpoint(message_handler))
+        .branch(Update::filter_edited_message().endpoint(edited_message_handler));
+    #[cfg(feature = "bingo")]
+    let schema = schema.branch(Update::filter_callback_query().endpoint(bingo_callback_handler));
+    schema.branch(Update::filter_inline_query().endpoint(inline_query_handler))
 }
 
 /// Attach LLM captions to `handlers` and build in-character replies when
@@ -247,6 +249,11 @@ async fn message_handler(
     #[cfg(feature = "bingo")] admin_cache: AdminCache,
 ) -> color_eyre::Result<()> {
     let span = Span::current();
+    // Before commands, so `/wrapped optout` also deletes its own message.
+    if let Err(err) = state.chat_messages.record_message(&msg).await {
+        warn!(error = %ErrorChain(&err), "Failed to record the chat message");
+    }
+
     #[cfg(feature = "voice-line-capture")]
     if let Err(err) = state.voice_lines.capture(&bot, &msg).await {
         warn!(error = %ErrorChain(&err), "Failed to capture incoming voice line metadata");
@@ -270,6 +277,7 @@ async fn message_handler(
                     comments: &state.comments,
                     f1: &state.f1,
                     media_posts: &state.media_posts,
+                    chat_messages: &state.chat_messages,
                     admin: AdminContext {
                         chat_id: state.admin_chat_id,
                         handlers: &handlers,
@@ -319,6 +327,23 @@ async fn message_handler(
         }
     }
 
+    Ok(())
+}
+
+#[tracing::instrument(
+    name = "telegram.edited_message",
+    level = "error",
+    skip_all,
+    fields(
+        chat_id = msg.chat.id.0,
+        message_id = msg.id.0,
+        user_id = msg.from.as_ref().map(|user| user.id.0),
+    )
+)]
+async fn edited_message_handler(msg: Message, state: AppState) -> color_eyre::Result<()> {
+    if let Err(err) = state.chat_messages.record_edit(&msg).await {
+        warn!(error = %ErrorChain(&err), "Failed to record the message edit");
+    }
     Ok(())
 }
 

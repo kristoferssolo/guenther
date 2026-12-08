@@ -1,6 +1,7 @@
 #[cfg(feature = "bingo")]
 pub mod bingo;
 pub mod cache;
+pub mod chat_messages;
 pub mod commands;
 pub mod comments;
 pub mod config;

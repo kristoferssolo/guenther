@@ -17,6 +17,7 @@ It currently supports:
 - Reads links from message text and document or media captions, while ignoring duplicates
 - Serves repeat links instantly from Telegram's servers using cached `file_id`s
 - Records delivered links per chat and shows who shares what with `/stats`
+- Records group messages and their edits for a per-person chat Wrapped; anyone can opt out per chat with `/wrapped optout`
 - Re-encodes videos and photos over Telegram's upload limit, and links to the source when they still do not fit
 - Uses random caption lines from `comments.txt`
 - Can optionally replace those captions with LLM-written ones that react to the media and the sender's message
@@ -194,7 +195,8 @@ cargo run --features bingo
 The SQLite database is always opened at startup and applies its schema through
 embedded migrations. Besides F1 bingo, it stores the media `file_id` cache that
 lets repeat links be served from Telegram's servers without re-downloading, and
-the `media_posts` log of delivered links behind `/stats`. The `bingo` Cargo
+the `media_posts` log of delivered links behind `/stats`, and the
+`chat_messages` history of group messages for Wrapped. The `bingo` Cargo
 feature only gates the bingo commands, card rendering, and callback-query
 handler.
 
@@ -387,6 +389,7 @@ The bot currently exposes:
 - `/predict [P1 P2 P3]`: set or replace your podium pick for the next F1 race before race start, or show your current pick and lock time
 - `/predictions`: show this chat's F1 prediction standings and the last scored race
 - `/stats [week|month|year|all]`: show this chat's delivered links per sender and per platform, plus links shared more than once; defaults to `all`
+- `/wrapped optout` or `/wrapped optin`: stop or resume recording your messages in this chat for Wrapped; opting out also deletes your recorded messages here. The bot answers in the group as a reply to your command, which other members can see, and posts no other announcement
 - `/bingo`: show F1 bingo help when built with the `bingo` feature
 - `/analysis [your question]`: as a reply to any message, Guenther analyses its
   text, first link, and photo, video, or GIF in character, answering the
@@ -605,6 +608,11 @@ Inline queries search entries from `voice_lines.toml` and return cached Telegram
   message, sender id and name, platform, cache key, URL, time, and whether it
   was a cache hit. Failed links are not recorded. To forget a chat's history:
   `DELETE FROM media_posts WHERE chat_id = <chat id>`.
+- Every group and supergroup message, except service messages such as joins
+  and pins, is recorded in `chat_messages`: sender, time, kind, text or
+  caption, reply target and its sender, album id, forward flag, durations, and
+  sticker and GIF ids. Edits update the stored text. Recording failures are
+  logged and never stop link or command handling.
 - X/Twitter post text and the image-only fallback use its public syndication endpoint.
 - Do not point `COBALT_API_URL` at `api.cobalt.tools`; hosted Cobalt instances are not intended for third-party projects without permission.
 - Guenther is intended for self-hosting.

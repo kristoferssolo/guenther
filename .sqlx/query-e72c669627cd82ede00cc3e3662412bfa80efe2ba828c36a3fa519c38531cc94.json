@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            UPDATE\n                chat_message_optouts\n            SET\n                recorded_since = ?1,\n                recorded_from_message_id = ?2,\n                command_message_id = ?2\n            WHERE\n                chat_id = ?3\n                AND user_id = ?4\n                AND recorded_since IS NULL\n                AND command_message_id < ?2\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "e72c669627cd82ede00cc3e3662412bfa80efe2ba828c36a3fa519c38531cc94"
+}

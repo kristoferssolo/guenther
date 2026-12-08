@@ -1,6 +1,7 @@
 use std::{ffi::OsStr, path::Path};
 use strum::{Display, EnumString, IntoStaticStr};
-use teloxide::types::{LinkPreviewOptions, Message};
+use teloxide::types::{Chat, LinkPreviewOptions, Message};
+use thiserror::Error;
 use tokio::{fs::File, io::AsyncReadExt};
 use tracing::warn;
 
@@ -86,6 +87,54 @@ pub fn text_or_caption(msg: &Message) -> Option<&str> {
 pub fn replied_to(msg: &Message) -> Option<&Message> {
     msg.reply_to_message()
         .filter(|parent| parent.forum_topic_created().is_none())
+}
+
+/// The sender of a message, as stored in the database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageSender {
+    /// Telegram user id, or the (negative) chat id for messages sent on
+    /// behalf of a chat, such as channel posts and anonymous admins.
+    pub id: i64,
+    pub name: String,
+    pub is_bot: bool,
+}
+
+#[derive(Debug, Error)]
+#[error("Telegram user id `{0}` does not fit in the database")]
+pub struct UserIdOutOfRange(pub u64);
+
+impl MessageSender {
+    /// The sender of `msg`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the sender's user id does not fit in SQLite.
+    pub fn of(msg: &Message) -> Result<Self, UserIdOutOfRange> {
+        // Messages sent on behalf of a chat carry a placeholder `from` user.
+        let sender = match (&msg.sender_chat, &msg.from) {
+            (Some(chat), _) => Self::chat(chat),
+            (None, Some(user)) => Self {
+                id: i64::try_from(user.id.0).map_err(|_| UserIdOutOfRange(user.id.0))?,
+                name: user.full_name(),
+                is_bot: user.is_bot,
+            },
+            (None, None) => Self::chat(&msg.chat),
+        };
+        Ok(sender)
+    }
+
+    fn chat(chat: &Chat) -> Self {
+        let name = chat
+            .title()
+            .or_else(|| chat.username())
+            .unwrap_or("unknown")
+            .to_owned();
+        Self {
+            id: chat.id.0,
+            name,
+            is_bot: false,
+        }
+    }
 }
 
 /// The first word of `input` and the trimmed rest, which keeps its inner
