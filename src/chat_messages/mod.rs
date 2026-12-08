@@ -114,8 +114,9 @@ impl ChatMessages {
         Self { pool }
     }
 
-    /// Store `message` unless it is already stored or its sender opted out
-    /// of its chat. A reply to an opted-out user keeps no sender id.
+    /// Store `message` unless it is already stored or its sender is opted
+    /// out of its chat, which covers messages sent before they opted back in.
+    /// A reply to an opted-out user keeps no sender id.
     ///
     /// Returns whether a row was inserted.
     ///
@@ -134,6 +135,18 @@ impl ChatMessages {
         let edited_at = message.edited_at.map(db::timestamp);
         let inserted = sqlx::query!(
             r#"
+            WITH excluded AS (
+                SELECT
+                    user_id
+                FROM
+                    chat_message_optouts
+                WHERE
+                    chat_id = ?1
+                    AND (
+                        recorded_since IS NULL
+                        OR ?6 < recorded_since
+                    )
+            )
             INSERT INTO
                 chat_messages (
                     chat_id,
@@ -167,18 +180,7 @@ impl ChatMessages {
                 ?8,
                 ?9,
                 ?10,
-                CASE
-                    WHEN EXISTS (
-                        SELECT
-                            1
-                        FROM
-                            chat_message_optouts
-                        WHERE
-                            chat_id = ?1
-                            AND user_id = ?11
-                    ) THEN NULL
-                    ELSE ?11
-                END,
+                IIF(?11 IN excluded, NULL, ?11),
                 ?12,
                 ?13,
                 ?14,
@@ -188,15 +190,7 @@ impl ChatMessages {
                 ?18,
                 ?19
             WHERE
-                NOT EXISTS (
-                    SELECT
-                        1
-                    FROM
-                        chat_message_optouts
-                    WHERE
-                        chat_id = ?1
-                        AND user_id = ?3
-                ) ON CONFLICT (chat_id, message_id) DO NOTHING
+                ?3 NOT IN excluded ON CONFLICT (chat_id, message_id) DO NOTHING
             "#,
             chat_id,
             message_id,
@@ -292,9 +286,12 @@ impl ChatMessages {
         sqlx::query!(
             r#"
             INSERT INTO
-                chat_message_optouts (chat_id, user_id)
+                chat_message_optouts (chat_id, user_id, recorded_since)
             VALUES
-                (?, ?) ON CONFLICT (chat_id, user_id) DO NOTHING
+                (?, ?, NULL) ON CONFLICT (chat_id, user_id) DO
+            UPDATE
+            SET
+                recorded_since = NULL
             "#,
             chat_id.0,
             user_id,
@@ -333,23 +330,33 @@ impl ChatMessages {
         Ok(())
     }
 
-    /// Resume recording `user_id` in `chat_id`. Messages from the opted-out
-    /// time are not restored.
+    /// Resume recording `user_id` in `chat_id` for messages sent at or after
+    /// `since`. Earlier messages stay excluded, also from imports.
     ///
     /// # Errors
     ///
     /// Returns an error when the user id does not fit in SQLite or the delete
     /// fails.
-    pub async fn opt_in(&self, chat_id: ChatId, user_id: UserId) -> Result<()> {
+    pub async fn opt_in(
+        &self,
+        chat_id: ChatId,
+        user_id: UserId,
+        since: DateTime<Utc>,
+    ) -> Result<()> {
         let user_id = i64::try_from(user_id.0).map_err(|_| UserIdOutOfRange(user_id.0))?;
+        let since = db::timestamp(since);
         sqlx::query!(
             r#"
-            DELETE FROM
+            UPDATE
                 chat_message_optouts
+            SET
+                recorded_since = ?
             WHERE
                 chat_id = ?
                 AND user_id = ?
+                AND recorded_since IS NULL
             "#,
+            since,
             chat_id.0,
             user_id,
         )
@@ -721,7 +728,7 @@ mod tests {
             store.record_message(&from(ALICE, "Alice", 3)).await
         ));
 
-        assert_ok!(store.opt_in(CHAT, UserId(ALICE)).await);
+        assert_ok!(store.opt_in(CHAT, UserId(ALICE), sent_at(0)).await);
         assert!(assert_ok!(
             store.record_message(&from(ALICE, "Alice", 4)).await
         ));
@@ -731,6 +738,41 @@ mod tests {
             .map(|row| row.message_id)
             .collect::<Vec<_>>();
         assert_eq!(ids, [2, 4]);
+    }
+
+    fn sent_at(offset: i64) -> DateTime<Utc> {
+        let seconds = assert_some!(SENT_AT.checked_add(offset));
+        assert_some!(DateTime::from_timestamp(seconds, 0))
+    }
+
+    /// Alice's message `message_id`, sent `offset` seconds after `SENT_AT`,
+    /// as read from a chat export.
+    fn imported(message_id: i32, offset: i64) -> ChatMessage {
+        let msg = message(
+            message_id,
+            json!({ "date": sent_at(offset).timestamp(), "text": "old" }),
+        );
+        let mut message = assert_some!(assert_ok!(ChatMessage::live(&msg)));
+        message.source = MessageSource::Import;
+        message
+    }
+
+    #[tokio::test]
+    async fn opting_in_does_not_restore_earlier_messages() {
+        let store = store().await;
+        assert_ok!(store.record(&imported(1, 0)).await);
+        assert_ok!(store.opt_out(CHAT, UserId(ALICE)).await);
+        assert_ok!(store.opt_in(CHAT, UserId(ALICE), sent_at(120)).await);
+
+        assert!(!assert_ok!(store.record(&imported(1, 0)).await));
+        assert!(!assert_ok!(store.record(&imported(2, 60)).await));
+        assert!(assert_ok!(store.record(&imported(3, 180)).await));
+        let ids = rows(&store, CHAT)
+            .await
+            .iter()
+            .map(|row| row.message_id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, [3]);
     }
 
     #[tokio::test]

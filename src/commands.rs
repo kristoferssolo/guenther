@@ -433,7 +433,7 @@ async fn wrapped_setting_reply(
             "Opted out of Wrapped here. Your recorded messages in this chat are deleted.",
         ),
         WrappedSetting::OptIn => (
-            chat_messages.opt_in(chat_id, user.id).await,
+            chat_messages.opt_in(chat_id, user.id, message.date).await,
             "Opted back into Wrapped here.",
         ),
     };

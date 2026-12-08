@@ -1,5 +1,6 @@
 -- Group messages, one row each, for chat Wrapped. Rows of a user who opted
--- out of a chat are deleted, and replies to them keep no sender id.
+-- out of a chat are deleted, and replies to them keep no sender id, until
+-- the user opts back in. Earlier messages stay excluded.
 CREATE TABLE chat_messages (
     chat_id INTEGER NOT NULL,
     message_id INTEGER NOT NULL,
@@ -49,9 +50,12 @@ CREATE INDEX chat_messages_chat_created ON chat_messages (chat_id, created_at);
 
 CREATE INDEX chat_messages_chat_sender ON chat_messages (chat_id, sender_id);
 
--- Users whose messages in a chat are not recorded.
+-- Users who opted out of a chat. Their messages, and the reply sender id of
+-- replies to them, are recorded only when sent at or after `recorded_since`.
 CREATE TABLE chat_message_optouts (
     chat_id INTEGER NOT NULL,
     user_id INTEGER NOT NULL,
+    -- When the user opted back in; NULL while opted out.
+    recorded_since TEXT,
     PRIMARY KEY (chat_id, user_id)
 );
