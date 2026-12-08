@@ -16,6 +16,7 @@ use guenther::{
     telemetry::{ErrorChain, setup_logger},
     utils::{NO_LINK_PREVIEW, text_or_caption},
     voice_lines::VoiceLines,
+    wrapped::Wrapped,
 };
 use std::{sync::Arc, time::Instant};
 use teloxide::{
@@ -54,6 +55,7 @@ struct AppState {
     voice_lines: VoiceLines,
     media_posts: MediaPosts,
     chat_messages: ChatMessages,
+    wrapped: Wrapped,
     #[cfg(feature = "bingo")]
     telegram_files: TelegramFiles,
     /// In-character replies; `None` when `OpenRouter` is not configured.
@@ -114,6 +116,7 @@ async fn main() -> color_eyre::Result<()> {
     let media_cache = MediaCache::new(pool.clone());
     let media_posts = MediaPosts::new(pool.clone());
     let chat_messages = ChatMessages::new(pool.clone());
+    let wrapped = Wrapped::new(pool.clone(), config.time_zone.clone())?;
     info!("Database ready");
 
     let downloader = Downloader::new(config.cobalt.clone())?;
@@ -145,6 +148,7 @@ async fn main() -> color_eyre::Result<()> {
         voice_lines,
         media_posts,
         chat_messages,
+        wrapped,
         #[cfg(feature = "bingo")]
         telegram_files,
         #[cfg(feature = "llm-captions")]
@@ -278,6 +282,7 @@ async fn message_handler(
                     f1: &state.f1,
                     media_posts: &state.media_posts,
                     chat_messages: &state.chat_messages,
+                    wrapped: &state.wrapped,
                     admin: AdminContext {
                         chat_id: state.admin_chat_id,
                         handlers: &handlers,
