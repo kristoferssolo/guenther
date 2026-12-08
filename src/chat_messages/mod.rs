@@ -1,7 +1,11 @@
+mod import;
 mod kind;
 mod reactions;
 
 pub use crate::chat_messages::{
+    import::{
+        ImportError, ImportSummary, convert_chat_id, import_chat_export, import_chat_export_file,
+    },
     kind::{ChatMessageKind, MessageSource},
     reactions::MessageReactionSet,
 };
@@ -11,7 +15,7 @@ use crate::{
     utils::{MessageSender, UserIdOutOfRange, replied_to, text_or_caption},
 };
 use chrono::{DateTime, Utc};
-use sqlx::SqlitePool;
+use sqlx::{SqliteExecutor, SqlitePool};
 use teloxide::types::{Chat, ChatId, Message, MessageId, Seconds, UserId};
 use thiserror::Error;
 
@@ -110,6 +114,14 @@ impl ChatMessage {
     }
 }
 
+/// Counts returned by [`ChatMessages::record_batch`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RecordBatchSummary {
+    pub inserted: usize,
+    pub duplicates: usize,
+    pub opted_out: usize,
+}
+
 /// Per-chat message history behind chat Wrapped, and the users who opted out
 /// of it.
 #[derive(Debug, Clone)]
@@ -132,104 +144,30 @@ impl ChatMessages {
     ///
     /// Returns an error when the insert fails.
     pub async fn record(&self, message: &ChatMessage) -> Result<bool> {
-        let chat_id = message.chat_id.0;
-        let message_id = i64::from(message.message_id.0);
-        let created_at = db::timestamp(message.created_at);
-        let kind = <&str>::from(message.kind);
-        let char_len = char_len(message.text.as_deref());
-        let reply_to_message_id = message.reply_to_message_id.map(|id| i64::from(id.0));
-        let duration_secs = message.duration_secs.map(i64::from);
-        let source = <&str>::from(message.source);
-        let edited_at = message.edited_at.map(db::timestamp);
-        let inserted = sqlx::query!(
-            r#"
-            WITH excluded AS (
-                SELECT
-                    user_id
-                FROM
-                    chat_message_optouts
-                WHERE
-                    chat_id = ?1
-                    AND (
-                        recorded_since IS NULL
-                        OR ?6 < recorded_since
-                        OR (
-                            ?6 = recorded_since
-                            AND ?2 < recorded_from_message_id
-                        )
-                    )
-            )
-            INSERT INTO
-                chat_messages (
-                    chat_id,
-                    message_id,
-                    sender_id,
-                    sender_name,
-                    sender_is_bot,
-                    created_at,
-                    kind,
-                    text,
-                    char_len,
-                    reply_to_message_id,
-                    reply_to_sender_id,
-                    media_group_id,
-                    is_forward,
-                    duration_secs,
-                    file_unique_id,
-                    file_id,
-                    sticker_set_name,
-                    sticker_emoji,
-                    source,
-                    edited_at
-                )
-            SELECT
-                ?1,
-                ?2,
-                ?3,
-                ?4,
-                ?5,
-                ?6,
-                ?7,
-                ?8,
-                ?9,
-                ?10,
-                IIF(?11 IN excluded, NULL, ?11),
-                ?12,
-                ?13,
-                ?14,
-                ?15,
-                ?20,
-                ?16,
-                ?17,
-                ?18,
-                ?19
-            WHERE
-                ?3 NOT IN excluded ON CONFLICT (chat_id, message_id) DO NOTHING
-            "#,
-            chat_id,
-            message_id,
-            message.sender.id,
-            message.sender.name,
-            message.sender.is_bot,
-            created_at,
-            kind,
-            message.text,
-            char_len,
-            reply_to_message_id,
-            message.reply_to_sender_id,
-            message.media_group_id,
-            message.is_forward,
-            duration_secs,
-            message.file_unique_id,
-            message.sticker_set_name,
-            message.sticker_emoji,
-            source,
-            edited_at,
-            message.file_id,
-        )
-        .execute(&self.pool)
-        .await?;
-        Ok(inserted.rows_affected() > 0)
+        insert_row(&self.pool, message).await
+    }
+
+    /// Store every message in `messages` inside one transaction using the same
+    /// duplicate and opt-out rules as [`Self::record`], reporting how many
+    /// rows were inserted, skipped as duplicates, or skipped by opt-out.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the transaction or any query fails.
+    pub async fn record_batch(&self, messages: &[ChatMessage]) -> Result<RecordBatchSummary> {
+        let mut transaction = self.pool.begin().await?;
+        let mut summary = RecordBatchSummary::default();
+        for message in messages {
+            if insert_row(&mut *transaction, message).await? {
+                summary.inserted = summary.inserted.saturating_add(1);
+            } else if is_sender_excluded(&mut *transaction, message).await? {
+                summary.opted_out = summary.opted_out.saturating_add(1);
+            } else {
+                summary.duplicates = summary.duplicates.saturating_add(1);
+            }
+        }
+        transaction.commit().await?;
+        Ok(summary)
     }
 
     /// Store `msg` as it arrives, unless it is a service message or was not
@@ -424,6 +362,145 @@ impl ChatMessages {
         .await?;
         Ok(())
     }
+}
+
+async fn insert_row<'e>(executor: impl SqliteExecutor<'e>, message: &ChatMessage) -> Result<bool> {
+    let chat_id = message.chat_id.0;
+    let message_id = i64::from(message.message_id.0);
+    let created_at = db::timestamp(message.created_at);
+    let kind = <&str>::from(message.kind);
+    let char_len = char_len(message.text.as_deref());
+    let reply_to_message_id = message.reply_to_message_id.map(|id| i64::from(id.0));
+    let duration_secs = message.duration_secs.map(i64::from);
+    let source = <&str>::from(message.source);
+    let edited_at = message.edited_at.map(db::timestamp);
+    let inserted = sqlx::query!(
+        r#"
+        WITH excluded AS (
+            SELECT
+                user_id
+            FROM
+                chat_message_optouts
+            WHERE
+                chat_id = ?1
+                AND (
+                    recorded_since IS NULL
+                    OR ?6 < recorded_since
+                    OR (
+                        ?6 = recorded_since
+                        AND ?2 < recorded_from_message_id
+                    )
+                )
+        )
+        INSERT INTO
+            chat_messages (
+                chat_id,
+                message_id,
+                sender_id,
+                sender_name,
+                sender_is_bot,
+                created_at,
+                kind,
+                text,
+                char_len,
+                reply_to_message_id,
+                reply_to_sender_id,
+                media_group_id,
+                is_forward,
+                duration_secs,
+                file_unique_id,
+                file_id,
+                sticker_set_name,
+                sticker_emoji,
+                source,
+                edited_at
+            )
+        SELECT
+            ?1,
+            ?2,
+            ?3,
+            ?4,
+            ?5,
+            ?6,
+            ?7,
+            ?8,
+            ?9,
+            ?10,
+            IIF(?11 IN excluded, NULL, ?11),
+            ?12,
+            ?13,
+            ?14,
+            ?15,
+            ?20,
+            ?16,
+            ?17,
+            ?18,
+            ?19
+        WHERE
+            ?3 NOT IN excluded ON CONFLICT (chat_id, message_id) DO NOTHING
+        "#,
+        chat_id,
+        message_id,
+        message.sender.id,
+        message.sender.name,
+        message.sender.is_bot,
+        created_at,
+        kind,
+        message.text,
+        char_len,
+        reply_to_message_id,
+        message.reply_to_sender_id,
+        message.media_group_id,
+        message.is_forward,
+        duration_secs,
+        message.file_unique_id,
+        message.sticker_set_name,
+        message.sticker_emoji,
+        source,
+        edited_at,
+        message.file_id,
+    )
+    .execute(executor)
+    .await?;
+    Ok(inserted.rows_affected() > 0)
+}
+
+async fn is_sender_excluded<'e>(
+    executor: impl SqliteExecutor<'e>,
+    message: &ChatMessage,
+) -> Result<bool> {
+    let chat_id = message.chat_id.0;
+    let message_id = i64::from(message.message_id.0);
+    let created_at = db::timestamp(message.created_at);
+    let excluded = sqlx::query_scalar!(
+        r#"
+        SELECT
+            EXISTS (
+                SELECT
+                    1
+                FROM
+                    chat_message_optouts
+                WHERE
+                    chat_id = ?1
+                    AND user_id = ?2
+                    AND (
+                        recorded_since IS NULL
+                        OR ?3 < recorded_since
+                        OR (
+                            ?3 = recorded_since
+                            AND ?4 < recorded_from_message_id
+                        )
+                    )
+            ) AS "excluded!: bool"
+        "#,
+        chat_id,
+        message.sender.id,
+        created_at,
+        message_id,
+    )
+    .fetch_one(executor)
+    .await?;
+    Ok(excluded)
 }
 
 /// Unicode scalar values in `text`, as stored in `chat_messages.char_len`.

@@ -120,3 +120,8 @@ migrate:
 [group("db")]
 prepare: migrate
     cargo sqlx prepare --workspace -- --all-targets --all-features
+
+# Import a Telegram Desktop JSON chat export into chat_messages
+[group("db")]
+import-chat path:
+    cargo run --bin import-chat -- {{ quote(path) }}

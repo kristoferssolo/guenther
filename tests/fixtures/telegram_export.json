@@ -1,0 +1,240 @@
+{
+  "name": "Paddock Club",
+  "type": "private_supergroup",
+  "id": 1234567890,
+  "messages": [
+    {
+      "id": 1,
+      "type": "service",
+      "date": "2026-03-01T10:00:00",
+      "date_unixtime": "1772359200",
+      "actor": "Alice",
+      "actor_id": "user7",
+      "action": "create_group",
+      "title": "Paddock Club",
+      "text": ""
+    },
+    {
+      "id": 2,
+      "type": "service",
+      "date": "2026-03-01T10:01:00",
+      "date_unixtime": "1772359260",
+      "actor": "Alice",
+      "actor_id": "user7",
+      "action": "topic_created",
+      "title": "Race Thread",
+      "text": ""
+    },
+    {
+      "id": 3,
+      "type": "message",
+      "date": "2026-03-01T10:02:00",
+      "date_unixtime": "1772359320",
+      "edited": "2026-03-01T10:03:30",
+      "edited_unixtime": "1772359410",
+      "from": "Alice",
+      "from_id": "user7",
+      "text": "Lights out!"
+    },
+    {
+      "id": 4,
+      "type": "message",
+      "date": "2026-03-01T10:04:00",
+      "date_unixtime": "1772359440",
+      "from": "Bob",
+      "from_id": "user8",
+      "reply_to_message_id": 3,
+      "text": [
+        "Check ",
+        { "type": "bold", "text": "lap 1" },
+        " ",
+        { "type": "text_link", "text": "timing", "href": "https://example.com/live" },
+        " ",
+        { "type": "mention", "text": "@alice" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "message",
+      "date": "2026-03-01T10:05:00",
+      "date_unixtime": "1772359500",
+      "from": "Bob",
+      "from_id": "user8",
+      "reply_to_message_id": 2,
+      "text": "Topic message"
+    },
+    {
+      "id": 6,
+      "type": "message",
+      "date": "2026-03-01T10:06:00",
+      "date_unixtime": "1772359560",
+      "from": "Bob",
+      "from_id": "user8",
+      "reply_to_message_id": 3,
+      "reply_to_peer_id": "channel9999999999",
+      "text": "Quoted another chat"
+    },
+    {
+      "id": 7,
+      "type": "message",
+      "date": "2026-03-01T10:07:00",
+      "date_unixtime": "1772359620",
+      "from": "Bob",
+      "from_id": "user8",
+      "reply_to_message_id": 999,
+      "text": "Reply to deleted parent"
+    },
+    {
+      "id": 8,
+      "type": "message",
+      "date": "2026-03-01T10:08:00",
+      "date_unixtime": "1772359680",
+      "from": "Alice",
+      "from_id": "user7",
+      "file": "(File not included. Change data exporting settings to download.)",
+      "media_type": "sticker",
+      "sticker_emoji": "😂",
+      "text": ""
+    },
+    {
+      "id": 9,
+      "type": "message",
+      "date": "2026-03-01T10:09:00",
+      "date_unixtime": "1772359740",
+      "from": "Bob",
+      "from_id": "user8",
+      "file": "voice_messages/audio_1.ogg",
+      "media_type": "voice_message",
+      "duration_seconds": 14,
+      "text": ""
+    },
+    {
+      "id": 10,
+      "type": "message",
+      "date": "2026-03-01T10:10:00",
+      "date_unixtime": "1772359800",
+      "from": "Alice",
+      "from_id": "user7",
+      "file": "round_video_messages/round_1.mp4",
+      "media_type": "video_message",
+      "duration_seconds": 6,
+      "text": ""
+    },
+    {
+      "id": 11,
+      "type": "message",
+      "date": "2026-03-01T10:11:00",
+      "date_unixtime": "1772359860",
+      "from": "Bob",
+      "from_id": "user8",
+      "forwarded_from": "F1 News",
+      "file": "video_files/replay.mp4",
+      "media_type": "video_file",
+      "duration_seconds": 30,
+      "text": "Onboard clip"
+    },
+    {
+      "id": 12,
+      "type": "message",
+      "date": "2026-03-01T10:12:00",
+      "date_unixtime": "1772359920",
+      "from": "Alice",
+      "from_id": "user7",
+      "file": "video_files/gif.mp4",
+      "media_type": "animation",
+      "duration_seconds": 3,
+      "text": ""
+    },
+    {
+      "id": 13,
+      "type": "message",
+      "date": "2026-03-01T10:13:00",
+      "date_unixtime": "1772359980",
+      "from": "Bob",
+      "from_id": "user8",
+      "file": "audio_files/anthem.mp3",
+      "media_type": "audio_file",
+      "duration_seconds": 210,
+      "text": ""
+    },
+    {
+      "id": 14,
+      "type": "message",
+      "date": "2026-03-01T10:14:00",
+      "date_unixtime": "1772360040",
+      "from": "Alice",
+      "from_id": "user7",
+      "photo": "(File not included. Change data exporting settings to download.)",
+      "text": "Grid walk"
+    },
+    {
+      "id": 15,
+      "type": "message",
+      "date": "2026-03-01T10:15:00",
+      "date_unixtime": "1772360100",
+      "from": "Bob",
+      "from_id": "user8",
+      "file": "files/telemetry.csv",
+      "text": ""
+    },
+    {
+      "id": 16,
+      "type": "message",
+      "date": "2026-03-01T10:16:00",
+      "date_unixtime": "1772360160",
+      "from": "Alice",
+      "from_id": "user7",
+      "poll": {
+        "question": "Who takes pole?",
+        "closed": false,
+        "total_voters": 2,
+        "answers": [
+          { "text": "Driver A", "voters": 1, "chosen": false },
+          { "text": "Driver B", "voters": 1, "chosen": false }
+        ]
+      },
+      "text": ""
+    },
+    {
+      "id": 17,
+      "type": "message",
+      "date": "2026-03-01T10:17:00",
+      "date_unixtime": "1772360220",
+      "from": "Bob",
+      "from_id": "user8",
+      "location_information": {
+        "latitude": 43.7347,
+        "longitude": 7.4206
+      },
+      "text": ""
+    },
+    {
+      "id": 18,
+      "type": "message",
+      "date": "2026-03-01T10:18:00",
+      "date_unixtime": "1772360280",
+      "from": "Paddock Club",
+      "from_id": "channel1234567890",
+      "text": "Race control note"
+    },
+    {
+      "id": 19,
+      "type": "message",
+      "date": "2026-03-01T10:19:00",
+      "date_unixtime": "1772360340",
+      "from": "Bob",
+      "from_id": "user8",
+      "media_type": "hologram",
+      "text": "Future media"
+    },
+    {
+      "id": 20,
+      "type": "message",
+      "date": "2026-03-01T10:20:00",
+      "date_unixtime": "1772360400",
+      "from": "Alice",
+      "from_id": "user7",
+      "text": ""
+    }
+  ]
+}
