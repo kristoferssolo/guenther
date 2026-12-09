@@ -123,6 +123,7 @@ async fn main() -> color_eyre::Result<()> {
         bot.clone(),
         telegram_files.clone(),
         StoredMedia::new(&config.wrapped_media_dir),
+        Ffmpeg::new(&config.ffmpeg),
         wrapped.clone(),
         f1.clone(),
     )?;
@@ -566,6 +567,7 @@ mod tests {
             Bot::new("1:token"),
             TelegramFiles::default(),
             StoredMedia::new(guenther::chat_messages::DEFAULT_STORED_MEDIA_DIR),
+            Ffmpeg::new(&FfmpegConfig::default()),
         );
         let wrapped = assert_ok!(Wrapped::new(pool, jiff::tz::TimeZone::UTC));
         let downloader = assert_ok!(Downloader::new(CobaltConfig::default()));

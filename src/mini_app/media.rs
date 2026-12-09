@@ -4,23 +4,30 @@
 
 use crate::{
     chat_messages::StoredMedia,
+    ffmpeg::{Ffmpeg, FfmpegError},
     telegram_file::{TelegramFileError, TelegramFiles},
     wrapped::TopFile,
 };
 use axum::body::Bytes;
 use std::{
     collections::{HashMap, VecDeque},
+    ffi::OsStr,
     io,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 use teloxide::{Bot, RequestError, prelude::Requester, types::FileId};
 use thiserror::Error;
+use tokio::{fs, sync::Mutex as AsyncMutex, time::timeout};
 
 /// Larger files are not fetched. Stickers are at most 512 KB; GIFs are
 /// usually a few MB.
 const MAX_FILE_BYTES: u32 = 8 * 1024 * 1024;
 /// Fetched bytes kept in memory; the oldest files are dropped first
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
+/// A 24-second GIF converts in about half a second on a desktop; one this
+/// slow is stuck.
+const CONVERT_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Error)]
 pub enum MediaError {
@@ -33,6 +40,15 @@ pub enum MediaError {
     #[error("Failed to read the stored file: {0}")]
     Stored(#[source] io::Error),
 
+    #[error("Failed to convert the GIF to WebM: {0}")]
+    Convert(#[from] FfmpegError),
+
+    #[error("Failed to pass the GIF to ffmpeg: {0}")]
+    ConvertFile(#[source] io::Error),
+
+    #[error("Converting the GIF to WebM took longer than {CONVERT_TIMEOUT:?}")]
+    ConvertTimeout,
+
     /// Too large, or a format the page cannot show, such as an animated
     /// (TGS) sticker.
     #[error("The file cannot be shown in the Mini App")]
@@ -44,6 +60,8 @@ pub enum MediaError {
 pub enum MediaType {
     /// Static stickers
     Webp,
+    /// Static stickers in Telegram Desktop exports
+    Png,
     /// Video stickers
     Webm,
     /// GIFs, which Telegram converts to silent MP4
@@ -55,6 +73,7 @@ impl MediaType {
     fn sniff(bytes: &[u8]) -> Option<Self> {
         match infer::get(bytes)?.mime_type() {
             "image/webp" => Some(Self::Webp),
+            "image/png" => Some(Self::Png),
             "video/webm" => Some(Self::Webm),
             "video/mp4" => Some(Self::Mp4),
             _ => None,
@@ -64,6 +83,7 @@ impl MediaType {
     pub const fn mime_type(self) -> &'static str {
         match self {
             Self::Webp => "image/webp",
+            Self::Png => "image/png",
             Self::Webm => "video/webm",
             Self::Mp4 => "video/mp4",
         }
@@ -76,44 +96,116 @@ pub struct Media {
     pub bytes: Bytes,
 }
 
+/// The video formats a client plays
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Videos {
+    /// MP4 and `WebM`
+    Any,
+    /// `WebM` only, as in `WebKitGTK` webviews without an H.264 decoder, such as
+    /// Telegram Desktop on Linux. MP4 GIFs are converted to VP9 `WebM`.
+    WebmOnly,
+}
+
 /// Fetches stickers and GIFs by `file_id`, or from `stored` without one, and
 /// caches them by [`TopFile::id`], including files that cannot be shown.
+/// GIFs converted to `WebM` are cached separately.
 #[derive(Debug, Clone)]
 pub struct MediaFiles {
     bot: Bot,
     files: TelegramFiles,
     stored: StoredMedia,
+    ffmpeg: Ffmpeg,
     cache: Arc<Mutex<Cache>>,
+    /// Held while converting, so one ffmpeg runs at a time and concurrent
+    /// requests for a GIF convert it once
+    converting: Arc<AsyncMutex<()>>,
 }
 
 impl MediaFiles {
-    pub fn new(bot: Bot, files: TelegramFiles, stored: StoredMedia) -> Self {
+    pub fn new(bot: Bot, files: TelegramFiles, stored: StoredMedia, ffmpeg: Ffmpeg) -> Self {
         Self {
             bot,
             files,
             stored,
+            ffmpeg,
             cache: Arc::default(),
+            converting: Arc::default(),
         }
     }
 
-    /// The contents of `file`.
+    /// The contents of `file` in a format a client that plays `videos` can
+    /// show.
     ///
     /// # Errors
     ///
-    /// Returns an error when the file cannot be fetched or shown.
-    pub async fn get(&self, file: &TopFile) -> Result<Media, MediaError> {
-        let cached = self.lock().get(&file.id);
-        let fetched = if let Some(fetched) = cached {
-            fetched
+    /// Returns an error when the file cannot be fetched, converted or shown.
+    pub async fn get(&self, file: &TopFile, videos: Videos) -> Result<Media, MediaError> {
+        let media = self.cached(&file.id, || self.fetch(file)).await?;
+        if videos == Videos::Any || media.media_type != MediaType::Mp4 {
+            return Ok(media);
+        }
+        let key = format!("{}.webm", file.id);
+        let _converting = self.converting.lock().await;
+        self.cached(&key, || self.to_webm(&media)).await
+    }
+
+    /// The file cached under `key`, or the result of `load`, cached when it
+    /// succeeds
+    async fn cached<F>(&self, key: &str, load: impl FnOnce() -> F) -> Result<Media, MediaError>
+    where
+        F: Future<Output = Result<CachedFile, MediaError>>,
+    {
+        let cached = self.lock().get(key);
+        let file = if let Some(file) = cached {
+            file
         } else {
-            let fetched = self.fetch(file).await?;
-            self.lock().insert(&file.id, fetched.clone());
-            fetched
+            let file = load().await?;
+            self.lock().insert(key, file.clone());
+            file
         };
-        match fetched {
+        match file {
             CachedFile::Shown(media) => Ok(media),
             CachedFile::Unsupported => Err(MediaError::Unsupported),
         }
+    }
+
+    /// `mp4` as silent VP9 `WebM`. Realtime encoding is fast and good enough
+    /// for a GIF shown once.
+    async fn to_webm(&self, mp4: &Media) -> Result<CachedFile, MediaError> {
+        let dir = tempfile::tempdir().map_err(MediaError::ConvertFile)?;
+        let input = dir.path().join("gif.mp4");
+        let output = dir.path().join("gif.webm");
+        fs::write(&input, &mp4.bytes)
+            .await
+            .map_err(MediaError::ConvertFile)?;
+        let args = [
+            OsStr::new("-i"),
+            input.as_os_str(),
+            OsStr::new("-an"),
+            OsStr::new("-c:v"),
+            OsStr::new("libvpx-vp9"),
+            OsStr::new("-pix_fmt"),
+            OsStr::new("yuv420p"),
+            OsStr::new("-b:v"),
+            OsStr::new("0"),
+            OsStr::new("-crf"),
+            OsStr::new("34"),
+            OsStr::new("-deadline"),
+            OsStr::new("realtime"),
+            OsStr::new("-cpu-used"),
+            OsStr::new("8"),
+            OsStr::new("-row-mt"),
+            OsStr::new("1"),
+            output.as_os_str(),
+        ];
+        timeout(CONVERT_TIMEOUT, self.ffmpeg.run(args))
+            .await
+            .map_err(|_| MediaError::ConvertTimeout)??;
+        let bytes = fs::read(&output).await.map_err(MediaError::ConvertFile)?;
+        Ok(CachedFile::Shown(Media {
+            media_type: MediaType::Webm,
+            bytes: bytes.into(),
+        }))
     }
 
     async fn fetch(&self, file: &TopFile) -> Result<CachedFile, MediaError> {
@@ -207,7 +299,7 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat_messages::content_hash;
+    use crate::{chat_messages::content_hash, config::FfmpegConfig};
     use axum::{
         Json, Router,
         extract::State,
@@ -223,8 +315,12 @@ mod tests {
 
     /// A minimal WebP header followed by padding
     const WEBP: &[u8] = b"RIFF\x24\0\0\0WEBPVP8 \x18\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    /// A PNG signature and the start of its header chunk
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";
     /// Animated stickers are gzipped Lottie JSON
     const TGS: &[u8] = b"\x1f\x8b\x08\0\0\0\0\0\0\x03";
+    /// Half a second of H.264 video, as Telegram stores GIFs
+    const H264_GIF: &[u8] = include_bytes!("../../tests/fixtures/h264-gif.mp4");
 
     /// A Bot API that serves `body` for every file and counts `getFile` calls
     async fn fake_bot_api(body: &'static [u8]) -> (Bot, Arc<AtomicUsize>) {
@@ -267,9 +363,30 @@ mod tests {
         }
     }
 
+    /// Media for `bot` with files stored in `dir`, converted with `ffmpeg`
+    fn media_files_with(bot: Bot, dir: &Path, ffmpeg: &Path) -> MediaFiles {
+        let config = FfmpegConfig {
+            ffmpeg: ffmpeg.to_owned(),
+            ..FfmpegConfig::default()
+        };
+        MediaFiles::new(
+            bot,
+            TelegramFiles::default(),
+            StoredMedia::new(dir),
+            Ffmpeg::new(&config),
+        )
+    }
+
     /// Media for `bot` with files stored in `dir`
     fn media_files(bot: Bot, dir: &Path) -> MediaFiles {
-        MediaFiles::new(bot, TelegramFiles::default(), StoredMedia::new(dir))
+        media_files_with(bot, dir, &FfmpegConfig::default().ffmpeg)
+    }
+
+    /// `bytes` stored in `dir`, and the top file that refers to them
+    async fn stored_file(dir: &Path, bytes: &[u8]) -> TopFile {
+        let hash = content_hash(bytes);
+        assert!(assert_ok!(StoredMedia::new(dir).store(&hash, bytes).await));
+        top_file(&hash, None, true)
     }
 
     #[tokio::test]
@@ -280,7 +397,7 @@ mod tests {
         let sticker = top_file("unique", Some("file"), false);
 
         for _ in 0..2 {
-            let fetched = assert_ok!(media.get(&sticker).await);
+            let fetched = assert_ok!(media.get(&sticker, Videos::Any).await);
             assert_eq!(fetched.media_type, MediaType::Webp);
             assert_eq!(fetched.bytes, WEBP);
         }
@@ -295,7 +412,10 @@ mod tests {
         let sticker = top_file("unique", Some("file"), false);
 
         for _ in 0..2 {
-            assert_matches!(media.get(&sticker).await, Err(MediaError::Unsupported));
+            assert_matches!(
+                media.get(&sticker, Videos::Any).await,
+                Err(MediaError::Unsupported)
+            );
         }
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
@@ -309,19 +429,68 @@ mod tests {
         assert!(assert_ok!(stored.store(&hash, WEBP).await));
         let media = media_files(bot, dir.path());
 
-        let fetched = assert_ok!(media.get(&top_file(&hash, None, true)).await);
+        let fetched = assert_ok!(media.get(&top_file(&hash, None, true), Videos::Any).await);
         assert_eq!(fetched.media_type, MediaType::Webp);
         assert_eq!(fetched.bytes, WEBP);
         let missing = content_hash(b"not stored");
         assert_matches!(
-            media.get(&top_file(&missing, None, true)).await,
+            media
+                .get(&top_file(&missing, None, true), Videos::Any)
+                .await,
             Err(MediaError::Unsupported)
         );
         assert_matches!(
-            media.get(&top_file("unique", None, false)).await,
+            media
+                .get(&top_file("unique", None, false), Videos::Any)
+                .await,
             Err(MediaError::Unsupported)
         );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn exported_png_stickers_are_shown() {
+        let (bot, _) = fake_bot_api(TGS).await;
+        let dir = assert_ok!(tempfile::tempdir());
+        let sticker = stored_file(dir.path(), PNG).await;
+        let media = media_files(bot, dir.path());
+
+        let fetched = assert_ok!(media.get(&sticker, Videos::Any).await);
+        assert_eq!(fetched.media_type, MediaType::Png);
+        assert_eq!(fetched.bytes, PNG);
+    }
+
+    #[tokio::test]
+    async fn gifs_stay_mp4_for_clients_that_play_it() {
+        let (bot, _) = fake_bot_api(TGS).await;
+        let dir = assert_ok!(tempfile::tempdir());
+        let gif = stored_file(dir.path(), H264_GIF).await;
+        // Without ffmpeg, any conversion would fail
+        let media = media_files_with(bot, dir.path(), Path::new("/nonexistent/ffmpeg"));
+
+        let fetched = assert_ok!(media.get(&gif, Videos::Any).await);
+        assert_eq!(fetched.media_type, MediaType::Mp4);
+        assert_eq!(fetched.bytes, H264_GIF);
+        assert_matches!(
+            media.get(&gif, Videos::WebmOnly).await,
+            Err(MediaError::Convert(_))
+        );
+    }
+
+    /// Needs ffmpeg with libvpx on `PATH`
+    #[tokio::test]
+    #[ignore = "requires ffmpeg"]
+    async fn gifs_are_converted_to_webm_for_clients_without_h264() {
+        let (bot, _) = fake_bot_api(TGS).await;
+        let dir = assert_ok!(tempfile::tempdir());
+        let gif = stored_file(dir.path(), H264_GIF).await;
+        let media = media_files(bot, dir.path());
+
+        let webm = assert_ok!(media.get(&gif, Videos::WebmOnly).await);
+        assert_eq!(webm.media_type, MediaType::Webm);
+        assert_eq!(MediaType::sniff(&webm.bytes), Some(MediaType::Webm));
+        let mp4 = assert_ok!(media.get(&gif, Videos::Any).await);
+        assert_eq!(mp4.bytes, H264_GIF);
     }
 
     #[test]

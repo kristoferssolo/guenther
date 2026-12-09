@@ -16,6 +16,7 @@ pub use crate::mini_app::verdict::Verdicts;
 use crate::{
     chat_messages::StoredMedia,
     f1::F1,
+    ffmpeg::Ffmpeg,
     mini_app::{init_data::InitDataVerifier, music::MusicPreviews, share::CoverSigner},
     telegram_file::TelegramFiles,
     wrapped::Wrapped,
@@ -113,7 +114,8 @@ pub struct MiniApp {
 impl MiniApp {
     /// Serve Wrapped from `wrapped` and `f1` to users of `bot`, which also
     /// fetches stickers and GIFs through `files`. Imported stickers and GIFs
-    /// come from `stored`.
+    /// come from `stored`, and `ffmpeg` converts GIFs for webviews that
+    /// cannot play them.
     ///
     /// # Errors
     ///
@@ -123,6 +125,7 @@ impl MiniApp {
         bot: Bot,
         files: TelegramFiles,
         stored: StoredMedia,
+        ffmpeg: Ffmpeg,
         wrapped: Wrapped,
         f1: F1,
     ) -> Result<Self, reqwest::Error> {
@@ -131,7 +134,7 @@ impl MiniApp {
             f1,
             verifier: Arc::new(InitDataVerifier::new(bot.token())),
             covers: Arc::new(CoverSigner::new(bot.token())),
-            media: MediaFiles::new(bot.clone(), files, stored),
+            media: MediaFiles::new(bot.clone(), files, stored, ffmpeg),
             music: MusicPreviews::deezer()?,
             bot,
             #[cfg(feature = "llm-captions")]
@@ -183,7 +186,11 @@ pub async fn serve(listener: TcpListener, app: MiniApp) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{chat_messages::DEFAULT_STORED_MEDIA_DIR, config::F1Config, db};
+    use crate::{
+        chat_messages::DEFAULT_STORED_MEDIA_DIR,
+        config::{F1Config, FfmpegConfig},
+        db,
+    };
     use axum::http::{Method, StatusCode};
     use claims::assert_ok;
     use jiff::tz::TimeZone;
@@ -200,6 +207,7 @@ mod tests {
             Bot::new("1:token"),
             TelegramFiles::default(),
             StoredMedia::new(DEFAULT_STORED_MEDIA_DIR),
+            Ffmpeg::new(&FfmpegConfig::default()),
             wrapped,
             f1,
         ));

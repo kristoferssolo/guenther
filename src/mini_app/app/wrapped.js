@@ -414,13 +414,17 @@ const LAUNCH_LATE_MS = 500;
     });
   };
 
+  // WebKitGTK webviews, as in Telegram Desktop on Linux, often lack an H.264 decoder; the server sends them GIFs as WebM.
+  const webmOnly =
+    attempt(() => !document.createElement("video").canPlayType('video/mp4; codecs="avc1.42E01E"')) ?? false;
   // One request per file, shared by the story and the sheet; resolves to null on any failure.
   const mediaFiles = new Map();
   const mediaFile = (id, season) => {
     if (!mediaFiles.has(id)) {
       const initData = tg?.initData ?? "";
+      const video = webmOnly ? "&video=webm" : "";
       const request = initData
-        ? fetch(`/api/wrapped/media/${encodeURIComponent(id)}?season=${season}`, {
+        ? fetch(`/api/wrapped/media/${encodeURIComponent(id)}?season=${season}${video}`, {
             headers: { Authorization: `tma ${initData}` },
           })
             .then((response) => (response.ok ? response.blob() : null))

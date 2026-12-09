@@ -4,7 +4,8 @@ use std::path::PathBuf;
 const DEFAULT_FFMPEG_BIN: &str = "ffmpeg";
 const DEFAULT_FFPROBE_BIN: &str = "ffprobe";
 
-/// Executables used to shrink oversized media and to extract LLM caption frames.
+/// Executables used to shrink oversized media, to extract LLM caption frames,
+/// and to convert Wrapped GIFs to `WebM`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FfmpegConfig {
     pub ffmpeg: PathBuf,

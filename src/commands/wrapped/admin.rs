@@ -244,8 +244,9 @@ mod tests {
     use super::*;
     use crate::{
         chat_messages::{DEFAULT_STORED_MEDIA_DIR, StoredMedia},
-        config::F1Config,
+        config::{F1Config, FfmpegConfig},
         db,
+        ffmpeg::Ffmpeg,
         telegram_file::TelegramFiles,
         wrapped::VerdictKey,
     };
@@ -282,6 +283,7 @@ mod tests {
             bot.clone(),
             TelegramFiles::default(),
             StoredMedia::new(DEFAULT_STORED_MEDIA_DIR),
+            Ffmpeg::new(&FfmpegConfig::default()),
         );
         let admin = WrappedAdmin {
             chat_id: Some(ChatId(1)),
