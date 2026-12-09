@@ -1,6 +1,6 @@
 //! `GET /api/wrapped`: the caller's Wrapped and the group's, for the season's
-//! busiest chat, and `GET /api/wrapped/media/{file_unique_id}`: the caller's
-//! top sticker or GIF
+//! busiest chat, and `GET /api/wrapped/media/{id}`: the caller's top sticker
+//! or GIF
 
 use crate::{
     mini_app::{
@@ -10,7 +10,8 @@ use crate::{
     },
     telemetry::ErrorChain,
     wrapped::{
-        GroupReport, Mention, PersonReport, RoundSummary, Seat, WrappedError, WrappedReport,
+        GroupReport, Mention, PersonReport, RoundSummary, Seat, TopFile, WrappedError,
+        WrappedReport,
     },
 };
 use axum::{
@@ -59,34 +60,29 @@ async fn respond(
     Ok(Json(body).into_response())
 }
 
-/// Answer `GET /api/wrapped/media/{file_unique_id}[?season=YYYY]` with the
-/// top sticker or GIF of the user signed into the `Authorization: tma
-/// <initData>` header. Files are fetched through the bot and served only
-/// when they are the caller's own top sticker or GIF in that season.
+/// Answer `GET /api/wrapped/media/{id}[?season=YYYY]` with the top sticker
+/// or GIF of the user signed into the `Authorization: tma <initData>` header,
+/// where `id` is its [`TopFile::id`]. Files are fetched through the bot or
+/// read from the files an import stored, and served only when they are the
+/// caller's own top sticker or GIF in that season.
 pub async fn media(
     State(app): State<MiniApp>,
-    Path(file_unique_id): Path<String>,
+    Path(id): Path<String>,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
-    let mut response = media_response(
-        &app,
-        &file_unique_id,
-        &headers,
-        query.as_deref(),
-        Utc::now(),
-    )
-    .await
-    .map_or_else(IntoResponse::into_response, |media| {
-        (
-            [
-                (CONTENT_TYPE, media.media_type.mime_type()),
-                (X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            ],
-            media.bytes,
-        )
-            .into_response()
-    });
+    let mut response = media_response(&app, &id, &headers, query.as_deref(), Utc::now())
+        .await
+        .map_or_else(IntoResponse::into_response, |media| {
+            (
+                [
+                    (CONTENT_TYPE, media.media_type.mime_type()),
+                    (X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                ],
+                media.bytes,
+            )
+                .into_response()
+        });
     response
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -95,32 +91,24 @@ pub async fn media(
 
 async fn media_response(
     app: &MiniApp,
-    file_unique_id: &str,
+    id: &str,
     headers: &HeaderMap,
     query: Option<&str>,
     now: DateTime<Utc>,
 ) -> Result<Media, ApiError> {
     let (report, user) = caller_report(app, headers, query, now).await?;
-    let file_id = top_file_id(&report, user.id, file_unique_id).ok_or(ApiError::NoMedia)?;
-    app.media
-        .get(file_unique_id, file_id)
-        .await
-        .map_err(|err| match err {
-            MediaError::Unsupported => ApiError::NoMedia,
-            err => {
-                warn!(error = %ErrorChain(&err), file_unique_id, "Failed to fetch Wrapped media");
-                ApiError::MediaUnavailable
-            }
-        })
+    let file = top_file(&report, user.id, id).ok_or(ApiError::NoMedia)?;
+    app.media.get(file).await.map_err(|err| match err {
+        MediaError::Unsupported => ApiError::NoMedia,
+        err => {
+            warn!(error = %ErrorChain(&err), id, "Failed to fetch Wrapped media");
+            ApiError::MediaUnavailable
+        }
+    })
 }
 
-/// The `file_id` of `user_id`'s top sticker or GIF when its stable id is
-/// `file_unique_id`.
-fn top_file_id<'a>(
-    report: &'a WrappedReport,
-    user_id: i64,
-    file_unique_id: &str,
-) -> Option<&'a str> {
+/// `user_id`'s top sticker or GIF whose [`TopFile::id`] is `id`
+fn top_file<'a>(report: &'a WrappedReport, user_id: i64, id: &str) -> Option<&'a TopFile> {
     let person = report
         .people
         .iter()
@@ -131,9 +119,7 @@ fn top_file_id<'a>(
     [&stats.top_sticker, &stats.top_gif]
         .into_iter()
         .flatten()
-        .find(|file| file.file_unique_id == file_unique_id)?
-        .file_id
-        .as_deref()
+        .find(|file| file.id == id)
 }
 
 /// The season's report and the caller it is for
@@ -216,7 +202,7 @@ pub enum ApiError {
     NoSeason,
     /// The caller has no such file, or it cannot be shown
     NoMedia,
-    /// Telegram did not deliver the file
+    /// Telegram did not deliver the file, or the stored copy is unreadable
     MediaUnavailable,
     Internal,
 }
@@ -336,7 +322,7 @@ mod tests {
         Attendance, Championship, DriverStats, KindCounts, LinkEconomy, PartsSupplier, Teammate,
         TopFile,
     };
-    use claims::{assert_none, assert_ok, assert_some, assert_some_eq};
+    use claims::{assert_none, assert_ok, assert_some};
     use serde_json::{Value, json};
 
     fn person(user_id: i64, name: &str, seat: Seat) -> PersonReport {
@@ -364,8 +350,9 @@ mod tests {
                 replied_by: None,
             },
             top_sticker: Some(TopFile {
-                file_unique_id: "laugh".to_owned(),
+                id: "laugh".to_owned(),
                 file_id: Some("laugh-id".to_owned()),
+                stored: false,
                 sticker_emoji: Some("😂".to_owned()),
                 sticker_set_name: None,
                 uses: 9,
@@ -415,10 +402,11 @@ mod tests {
     #[test]
     fn only_the_owner_of_a_top_file_may_fetch_it() {
         let report = report();
-        assert_some_eq!(top_file_id(&report, 1, "laugh"), "laugh-id");
-        assert_none!(top_file_id(&report, 1, "other"));
-        assert_none!(top_file_id(&report, 2, "laugh"));
-        assert_none!(top_file_id(&report, 3, "laugh"));
+        let file = assert_some!(top_file(&report, 1, "laugh"));
+        assert_eq!(file.file_id.as_deref(), Some("laugh-id"));
+        assert_none!(top_file(&report, 1, "other"));
+        assert_none!(top_file(&report, 2, "laugh"));
+        assert_none!(top_file(&report, 3, "laugh"));
     }
 
     #[test]

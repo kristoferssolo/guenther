@@ -127,12 +127,18 @@ pub struct ReplyPartner {
     pub replies: u32,
 }
 
-/// A sticker or GIF, grouped by `file_unique_id`.
+/// A sticker or GIF and its uses
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TopFile {
-    pub file_unique_id: String,
-    /// The bot's id for sending the file, from the latest use.
+    /// Equal for every use of the file, and how the Mini App asks for it:
+    /// the hash of its contents when an import read the file, otherwise
+    /// Telegram's `file_unique_id`.
+    pub id: String,
+    /// The bot's id for fetching the file from Telegram, from the latest live
+    /// use.
     pub file_id: Option<String>,
+    /// Whether `id` is a content hash, so an import may have stored the file
+    pub stored: bool,
     pub sticker_emoji: Option<String>,
     pub sticker_set_name: Option<String>,
     pub uses: u32,

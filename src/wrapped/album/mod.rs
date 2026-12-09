@@ -190,15 +190,17 @@ mod tests {
                 replied_by: Some(partner(3, "Anna", 271)),
             },
             top_sticker: Some(TopFile {
-                file_unique_id: "sticker".to_owned(),
+                id: "sticker".to_owned(),
                 file_id: None,
+                stored: false,
                 sticker_emoji: None,
                 sticker_set_name: Some("CryingCats".to_owned()),
                 uses: 142,
             }),
             top_gif: Some(TopFile {
-                file_unique_id: "gif".to_owned(),
+                id: "gif".to_owned(),
                 file_id: None,
+                stored: false,
                 sticker_emoji: None,
                 sticker_set_name: None,
                 uses: 37,
@@ -452,6 +454,34 @@ mod tests {
                 "A",
                 "L",
             ],
+        );
+    }
+
+    #[test]
+    fn pit_wall_counts_stickers_and_gifs_without_a_favourite() {
+        let report = report(None);
+        let pit_wall = |stats: &DriverStats| {
+            let slides = slides::full_album(&report, find(&report, EDGARS), stats);
+            assert_some!(slides.into_iter().nth(2)).texts
+        };
+        let mut stats = DriverStats {
+            top_sticker: None,
+            top_gif: None,
+            ..stats()
+        };
+        stats.kinds.gifs = 1;
+
+        let texts = pit_wall(&stats);
+        assert!(texts.iter().any(|text| text == "198 STICKERS"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "1 GIF"), "{texts:?}");
+        assert!(!texts.iter().any(|text| text.starts_with("No stickers")));
+
+        stats.kinds.stickers = 0;
+        stats.kinds.gifs = 0;
+        let texts = pit_wall(&stats);
+        assert!(
+            texts.iter().any(|text| text.starts_with("No stickers")),
+            "{texts:?}"
         );
     }
 

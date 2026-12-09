@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                UPDATE\n                    chat_messages\n                SET\n                    file_hash = ?\n                WHERE\n                    chat_id = ?\n                    AND message_id = ?\n                    AND kind IN ('sticker', 'animation')\n                    AND file_hash IS NULL\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "8e6737295dd6ea7fcef4515b842414752e54038d025eaa0b91892fe5aa4678f1"
+}

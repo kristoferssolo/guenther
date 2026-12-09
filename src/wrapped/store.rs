@@ -61,6 +61,7 @@ impl WrappedStore {
                 m.duration_secs,
                 m.file_unique_id,
                 m.file_id,
+                m.file_hash,
                 m.sticker_emoji,
                 m.sticker_set_name
             FROM
@@ -110,6 +111,7 @@ impl WrappedStore {
                     .and_then(|seconds| u32::try_from(seconds).ok()),
                 file_unique_id: row.file_unique_id,
                 file_id: row.file_id,
+                file_hash: row.file_hash,
                 sticker_emoji: row.sticker_emoji,
                 sticker_set_name: row.sticker_set_name,
             });

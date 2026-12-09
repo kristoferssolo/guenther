@@ -1,10 +1,16 @@
 //! Stickers and GIFs fetched through the bot for the Mini App, so the client
-//! never sees the bot token or a Bot API file URL.
+//! never sees the bot token or a Bot API file URL. Imported files without a
+//! Telegram file id come from the files the import stored.
 
-use crate::telegram_file::{TelegramFileError, TelegramFiles};
+use crate::{
+    chat_messages::StoredMedia,
+    telegram_file::{TelegramFileError, TelegramFiles},
+    wrapped::TopFile,
+};
 use axum::body::Bytes;
 use std::{
     collections::{HashMap, VecDeque},
+    io,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use teloxide::{Bot, RequestError, prelude::Requester, types::FileId};
@@ -23,6 +29,9 @@ pub enum MediaError {
 
     #[error(transparent)]
     Fetch(#[from] TelegramFileError),
+
+    #[error("Failed to read the stored file: {0}")]
+    Stored(#[source] io::Error),
 
     /// Too large, or a format the page cannot show, such as an animated
     /// (TGS) sticker.
@@ -67,50 +76,64 @@ pub struct Media {
     pub bytes: Bytes,
 }
 
-/// Fetches stickers and GIFs by `file_id` and caches them by
-/// `file_unique_id`, including files that cannot be shown.
+/// Fetches stickers and GIFs by `file_id`, or from `stored` without one, and
+/// caches them by [`TopFile::id`], including files that cannot be shown.
 #[derive(Debug, Clone)]
 pub struct MediaFiles {
     bot: Bot,
     files: TelegramFiles,
+    stored: StoredMedia,
     cache: Arc<Mutex<Cache>>,
 }
 
 impl MediaFiles {
-    pub fn new(bot: Bot, files: TelegramFiles) -> Self {
+    pub fn new(bot: Bot, files: TelegramFiles, stored: StoredMedia) -> Self {
         Self {
             bot,
             files,
+            stored,
             cache: Arc::default(),
         }
     }
 
-    /// The file `file_id`, whose stable id is `file_unique_id`.
+    /// The contents of `file`.
     ///
     /// # Errors
     ///
     /// Returns an error when the file cannot be fetched or shown.
-    pub async fn get(&self, file_unique_id: &str, file_id: &str) -> Result<Media, MediaError> {
-        let cached = self.lock().get(file_unique_id);
-        let file = if let Some(file) = cached {
-            file
+    pub async fn get(&self, file: &TopFile) -> Result<Media, MediaError> {
+        let cached = self.lock().get(&file.id);
+        let fetched = if let Some(fetched) = cached {
+            fetched
         } else {
-            let file = self.fetch(file_id).await?;
-            self.lock().insert(file_unique_id, file.clone());
-            file
+            let fetched = self.fetch(file).await?;
+            self.lock().insert(&file.id, fetched.clone());
+            fetched
         };
-        match file {
+        match fetched {
             CachedFile::Shown(media) => Ok(media),
             CachedFile::Unsupported => Err(MediaError::Unsupported),
         }
     }
 
-    async fn fetch(&self, file_id: &str) -> Result<CachedFile, MediaError> {
-        let file = self.bot.get_file(FileId(file_id.to_owned())).await?;
-        if file.size > MAX_FILE_BYTES {
+    async fn fetch(&self, file: &TopFile) -> Result<CachedFile, MediaError> {
+        let bytes = if let Some(file_id) = &file.file_id {
+            let telegram_file = self.bot.get_file(FileId(file_id.clone())).await?;
+            if telegram_file.size > MAX_FILE_BYTES {
+                return Ok(CachedFile::Unsupported);
+            }
+            self.files.read(&self.bot, &telegram_file.path).await?
+        } else if file.stored
+            && let Some(bytes) = self
+                .stored
+                .read(&file.id)
+                .await
+                .map_err(MediaError::Stored)?
+        {
+            bytes
+        } else {
             return Ok(CachedFile::Unsupported);
-        }
-        let bytes = self.files.read(&self.bot, &file.path).await?;
+        };
         Ok(
             MediaType::sniff(&bytes).map_or(CachedFile::Unsupported, |media_type| {
                 CachedFile::Shown(Media {
@@ -142,7 +165,7 @@ impl CachedFile {
     }
 }
 
-/// Files by `file_unique_id`, at most `CACHE_BYTES` in total
+/// Files by [`TopFile::id`], at most `CACHE_BYTES` in total
 #[derive(Debug, Default)]
 struct Cache {
     files: HashMap<String, CachedFile>,
@@ -152,17 +175,17 @@ struct Cache {
 }
 
 impl Cache {
-    fn get(&self, file_unique_id: &str) -> Option<CachedFile> {
-        self.files.get(file_unique_id).cloned()
+    fn get(&self, id: &str) -> Option<CachedFile> {
+        self.files.get(id).cloned()
     }
 
-    fn insert(&mut self, file_unique_id: &str, file: CachedFile) {
-        if self.files.contains_key(file_unique_id) {
+    fn insert(&mut self, id: &str, file: CachedFile) {
+        if self.files.contains_key(id) {
             return;
         }
         self.bytes = self.bytes.saturating_add(file.len());
-        self.files.insert(file_unique_id.to_owned(), file);
-        self.order.push_back(file_unique_id.to_owned());
+        self.files.insert(id.to_owned(), file);
+        self.order.push_back(id.to_owned());
         while self.bytes > CACHE_BYTES
             && let Some(oldest) = self.order.pop_front()
         {
@@ -175,6 +198,7 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat_messages::content_hash;
     use axum::{
         Json, Router,
         extract::State,
@@ -182,7 +206,10 @@ mod tests {
     };
     use claims::{assert_matches, assert_none, assert_ok, assert_some};
     use serde_json::{Value, json};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::{
+        path::Path,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
     use tokio::net::TcpListener;
 
     /// A minimal WebP header followed by padding
@@ -220,13 +247,31 @@ mod tests {
         (Bot::new("1:token").set_api_url(url), calls)
     }
 
+    fn top_file(id: &str, file_id: Option<&str>, stored: bool) -> TopFile {
+        TopFile {
+            id: id.to_owned(),
+            file_id: file_id.map(str::to_owned),
+            stored,
+            sticker_emoji: None,
+            sticker_set_name: None,
+            uses: 3,
+        }
+    }
+
+    /// Media for `bot` with files stored in `dir`
+    fn media_files(bot: Bot, dir: &Path) -> MediaFiles {
+        MediaFiles::new(bot, TelegramFiles::default(), StoredMedia::new(dir))
+    }
+
     #[tokio::test]
     async fn fetches_a_sticker_once() {
         let (bot, calls) = fake_bot_api(WEBP).await;
-        let media = MediaFiles::new(bot, TelegramFiles::default());
+        let dir = assert_ok!(tempfile::tempdir());
+        let media = media_files(bot, dir.path());
+        let sticker = top_file("unique", Some("file"), false);
 
         for _ in 0..2 {
-            let fetched = assert_ok!(media.get("unique", "file").await);
+            let fetched = assert_ok!(media.get(&sticker).await);
             assert_eq!(fetched.media_type, MediaType::Webp);
             assert_eq!(fetched.bytes, WEBP);
         }
@@ -236,15 +281,38 @@ mod tests {
     #[tokio::test]
     async fn animated_stickers_are_unsupported_and_not_refetched() {
         let (bot, calls) = fake_bot_api(TGS).await;
-        let media = MediaFiles::new(bot, TelegramFiles::default());
+        let dir = assert_ok!(tempfile::tempdir());
+        let media = media_files(bot, dir.path());
+        let sticker = top_file("unique", Some("file"), false);
 
         for _ in 0..2 {
-            assert_matches!(
-                media.get("unique", "file").await,
-                Err(MediaError::Unsupported)
-            );
+            assert_matches!(media.get(&sticker).await, Err(MediaError::Unsupported));
         }
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn imported_files_come_from_the_stored_copy() {
+        let (bot, calls) = fake_bot_api(TGS).await;
+        let dir = assert_ok!(tempfile::tempdir());
+        let stored = StoredMedia::new(dir.path());
+        let hash = content_hash(WEBP);
+        assert!(assert_ok!(stored.store(&hash, WEBP).await));
+        let media = media_files(bot, dir.path());
+
+        let fetched = assert_ok!(media.get(&top_file(&hash, None, true)).await);
+        assert_eq!(fetched.media_type, MediaType::Webp);
+        assert_eq!(fetched.bytes, WEBP);
+        let missing = content_hash(b"not stored");
+        assert_matches!(
+            media.get(&top_file(&missing, None, true)).await,
+            Err(MediaError::Unsupported)
+        );
+        assert_matches!(
+            media.get(&top_file("unique", None, false)).await,
+            Err(MediaError::Unsupported)
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 
     #[test]

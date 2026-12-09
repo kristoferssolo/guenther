@@ -1,6 +1,7 @@
 mod import;
 mod kind;
 mod reactions;
+mod stored_media;
 
 pub use crate::chat_messages::{
     import::{
@@ -8,6 +9,7 @@ pub use crate::chat_messages::{
     },
     kind::{ChatMessageKind, MessageSource},
     reactions::MessageReactionSet,
+    stored_media::{DEFAULT_STORED_MEDIA_DIR, StoredMedia, content_hash},
 };
 
 use crate::{
@@ -16,6 +18,7 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use sqlx::{SqliteExecutor, SqlitePool};
+use std::collections::HashSet;
 use teloxide::types::{Chat, ChatId, Message, MessageId, Seconds, UserId};
 use thiserror::Error;
 
@@ -58,6 +61,9 @@ pub struct ChatMessage {
     /// This bot's id for sending the sticker or animation again; unlike
     /// `file_unique_id`, it can change over time.
     pub file_id: Option<String>,
+    /// Hex SHA-256 of the sticker or animation file, from an export that
+    /// included it; groups repeats where `file_unique_id` is unknown.
+    pub file_hash: Option<String>,
     pub sticker_set_name: Option<String>,
     pub sticker_emoji: Option<String>,
     pub source: MessageSource,
@@ -106,6 +112,7 @@ impl ChatMessage {
             duration_secs: duration.map(Seconds::seconds),
             file_unique_id: file.map(|file| file.unique_id.0.clone()),
             file_id: file.map(|file| file.id.0.clone()),
+            file_hash: None,
             sticker_set_name: sticker.and_then(|sticker| sticker.set_name.clone()),
             sticker_emoji: sticker.and_then(|sticker| sticker.emoji.clone()),
             source: MessageSource::Live,
@@ -410,17 +417,78 @@ impl ChatMessages {
         transaction.commit().await?;
         Ok(marked)
     }
+
+    /// Give stored messages of `chat_id` the sticker or animation file hash
+    /// in `hashes`, keyed by message id, where they have none yet. Live rows
+    /// get it too, so their uses group with imported ones.
+    ///
+    /// Returns how many rows changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the transaction or an update fails.
+    pub async fn set_file_hashes(
+        &self,
+        chat_id: ChatId,
+        hashes: &[(MessageId, &str)],
+    ) -> Result<u64> {
+        let mut transaction = self.pool.begin().await?;
+        let mut updated: u64 = 0;
+        for (message_id, hash) in hashes {
+            let message_id = i64::from(message_id.0);
+            let result = sqlx::query!(
+                r#"
+                UPDATE
+                    chat_messages
+                SET
+                    file_hash = ?
+                WHERE
+                    chat_id = ?
+                    AND message_id = ?
+                    AND kind IN ('sticker', 'animation')
+                    AND file_hash IS NULL
+                "#,
+                hash,
+                chat_id.0,
+                message_id,
+            )
+            .execute(&mut *transaction)
+            .await?;
+            updated = updated.saturating_add(result.rows_affected());
+        }
+        transaction.commit().await?;
+        Ok(updated)
+    }
+
+    /// The sticker and animation file hashes of `chat_id`'s stored messages
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the query fails.
+    pub async fn file_hashes(&self, chat_id: ChatId) -> Result<HashSet<String>> {
+        let hashes = sqlx::query_scalar!(
+            r#"
+            SELECT
+                DISTINCT file_hash AS "file_hash!"
+            FROM
+                chat_messages
+            WHERE
+                chat_id = ?
+                AND file_hash IS NOT NULL
+            "#,
+            chat_id.0,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(hashes.into_iter().collect())
+    }
 }
 
 async fn insert_row<'e>(executor: impl SqliteExecutor<'e>, message: &ChatMessage) -> Result<bool> {
-    let chat_id = message.chat_id.0;
     let message_id = i64::from(message.message_id.0);
     let created_at = db::timestamp(message.created_at);
-    let kind = <&str>::from(message.kind);
     let char_len = char_len(message.text.as_deref());
     let reply_to_message_id = message.reply_to_message_id.map(|id| i64::from(id.0));
-    let duration_secs = message.duration_secs.map(i64::from);
-    let source = <&str>::from(message.source);
     let edited_at = message.edited_at.map(db::timestamp);
     let inserted = sqlx::query!(
         r#"
@@ -458,6 +526,7 @@ async fn insert_row<'e>(executor: impl SqliteExecutor<'e>, message: &ChatMessage
                 duration_secs,
                 file_unique_id,
                 file_id,
+                file_hash,
                 sticker_set_name,
                 sticker_emoji,
                 source,
@@ -480,6 +549,7 @@ async fn insert_row<'e>(executor: impl SqliteExecutor<'e>, message: &ChatMessage
             ?14,
             ?15,
             ?20,
+            ?21,
             ?16,
             ?17,
             ?18,
@@ -487,26 +557,27 @@ async fn insert_row<'e>(executor: impl SqliteExecutor<'e>, message: &ChatMessage
         WHERE
             ?3 NOT IN excluded ON CONFLICT (chat_id, message_id) DO NOTHING
         "#,
-        chat_id,
+        message.chat_id.0,
         message_id,
         message.sender.id,
         message.sender.name,
         message.sender.is_bot,
         created_at,
-        kind,
+        <&str>::from(message.kind),
         message.text,
         char_len,
         reply_to_message_id,
         message.reply_to_sender_id,
         message.media_group_id,
         message.is_forward,
-        duration_secs,
+        message.duration_secs.map(i64::from),
         message.file_unique_id,
         message.sticker_set_name,
         message.sticker_emoji,
-        source,
+        <&str>::from(message.source),
         edited_at,
         message.file_id,
+        message.file_hash,
     )
     .execute(executor)
     .await?;

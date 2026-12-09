@@ -296,21 +296,35 @@ fn teammate(context: &Context, stats: &DriverStats) -> Slide {
     slide.rule(1, theme.rule);
 
     slide.heading("PIT WALL");
-    if stats.top_sticker.is_none() && stats.top_gif.is_none() {
+    let kinds = &stats.kinds;
+    if kinds.stickers == 0 && kinds.gifs == 0 {
         slide.paragraph(PIT_WALL_NONE, BODY, ink);
         return slide;
     }
+    // Without a favourite, such as when no sticker reached the minimum uses,
+    // the count still shows.
     if let Some(sticker) = &stats.top_sticker {
         slide.hero(&format!("x{} STICKER", thousands(sticker.uses)), 2, ink);
         if let Some(set) = &sticker.sticker_set_name {
             slide.paragraph(&format!("From {set}"), BODY, theme.dim);
         }
         slide.gap(16);
+    } else if kinds.stickers > 0 {
+        slide.hero(&sent(kinds.stickers, "STICKER"), 2, ink);
+        slide.gap(16);
     }
     if let Some(gif) = &stats.top_gif {
         slide.hero(&format!("x{} GIF", thousands(gif.uses)), 2, ink);
+    } else if kinds.gifs > 0 {
+        slide.hero(&sent(kinds.gifs, "GIF"), 2, ink);
     }
     slide
+}
+
+/// `count` of `noun`, such as "312 STICKERS"
+fn sent(count: u32, noun: &str) -> String {
+    let plural = if count == 1 { "" } else { "S" };
+    format!("{} {noun}{plural}", thousands(count))
 }
 
 /// Their links and most-mentioned driver and team.

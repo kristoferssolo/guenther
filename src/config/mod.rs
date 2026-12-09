@@ -6,10 +6,12 @@ mod openrouter;
 mod platform;
 mod telegram;
 
+use crate::chat_messages::DEFAULT_STORED_MEDIA_DIR;
 use jiff::tz::TimeZone;
 use std::{
     env,
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+    path::PathBuf,
 };
 use tracing::warn;
 
@@ -40,6 +42,9 @@ pub struct Config {
     /// The Wrapped Mini App's `BotFather` short name, from
     /// `MINI_APP_SHORT_NAME`; `wrapped` by default.
     pub mini_app_short_name: String,
+    /// Sticker and GIF files stored by chat imports, from
+    /// `WRAPPED_MEDIA_DIR`; `data/wrapped-media` by default.
+    pub wrapped_media_dir: PathBuf,
     pub cobalt: CobaltConfig,
     pub platforms: PlatformConfig,
     pub f1: F1Config,
@@ -66,6 +71,9 @@ impl Config {
             http_addr: http_addr_from_env(),
             mini_app_short_name: get_string_from_env("MINI_APP_SHORT_NAME")
                 .unwrap_or_else(|| DEFAULT_MINI_APP_SHORT_NAME.to_owned()),
+            wrapped_media_dir: get_string_from_env("WRAPPED_MEDIA_DIR")
+                .unwrap_or_else(|| DEFAULT_STORED_MEDIA_DIR.to_owned())
+                .into(),
             cobalt: CobaltConfig::from_env(),
             platforms: PlatformConfig::from_env(),
             f1: F1Config::from_env(),

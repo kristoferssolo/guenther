@@ -12,6 +12,7 @@ mod verdict;
 pub use crate::mini_app::verdict::Verdicts;
 
 use crate::{
+    chat_messages::StoredMedia,
     f1::F1,
     mini_app::{init_data::InitDataVerifier, media::MediaFiles, share::CoverSigner},
     telegram_file::TelegramFiles,
@@ -91,14 +92,21 @@ pub struct MiniApp {
 
 impl MiniApp {
     /// Serve Wrapped from `wrapped` and `f1` to users of `bot`, which also
-    /// fetches stickers and GIFs through `files`.
-    pub fn new(bot: Bot, files: TelegramFiles, wrapped: Wrapped, f1: F1) -> Self {
+    /// fetches stickers and GIFs through `files`. Imported stickers and GIFs
+    /// come from `stored`.
+    pub fn new(
+        bot: Bot,
+        files: TelegramFiles,
+        stored: StoredMedia,
+        wrapped: Wrapped,
+        f1: F1,
+    ) -> Self {
         Self {
             wrapped,
             f1,
             verifier: Arc::new(InitDataVerifier::new(bot.token())),
             covers: Arc::new(CoverSigner::new(bot.token())),
-            media: MediaFiles::new(bot.clone(), files),
+            media: MediaFiles::new(bot.clone(), files, stored),
             bot,
             #[cfg(feature = "llm-captions")]
             verdicts: None,
@@ -121,7 +129,7 @@ impl MiniApp {
                 router.route(asset.path, get(move || future::ready(asset.response())))
             })
             .route("/api/wrapped", get(api::wrapped))
-            .route("/api/wrapped/media/{file_unique_id}", get(api::media))
+            .route("/api/wrapped/media/{id}", get(api::media))
             .route("/api/wrapped/share", post(share::share))
             .route(
                 "/api/wrapped/cover/{user_id}/{season}/{expires}/{signature}",
@@ -143,7 +151,7 @@ pub async fn serve(listener: TcpListener, app: MiniApp) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config::F1Config, db};
+    use crate::{chat_messages::DEFAULT_STORED_MEDIA_DIR, config::F1Config, db};
     use axum::http::{Method, StatusCode};
     use claims::assert_ok;
     use jiff::tz::TimeZone;
@@ -156,7 +164,13 @@ mod tests {
         let wrapped = assert_ok!(Wrapped::new(pool, TimeZone::UTC));
         let listener = assert_ok!(TcpListener::bind("127.0.0.1:0").await);
         let addr = assert_ok!(listener.local_addr());
-        let app = MiniApp::new(Bot::new("1:token"), TelegramFiles::default(), wrapped, f1);
+        let app = MiniApp::new(
+            Bot::new("1:token"),
+            TelegramFiles::default(),
+            StoredMedia::new(DEFAULT_STORED_MEDIA_DIR),
+            wrapped,
+            f1,
+        );
         tokio::spawn(serve(listener, app));
         addr
     }

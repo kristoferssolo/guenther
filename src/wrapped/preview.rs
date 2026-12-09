@@ -202,7 +202,7 @@ fn file_label(file: &TopFile) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     let name = if name.is_empty() {
-        file.file_unique_id.as_str()
+        file.id.as_str()
     } else {
         name.as_str()
     };
@@ -261,6 +261,7 @@ mod tests {
             duration_secs: None,
             file_unique_id: None,
             file_id: None,
+            file_hash: None,
             sticker_emoji: None,
             sticker_set_name: None,
         }

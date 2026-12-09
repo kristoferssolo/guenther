@@ -1,7 +1,7 @@
 use color_eyre::eyre::{Result, bail, eyre};
 use dotenvy::dotenv;
 use guenther::{
-    chat_messages::{ChatMessages, import_chat_export_file},
+    chat_messages::{ChatMessages, DEFAULT_STORED_MEDIA_DIR, StoredMedia, import_chat_export_file},
     db,
     telemetry::setup_logger,
 };
@@ -24,17 +24,25 @@ async fn main() -> Result<()> {
         return Ok(());
     };
 
-    let database_url = env::var("DATABASE_URL")
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| db::DEFAULT_DATABASE_URL.to_owned());
+    let database_url =
+        env_value("DATABASE_URL").unwrap_or_else(|| db::DEFAULT_DATABASE_URL.to_owned());
+    let media_dir =
+        env_value("WRAPPED_MEDIA_DIR").unwrap_or_else(|| DEFAULT_STORED_MEDIA_DIR.to_owned());
 
     let pool = db::connect(&database_url).await?;
     let store = ChatMessages::new(pool);
-    let summary = import_chat_export_file(&store, &args.path, &args.bot_user_ids).await?;
+    let media = StoredMedia::new(media_dir);
+    let summary = import_chat_export_file(&store, &args.path, &media, &args.bot_user_ids).await?;
     println!("{summary}");
     Ok(())
+}
+
+/// The trimmed value of `key`, or `None` when it is unset or empty
+fn env_value(key: &str) -> Option<String> {
+    env::var(key)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 #[derive(Debug, PartialEq, Eq)]
