@@ -444,17 +444,7 @@ id = "AgADbBsAAtbUQVI"
 title = "Mercedes Petronas F1 Team anthem.mp3"
 file_id = "AwACAgQAAxkDAAIBVmnH_VBOZSuT2PL38b0Dl6x60hDRAAJsGwAC1tRBUtM_t3jNLMEvOgQ"
 unique_file_id = "AgADbBsAAtbUQVI"
-tags = [
-  "mercedes",
-  "anthem",
-  "george",
-  "russell",
-  "kimi",
-  "antonelli",
-  "taliban",
-  "talibantonelli",
-  "song",
-]
+tags = ["mercedes", "anthem", "george", "russell", "kimi", "antonelli", "taliban", "talibantonelli", "song"]
 source_file_id = "CQACAgQAAxkBAAIBTGnH_UmMt2zSqgjn2J-sJJkQIzxZAAJTGwAC1tRBUjJIcgvyAAHTYjoE"
 source_unique_file_id = "AgADUxsAAtbUQVI"
 

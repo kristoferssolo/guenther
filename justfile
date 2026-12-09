@@ -29,7 +29,7 @@ build-all:
 
 # Run all checks with every feature enabled
 [group("dev")]
-check: fmt-check clippy docs test
+check: fmt-check lint clippy docs test
 
 # Run the development server
 [group("run")]
@@ -45,18 +45,25 @@ run-capture:
 sqlx_fmt := 'sqrub --quiet --min-hashes 1 --formatter sleek src tests'
 
 # The second SQL pass restores indentation after rustfmt.
-# Format Rust and inline SQL; if SQL changes, run `just prepare` and commit .sqlx
+# Format Rust, inline SQL, and web and config files; if SQL changes, run `just prepare` and commit .sqlx
 [group("dev")]
 fmt:
     {{ sqlx_fmt }}
     cargo fmt --all
     {{ sqlx_fmt }}
+    oxfmt --write
 
-# Check Rust and inline SQL formatting
+# Check Rust, inline SQL, and web and config file formatting
 [group("dev")]
 fmt-check:
     cargo fmt --all -- --check
     {{ sqlx_fmt }} --check
+    oxfmt --check
+
+# Lint the Mini App JavaScript
+[group("dev")]
+lint:
+    oxlint --deny-warnings
 
 # Run clippy
 [group("dev")]

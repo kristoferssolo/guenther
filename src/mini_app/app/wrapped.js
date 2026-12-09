@@ -30,7 +30,8 @@ const COPY = {
   sheet_title: "Season Classification",
   // Masthead link to the sheet; short so it fits beside the slide counter at 360px.
   sheet_button: "Timing sheet",
-  results_legend: "Weekend position by messages. Inverted cell is a weekend win. Colour is each member's livery: their most-mentioned team.",
+  results_legend:
+    "Weekend position by messages. Inverted cell is a weekend win. Colour is each member's livery: their most-mentioned team.",
   music_on: "Music on",
   music_off: "Music off",
   music_unavailable: "Spotify stalled on the grid, so the debrief runs in silence.",
@@ -74,7 +75,10 @@ const CARBON = "#15151e";
   const music = (name, ...args) => attempt(() => window.Music?.[name]?.(...args));
 
   const esc = (value) =>
-    String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    String(value ?? "").replace(
+      /[&<>"']/g,
+      (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+    );
   const arr = (value) => (Array.isArray(value) ? value : []);
   const int = (value) => (Number.isFinite(value) ? value : 0);
   const fmt = (n) => int(n).toLocaleString("en-US");
@@ -149,8 +153,9 @@ const CARBON = "#15151e";
 
   function showError(code) {
     const text =
-      { unauthorized: COPY.error_unauthorized, not_a_member: COPY.error_not_member, no_season: COPY.error_no_season }[code] ??
-      COPY.error_failed;
+      { unauthorized: COPY.error_unauthorized, not_a_member: COPY.error_not_member, no_season: COPY.error_no_season }[
+        code
+      ] ?? COPY.error_failed;
     document.body.className = "";
     app.innerHTML = `<div class="status"><div class="mast"><span>GUENTHER WRAPPED</span></div><p class="msg big">${esc(text)}</p></div>`;
   }
@@ -160,9 +165,17 @@ const CARBON = "#15151e";
     const me = report.me;
     if (!me || !report.group) throw new Error("incomplete report");
     const race = me.seat?.kind === "race" ? me.seat : null;
-    const timeZone = attempt(() => new Intl.DateTimeFormat("en-GB", { timeZone: report.time_zone }).resolvedOptions().timeZone) ?? "UTC";
+    const timeZone =
+      attempt(() => new Intl.DateTimeFormat("en-GB", { timeZone: report.time_zone }).resolvedOptions().timeZone) ??
+      "UTC";
     const dayFmt = new Intl.DateTimeFormat("en-GB", { timeZone, day: "2-digit", month: "short" });
-    const clockFmt = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    const clockFmt = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
 
     const members = arr(report.members);
     const memberById = new Map(members.map((m) => [m.user_id, m]));
@@ -260,8 +273,10 @@ const CARBON = "#15151e";
       .map(([k, v, cls]) => `<dt>${k}</dt><dd class="${cls ?? ""}">${v}</dd>`)
       .join("")}</dl>`;
   // Font size that fits `text` on one line in the container (Noto Sans Mono advance is 0.6em).
-  const fit = (text, max) => `font-size:min(${max}px,calc(100cqi / ${(Math.max(1, Array.from(text).length) * 0.6).toFixed(2)}))`;
-  const hd = (title, line) => `<div class="hd"><h2>${title}</h2>${line ? `<p class="quip">${esc(line)}</p>` : ""}</div>`;
+  const fit = (text, max) =>
+    `font-size:min(${max}px,calc(100cqi / ${(Math.max(1, Array.from(text).length) * 0.6).toFixed(2)}))`;
+  const hd = (title, line) =>
+    `<div class="hd"><h2>${title}</h2>${line ? `<p class="quip">${esc(line)}</p>` : ""}</div>`;
   const barRows = (rows, max, lab) =>
     `<div style="--lab:${lab}">${rows
       .map(
@@ -281,7 +296,10 @@ const CARBON = "#15151e";
   const split = (all, total, limit) => {
     const rows =
       limit && all.length > limit
-        ? [...all.slice(0, limit - 1), { platform: "Other", links: all.slice(limit - 1).reduce((sum, r) => sum + int(r.links), 0) }]
+        ? [
+            ...all.slice(0, limit - 1),
+            { platform: "Other", links: all.slice(limit - 1).reduce((sum, r) => sum + int(r.links), 0) },
+          ]
         : all;
     return `<div class="stack">${rows.map((r, i) => `<span style="flex:${int(r.links)};--i:${i}"></span>`).join("")}</div><div class="lg">${rows
       .map(
@@ -300,7 +318,9 @@ const CARBON = "#15151e";
       .join("")}</div>`;
   };
   const axis = (ctx, mid = "") =>
-    ctx.done.length ? `<div class="axis"><span>${code(ctx.done[0].round)}</span>${mid}<span>${code(ctx.done.at(-1).round)}</span></div>` : "";
+    ctx.done.length
+      ? `<div class="axis"><span>${code(ctx.done[0].round)}</span>${mid}<span>${code(ctx.done.at(-1).round)}</span></div>`
+      : "";
   const tick = (color) => `<i class="tk" style="background:${color}"></i>`;
   const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? "" : "s"}`;
   const duration = (seconds) => {
@@ -342,9 +362,12 @@ const CARBON = "#15151e";
         if (p < 1) requestAnimationFrame(step);
       };
       requestAnimationFrame(step);
-      setTimeout(() => {
-        el.textContent = fmt(to);
-      }, delay + dur + 100);
+      setTimeout(
+        () => {
+          el.textContent = fmt(to);
+        },
+        delay + dur + 100,
+      );
     });
   };
 
@@ -385,9 +408,14 @@ const CARBON = "#15151e";
   }
 
   function byMember(ctx, limit) {
-    const members = ctx.members.filter((m) => m.links !== null && m.links !== undefined).sort((a, b) => int(b.links) - int(a.links));
+    const members = ctx.members
+      .filter((m) => m.links !== null && m.links !== undefined)
+      .sort((a, b) => int(b.links) - int(a.links));
     const { shown, more } = capped(members, limit, (m) => m.user_id === ctx.me.user_id);
-    const rows = shown.map(([m]) => [`${tick(livery(m.team))}${m.user_id === ctx.me.user_id ? `<span class="you">${esc(m.name)}</span>` : esc(m.name)}`, fmt(m.links)]);
+    const rows = shown.map(([m]) => [
+      `${tick(livery(m.team))}${m.user_id === ctx.me.user_id ? `<span class="you">${esc(m.name)}</span>` : esc(m.name)}`,
+      fmt(m.links),
+    ]);
     if (!rows.length) return "";
     const half = Math.ceil(rows.length / 2);
     return `<h3>By member</h3><div class="two">${kv(rows.slice(0, half))}${kv(rows.slice(half))}</div>${moreLine(more)}`;
@@ -403,7 +431,9 @@ const CARBON = "#15151e";
   function loudestMinute(ctx) {
     const loud = ctx.report.group.loudest_minute;
     if (!loud?.start) return null;
-    const when = loud.round ? `${code(loud.round)} ${ctx.clock(loud.start)}` : `${ctx.dayOf(loud.start)} ${ctx.clock(loud.start)}`;
+    const when = loud.round
+      ? `${code(loud.round)} ${ctx.clock(loud.start)}`
+      : `${ctx.dayOf(loud.start)} ${ctx.clock(loud.start)}`;
     return { when, rate: `${fmt(loud.messages)} msgs/min` };
   }
 
@@ -419,7 +449,11 @@ const CARBON = "#15151e";
   }
 
   function myStrip(ctx, gpRound, height) {
-    const items = ctx.myRounds.map((r) => ({ round: r.round.round, name: r.round.name, value: int(r.result?.messages) }));
+    const items = ctx.myRounds.map((r) => ({
+      round: r.round.round,
+      name: r.round.name,
+      value: int(r.result?.messages),
+    }));
     return `<div>${strip(items, (x) => (x.round === gpRound ? "pb" : x.value ? "" : "z"), height)}${axis(ctx, gpRound ? `<span class="pb">${code(gpRound)}</span>` : "")}</div>`;
   }
 
@@ -458,11 +492,14 @@ const CARBON = "#15151e";
     if (!sticker && !gif && !reacted) return null;
     const rows = [];
     if (sticker) {
-      const face = sticker.sticker_emoji ? `<div class="sq emoji">${esc(sticker.sticker_emoji)}</div>` : `<div class="sq">Sticker</div>`;
+      const face = sticker.sticker_emoji
+        ? `<div class="sq emoji">${esc(sticker.sticker_emoji)}</div>`
+        : `<div class="sq">Sticker</div>`;
       const set = sticker.sticker_set_name ? `<p class="dim">${esc(sticker.sticker_set_name)}</p>` : "";
       rows.push(`${face}<div><p class="xl" style="font-size:40px">×${fmt(sticker.uses)}</p>${set}</div>`);
     }
-    if (gif) rows.push(`<div class="sq">GIF</div><div><p class="xl" style="font-size:40px">×${fmt(gif.uses)}</p></div>`);
+    if (gif)
+      rows.push(`<div class="sq">GIF</div><div><p class="xl" style="font-size:40px">×${fmt(gif.uses)}</p></div>`);
     const grid = rows.length ? `<div class="pw">${rows.join("")}</div>` : "";
     const most = reacted ? `<div>${kv([["Most reacted", plural(int(reacted.reactions), "reaction")]])}</div>` : "";
     return grid + most;
@@ -473,7 +510,9 @@ const CARBON = "#15151e";
     const pred = race?.predictions;
     return [
       me.team ? [`Team: ${esc(me.team.name)}`, fmt(me.team.messages)] : null,
-      pred ? [esc(COPY.predictions_label), `P${fmt(pred.position)} of ${fmt(pred.players)}, ${fmt(pred.points)} pts`] : null,
+      pred
+        ? [esc(COPY.predictions_label), `P${fmt(pred.position)} of ${fmt(pred.players)}, ${fmt(pred.points)} pts`]
+        : null,
     ].filter(Boolean);
   }
 
@@ -517,7 +556,11 @@ const CARBON = "#15151e";
         null,
         `${hd("Messages", COPY.messages_quip)}
         <p class="xl" style="${fit(fmt(total), 56)}">${num(total)}</p>
-        ${barRows(kinds(race).map(([k, v]) => [k, v]), kinds(race)[0]?.[1] ?? 1, "7.5em")}
+        ${barRows(
+          kinds(race).map(([k, v]) => [k, v]),
+          kinds(race)[0]?.[1] ?? 1,
+          "7.5em",
+        )}
         ${kv([race.voice_seconds ? ["Voice time", duration(race.voice_seconds)] : null, ["On race weekends", fmt(ctx.weekendMessages)]])}`,
       );
 
@@ -531,7 +574,11 @@ const CARBON = "#15151e";
           `${hd("Your Grand Prix", COPY.grand_prix_quip)}
           ${gpTitle(gp.name, 120)}
           ${kv([
-            [`Round ${fmt(gp.round)}${round ? `, ${ctx.day(round.weekend_end)}` : ""}`, `${fmt(gp.messages)} msgs`, "pb"],
+            [
+              `Round ${fmt(gp.round)}${round ? `, ${ctx.day(round.weekend_end)}` : ""}`,
+              `${fmt(gp.messages)} msgs`,
+              "pb",
+            ],
             result ? ["Weekend result", `P${fmt(result.position)} of ${fmt(ctx.standings.length)}`] : null,
           ])}
           ${myStrip(ctx, gp.round, 160)}`,
@@ -560,7 +607,13 @@ const CARBON = "#15151e";
       );
 
       const pit = pitWall(ctx);
-      add("personal", null, pit ? `${hd("Pit wall", COPY.pit_wall_quip)}${pit}` : `${hd("Pit wall")}<p class="big">${esc(COPY.pit_wall_none)}</p>`);
+      add(
+        "personal",
+        null,
+        pit
+          ? `${hd("Pit wall", COPY.pit_wall_quip)}${pit}`
+          : `${hd("Pit wall")}<p class="big">${esc(COPY.pit_wall_none)}</p>`,
+      );
 
       const supplier = race.parts_supplier;
       const groupLinks = int(ctx.report.group.links?.links);
@@ -684,10 +737,12 @@ const CARBON = "#15151e";
       const gp = race.grand_prix;
       const kindRows = kinds(race);
       const messages = sec(
-        `<h2>Messages</h2><p class="xl" style="${fit(fmt(me.messages), 48)}">${num(me.messages)}</p>${barRows(kindRows, kindRows[0]?.[1] ?? 1, "8em")}${kv([
-          race.voice_seconds ? ["Voice time", duration(race.voice_seconds)] : null,
-          ["On race weekends", fmt(ctx.weekendMessages)],
-        ])}`,
+        `<h2>Messages</h2><p class="xl" style="${fit(fmt(me.messages), 48)}">${num(me.messages)}</p>${barRows(kindRows, kindRows[0]?.[1] ?? 1, "8em")}${kv(
+          [
+            race.voice_seconds ? ["Voice time", duration(race.voice_seconds)] : null,
+            ["On race weekends", fmt(ctx.weekendMessages)],
+          ],
+        )}`,
       );
       let gpHtml = "";
       if (gp) {
@@ -695,7 +750,11 @@ const CARBON = "#15151e";
         const result = ctx.finisher(gp.round, me.user_id);
         gpHtml = sec(
           `<h2>Your Grand Prix</h2>${gpTitle(gp.name, 64)}${kv([
-            [`Round ${fmt(gp.round)}${round ? `, ${ctx.day(round.weekend_end)}` : ""}`, `${fmt(gp.messages)} msgs`, "pb"],
+            [
+              `Round ${fmt(gp.round)}${round ? `, ${ctx.day(round.weekend_end)}` : ""}`,
+              `${fmt(gp.messages)} msgs`,
+              "pb",
+            ],
             result ? ["Weekend result", `P${fmt(result.position)} of ${fmt(ctx.standings.length)}`] : null,
           ])}${myStrip(ctx, gp.round, 130)}`,
         );
@@ -712,7 +771,9 @@ const CARBON = "#15151e";
                 const ci = ctx.champRounds.indexOf(r.round.round);
                 const champPos = ci >= 0 && ctx.myStanding >= 0 ? ctx.positions[ctx.myStanding][ci] : null;
                 return `<tr style="--i:${i}"><td>${fmt(r.round.round)}</td><td class="l wr">${esc(short(r.round.name))}</td><td class="l cell ${r.round.round === gp?.round ? "pb" : ""}">${
-                  res ? `<i style="width:${(v / gpMax) * 80}%"></i><span>${fmt(v)}</span>` : `<span class="dns">DNS</span>`
+                  res
+                    ? `<i style="width:${(v / gpMax) * 80}%"></i><span>${fmt(v)}</span>`
+                    : `<span class="dns">DNS</span>`
                 }</td><td>${res ? `P${fmt(res.position)}` : ""}</td><td>${fmt(res?.points)}</td><td>${champPos ? `P${champPos}` : ""}</td></tr>`;
               })
               .join("")}</table></div>`,
@@ -738,10 +799,12 @@ const CARBON = "#15151e";
       const groupLinks = int(ctx.report.group.links?.links);
       const linksHtml = sec(
         int(supplier?.links) > 0
-          ? `<h2>Parts supplier</h2><p class="xl" style="${fit(`${fmt(supplier.links)} LINKS`, 48)}">${num(supplier.links)} LINKS</p>${split(arr(supplier.platforms), supplier.links)}${kv([
-              ["Reposts", fmt(supplier.reposts)],
-              groupLinks ? ["Share of chat links", pct(supplier.links, groupLinks)] : null,
-            ])}`
+          ? `<h2>Parts supplier</h2><p class="xl" style="${fit(`${fmt(supplier.links)} LINKS`, 48)}">${num(supplier.links)} LINKS</p>${split(arr(supplier.platforms), supplier.links)}${kv(
+              [
+                ["Reposts", fmt(supplier.reposts)],
+                groupLinks ? ["Share of chat links", pct(supplier.links, groupLinks)] : null,
+              ],
+            )}`
           : `<h2>Parts supplier</h2><p>${esc(COPY.parts_supplier_none)}</p>`,
       );
       const rows = driverRows(ctx);
@@ -752,10 +815,12 @@ const CARBON = "#15151e";
     } else {
       out += band(
         sec(
-          `<h2>${esc(COPY.reserve_title)}</h2><p class="xl" style="${fit(`${fmt(me.messages)} MSGS`, 48)}">${num(me.messages)}<small> MSGS</small></p>${kv([
-            ["Rounds attended", `${fmt(me.attendance?.weekends)}/${fmt(me.attendance?.rounds)}`],
-            me.team ? ["Livery", `${tick(ctx.myLivery)}${esc(me.team.name)}`] : null,
-          ])}`,
+          `<h2>${esc(COPY.reserve_title)}</h2><p class="xl" style="${fit(`${fmt(me.messages)} MSGS`, 48)}">${num(me.messages)}<small> MSGS</small></p>${kv(
+            [
+              ["Rounds attended", `${fmt(me.attendance?.weekends)}/${fmt(me.attendance?.rounds)}`],
+              me.team ? ["Livery", `${tick(ctx.myLivery)}${esc(me.team.name)}`] : null,
+            ],
+          )}`,
         ),
       );
     }
@@ -778,7 +843,9 @@ const CARBON = "#15151e";
               `<tr style="--i:${j}" class="${s.user_id === me.user_id ? "me" : ""}"><td class="nm" title="${esc(s.name)}">${tick(ctx.memberLivery(s.user_id))}${esc(s.name)}</td>${ctx.done
                 .map((r) => {
                   const f = ctx.finisher(r.round, s.user_id);
-                  return f ? `<td class="${f.position === 1 ? "w" : ""}">${fmt(f.position)}</td>` : `<td class="dns">-</td>`;
+                  return f
+                    ? `<td class="${f.position === 1 ? "w" : ""}">${fmt(f.position)}</td>`
+                    : `<td class="dns">-</td>`;
                 })
                 .join("")}<td><b>${fmt(s.points)}</b></td></tr>`,
           )
@@ -790,11 +857,13 @@ const CARBON = "#15151e";
     const loud = loudestMinute(ctx);
     const mpr = ctx.done.length
       ? sec(
-          `<h2>Messages per round</h2><p class="xl" style="${fit(fmt(ctx.report.group.messages), 48)}">${num(ctx.report.group.messages)}</p>${groupStrip(ctx, 160)}${kv([
-            roundKv("Busiest", ctx.report.group.busiest_round, "pb"),
-            roundKv("Quietest", ctx.report.group.quietest_round),
-            loud ? ["Loudest minute", `${loud.when}, ${loud.rate}`] : null,
-          ])}`,
+          `<h2>Messages per round</h2><p class="xl" style="${fit(fmt(ctx.report.group.messages), 48)}">${num(ctx.report.group.messages)}</p>${groupStrip(ctx, 160)}${kv(
+            [
+              roundKv("Busiest", ctx.report.group.busiest_round, "pb"),
+              roundKv("Quietest", ctx.report.group.quietest_round),
+              loud ? ["Loudest minute", `${loud.when}, ${loud.rate}`] : null,
+            ],
+          )}`,
         )
       : "";
     const links = ctx.report.group.links;
@@ -811,7 +880,9 @@ const CARBON = "#15151e";
   function chartTitle(ctx) {
     const [first, second] = ctx.standings;
     if (!first) return "";
-    let line = second ? `${esc(first.name)} won by ${plural(int(first.points) - int(second.points), "point")}.` : `${esc(first.name)} leads.`;
+    let line = second
+      ? `${esc(first.name)} won by ${plural(int(first.points) - int(second.points), "point")}.`
+      : `${esc(first.name)} leads.`;
     if (ctx.myStanding >= 0 && ctx.champRounds.length) {
       const mine = ctx.positions[ctx.myStanding];
       const last = mine.length - 1;
@@ -839,7 +910,12 @@ const CARBON = "#15151e";
     const ih = H - mt - mb;
     const x = (i) => ml + (n > 1 ? (i * iw) / (n - 1) : iw / 2);
     const y = (p) => mt + (people > 1 ? ((p - 1) * ih) / (people - 1) : ih / 2);
-    const clip = (s, max) => (Array.from(s).length > max ? `${Array.from(s).slice(0, max - 1).join("")}…` : s);
+    const clip = (s, max) =>
+      Array.from(s).length > max
+        ? `${Array.from(s)
+            .slice(0, max - 1)
+            .join("")}…`
+        : s;
     let s = "";
     for (let p = 1; p <= people; p++) {
       s += `<text x="0" y="${y(p) + 4}" fill="var(--dim)">P${p}</text><line x1="${ml}" x2="${W - mr}" y1="${y(p)}" y2="${y(p)}" stroke="var(--rule)"/>`;
@@ -1023,7 +1099,8 @@ const CARBON = "#15151e";
     const button = box.querySelector("button");
     const note = box.querySelector("small");
     const show = (state) => {
-      button.textContent = state === "on" ? COPY.music_on : state === "unavailable" ? COPY.music_unavailable : COPY.music_off;
+      button.textContent =
+        state === "on" ? COPY.music_on : state === "unavailable" ? COPY.music_unavailable : COPY.music_off;
       button.setAttribute("aria-pressed", String(state === "on"));
       button.disabled = state === "unavailable";
       note.hidden = state === "unavailable";
