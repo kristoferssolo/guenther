@@ -2,7 +2,7 @@ use color_eyre::eyre::WrapErr;
 use dotenvy::dotenv;
 use guenther::{
     cache::MediaCache,
-    chat_messages::ChatMessages,
+    chat_messages::{ChatMessages, StoredMedia},
     commands::{AdminContext, CommandContext, RouteAction, answer, route_message},
     comments::{Comments, failure_comment},
     config::Config,
@@ -132,6 +132,7 @@ async fn main() -> color_eyre::Result<()> {
     let mini_app = MiniApp::new(
         bot.clone(),
         telegram_files.clone(),
+        StoredMedia::new(&config.wrapped_media_dir),
         wrapped.clone(),
         f1.clone(),
     );

@@ -23,12 +23,13 @@ COPY src ./src
 
 # The target directory preserves incremental state and compiled dependencies,
 # while the Cargo mounts preserve downloaded dependencies. Nothing here survives
-# into the image, so copy the binary out before committing the layer.
+# into the image, so copy the binaries out before committing the layer.
+# `import-chat` imports chat exports into the bot's data volume.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,target=/app/target,sharing=locked \
-    cargo build --locked --release --bin guenther ${RUST_FEATURES} \
-    && cp target/release/guenther /app/guenther
+    cargo build --locked --release --bin guenther --bin import-chat ${RUST_FEATURES} \
+    && cp target/release/guenther target/release/import-chat /app/
 
 
 FROM debian:trixie-slim AS runtime
@@ -41,7 +42,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && install -d -o guenther -g guenther /app/data
 
 WORKDIR /app
-COPY --from=builder-rs /app/guenther /usr/local/bin/guenther
+COPY --from=builder-rs /app/guenther /app/import-chat /usr/local/bin/
 USER guenther
 EXPOSE 8080
 CMD ["/usr/local/bin/guenther"]

@@ -595,7 +595,7 @@ const CARBON = "#15151e";
     if (!sticker && !gif && !reacted) return null;
     const rows = [];
     const media = (file, label) =>
-      file.file_id ? ` data-media="${esc(file.file_unique_id)}" data-label="${esc(label)}"` : "";
+      file.file_id || file.stored ? ` data-media="${esc(file.id)}" data-label="${esc(label)}"` : "";
     if (sticker) {
       const face = sticker.sticker_emoji
         ? `<div class="sq emoji"${media(sticker, sticker.sticker_emoji)}>${esc(sticker.sticker_emoji)}</div>`

@@ -223,8 +223,9 @@ mod tests {
                 replied_by: Some(partner(30)),
             },
             top_sticker: Some(TopFile {
-                file_unique_id: "sticker".to_owned(),
+                id: "sticker".to_owned(),
                 file_id: Some("file".to_owned()),
+                stored: false,
                 sticker_emoji: Some("😂".to_owned()),
                 sticker_set_name: Some("BobsStickers".to_owned()),
                 uses: 42,

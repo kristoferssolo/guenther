@@ -61,6 +61,7 @@ Optional:
 - `HTTP_ADDR`: address of the [Wrapped Mini App](#wrapped-mini-app) server; defaults to `0.0.0.0:8080`
 - `MINI_APP_SHORT_NAME`: the Wrapped Mini App's short name in BotFather, used in the `t.me/<bot>/<short name>` link of the season finale post; defaults to `wrapped`
 - `DATABASE_URL`: SQLx SQLite URL; defaults to `sqlite://data/bingo.sqlite3`; also stores the media `file_id` cache and link stats
+- `WRAPPED_MEDIA_DIR`: where `import-chat` stores sticker and GIF files from chat exports and the Wrapped Mini App reads them; defaults to `data/wrapped-media`
 - `VOICE_LINES_PATH`: override the path to `voice_lines.toml`
 - `FFMPEG_BIN`: override the `ffmpeg` executable
 - `FFPROBE_BIN`: override the `ffprobe` executable
@@ -287,7 +288,8 @@ The bot reads `.env` and mounts:
 
 - `comments.txt`
 - `voice_lines.toml`
-- a named `bingo-data` volume at `/app/data`
+- a named `bingo-data` volume at `/app/data`, which holds the database and
+  the sticker and GIF files of [imported chat history](#importing-chat-history)
 - the local Bot API server's `telegram-bot-api-data` volume, read-only, at
   `/var/lib/telegram-bot-api`
 
@@ -620,6 +622,9 @@ Guenther serves Wrapped as a Telegram Mini App from an HTTP server on
   saves the caller's album cover as a prepared inline message and returns its
   `id` for `Telegram.WebApp.shareMessage`. An inline message holds one photo,
   so it shares the first slide; `/wrapped album` sends the whole album
+- `GET /api/wrapped/media/{id}[?season=YYYY]`: with the same `Authorization`,
+  the caller's own top sticker or GIF, fetched through the bot or read from
+  the files an [import](#importing-chat-history) stored
 - `GET /api/wrapped/cover/{user_id}/{season}/{expires}/{signature}`: the cover
   as a JPEG for Telegram to fetch, on the host the app was loaded from. The
   link is signed with a key derived from the bot token and works for 24 hours
@@ -640,6 +645,48 @@ not work in groups, and each person sees their own Wrapped. The bot checks
 every hour and on start, so it still posts if it was down at the finale. Each
 chat gets the post once per season; the database records it, and a failed
 post is retried on the next check.
+
+### Importing chat history
+
+Live recording only covers messages since Guenther joined, so older history
+comes from a Telegram Desktop export:
+
+1. In Telegram Desktop, open the group, choose **Export chat history** from
+   its menu, and tick **Stickers** and **GIFs**. Other media is not used and
+   can stay unticked. Keep the default size limit (8 MB); larger files are
+   counted but not shown. Choose the full date range and the format
+   **Machine-readable JSON**.
+2. The export folder holds `result.json`, `stickers/`, and `video_files/`.
+   Import it, passing each bot's user id, since exports do not mark bots:
+
+   ```bash
+   just import-chat path/to/ChatExport/result.json --bot-user-id <id>
+   ```
+
+The importer reads the sticker and GIF files that `result.json` points to,
+groups repeats by the SHA-256 of their contents, and copies each file once to
+`WRAPPED_MEDIA_DIR`, named by that hash. The Mini App shows a top sticker or
+GIF from there when it has no Telegram `file_id`. An export without the files
+still imports; stickers and GIFs are then counted, without a favourite.
+
+Re-importing is safe: messages already stored are not duplicated, rows from a
+text-only import or live recording get their file hash, and running the same
+export again changes nothing. Live rows keep their Telegram file ids.
+
+For a Compose deployment, run the importer inside the `bot` container, so the
+database and files land on its data volume. Copy the export folder to the
+server, then:
+
+```bash
+bot=$(docker ps -q --filter label=com.docker.compose.service=bot)
+docker cp ChatExport_2026-12-09 "$bot":/app/data/import
+docker exec "$bot" import-chat --bot-user-id <id> data/import/result.json
+docker exec -u root "$bot" rm -r /app/data/import
+```
+
+`docker cp` copies files as root, so the cleanup runs as root. If several
+Compose projects run a `bot` service, add
+`--filter label=com.docker.compose.project=<project>`.
 
 ## Inline Voice Lines
 
@@ -670,11 +717,10 @@ Inline queries search entries from `voice_lines.toml` and return cached Telegram
   caption, reply target and its sender, album id, forward flag, durations, and
   sticker and GIF ids. Edits update the stored text. Recording failures are
   logged and never stop link or command handling. Older history from a Telegram
-  Desktop JSON export can be imported with `just import-chat data/result.json`;
-  live rows take precedence over imported rows, and opt-outs are respected.
-  Exports do not mark bots, so pass each bot's user id with
-  `just import-chat data/result.json --bot-user-id <id>`; re-running an
-  import with the flag also marks the rows it imported earlier.
+  Desktop JSON export can be imported as described in
+  [Importing chat history](#importing-chat-history); live rows take precedence
+  over imported rows, and opt-outs are respected. Re-running an import with
+  `--bot-user-id` also marks the rows it imported earlier.
 - Group and supergroup reactions are recorded in `message_reactions` as emoji,
   `custom:<id>` for custom emoji, or `paid` for Telegram Stars reactions.
   Telegram only sends `message_reaction` updates in chats where Guenther is an

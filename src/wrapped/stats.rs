@@ -61,6 +61,8 @@ pub struct MessageRow {
     pub duration_secs: Option<u32>,
     pub file_unique_id: Option<String>,
     pub file_id: Option<String>,
+    /// Hash of the file's contents, from an import that read it
+    pub file_hash: Option<String>,
     pub sticker_emoji: Option<String>,
     pub sticker_set_name: Option<String>,
 }
@@ -99,6 +101,7 @@ struct PersonTally {
     /// Messages and the latest message time, per weekend.
     weekends: Vec<WeekendTally>,
     replies_to: HashMap<i64, u32>,
+    /// Keyed by content hash when known, otherwise by `file_unique_id`
     stickers: HashMap<String, FileTally>,
     gifs: HashMap<String, FileTally>,
     drivers: HashMap<usize, u32>,
@@ -115,6 +118,8 @@ struct WeekendTally {
 struct FileTally {
     uses: u32,
     latest: DateTime<Utc>,
+    /// Whether the key is a content hash
+    stored: bool,
     file_id: Option<String>,
     sticker_emoji: Option<String>,
     sticker_set_name: Option<String>,
@@ -184,10 +189,15 @@ impl<'a> Tally<'a> {
             ChatMessageKind::Animation => Some(&mut person.gifs),
             _ => None,
         };
-        if let (Some(files), Some(unique_id)) = (files, message.file_unique_id) {
+        let stored = message.file_hash.is_some();
+        // Imported rows have only the hash; live rows the export also
+        // covered have both, and join the imported uses.
+        let key = message.file_hash.or(message.file_unique_id);
+        if let (Some(files), Some(key)) = (files, key) {
             count_file(
                 files,
-                unique_id,
+                key,
+                stored,
                 message.created_at,
                 message.file_id,
                 message.sticker_emoji,
@@ -460,8 +470,9 @@ impl<'a> Tally<'a> {
                 .then_with(|| right_id.cmp(left_id))
         })?;
         (file.uses >= self.thresholds.file_uses).then(|| TopFile {
-            file_unique_id: unique_id.clone(),
+            id: unique_id.clone(),
             file_id: file.file_id.clone(),
+            stored: file.stored,
             sticker_emoji: file.sticker_emoji.clone(),
             sticker_set_name: file.sticker_set_name.clone(),
             uses: file.uses,
@@ -710,17 +721,20 @@ const fn count_kind(kinds: &mut KindCounts, kind: ChatMessageKind) {
     *counter = counter.saturating_add(1);
 }
 
+/// Count a use of the file `key`, which is a content hash when `stored`
 fn count_file(
     files: &mut HashMap<String, FileTally>,
-    unique_id: String,
+    key: String,
+    stored: bool,
     at: DateTime<Utc>,
     file_id: Option<String>,
     sticker_emoji: Option<String>,
     sticker_set_name: Option<String>,
 ) {
-    let file = files.entry(unique_id).or_insert_with(|| FileTally {
+    let file = files.entry(key).or_insert_with(|| FileTally {
         uses: 0,
         latest: at,
+        stored,
         file_id: None,
         sticker_emoji: None,
         sticker_set_name: None,
@@ -865,6 +879,7 @@ mod tests {
             duration_secs: None,
             file_unique_id: None,
             file_id: None,
+            file_hash: None,
             sticker_emoji: None,
             sticker_set_name: None,
         }
@@ -1157,8 +1172,9 @@ mod tests {
         assert_eq!(
             top,
             TopFile {
-                file_unique_id: "laugh".to_owned(),
+                id: "laugh".to_owned(),
                 file_id: Some("new-id".to_owned()),
+                stored: false,
                 sticker_emoji: Some("😂".to_owned()),
                 sticker_set_name: Some("Memes".to_owned()),
                 uses: 2,
@@ -1167,6 +1183,40 @@ mod tests {
         // One use of a GIF or sticker is below the threshold.
         assert_eq!(stats(&report, ALICE).top_gif, None);
         assert_eq!(stats(&report, BOB).top_sticker, None);
+    }
+
+    #[test]
+    fn imported_stickers_group_by_content_hash() {
+        let imported = |at, hash: &str| MessageRow {
+            file_hash: Some(hash.to_owned()),
+            sticker_emoji: Some("😂".to_owned()),
+            ..kind(ALICE, at, ChatMessageKind::Sticker)
+        };
+        let mut messages = regulars();
+        messages.extend([
+            imported("2026-02-01T10:00:00Z", "laugh-hash"),
+            imported("2026-02-01T10:00:01Z", "cry-hash"),
+            // Recorded live and covered by the export too
+            MessageRow {
+                file_hash: Some("laugh-hash".to_owned()),
+                ..sticker(ALICE, "2026-02-01T10:00:02Z", "laugh", "live-id")
+            },
+            imported("2026-02-01T10:00:03Z", "laugh-hash"),
+        ]);
+        let report = compute(messages, Vec::new(), &[]);
+
+        let top = assert_some!(stats(&report, ALICE).top_sticker.clone());
+        assert_eq!(
+            top,
+            TopFile {
+                id: "laugh-hash".to_owned(),
+                file_id: Some("live-id".to_owned()),
+                stored: true,
+                sticker_emoji: Some("😂".to_owned()),
+                sticker_set_name: Some("Memes".to_owned()),
+                uses: 3,
+            }
+        );
     }
 
     #[test]

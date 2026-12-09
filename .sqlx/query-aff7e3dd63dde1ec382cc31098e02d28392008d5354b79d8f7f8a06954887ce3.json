@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                DISTINCT file_hash AS \"file_hash!\"\n            FROM\n                chat_messages\n            WHERE\n                chat_id = ?\n                AND file_hash IS NOT NULL\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "file_hash!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "file_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "aff7e3dd63dde1ec382cc31098e02d28392008d5354b79d8f7f8a06954887ce3"
+}

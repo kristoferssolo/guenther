@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n            SELECT\n                m.sender_id,\n                m.sender_name,\n                m.created_at,\n                m.kind,\n                m.text,\n                m.reply_to_sender_id,\n                m.duration_secs,\n                m.file_unique_id,\n                m.file_id,\n                m.sticker_emoji,\n                m.sticker_set_name\n            FROM\n                chat_messages AS m\n            WHERE\n                m.chat_id = ?1\n                AND m.created_at >= ?2\n                AND m.created_at < ?3\n                AND m.sender_is_bot = 0\n                AND m.sender_id > 0\n                AND NOT EXISTS (\n                    SELECT\n                        1\n                    FROM\n                        chat_message_optouts AS o\n                    WHERE\n                        o.chat_id = m.chat_id\n                        AND o.user_id = m.sender_id\n                        AND (\n                            o.recorded_since IS NULL\n                            OR m.created_at < o.recorded_since\n                            OR (\n                                m.created_at = o.recorded_since\n                                AND m.message_id < o.recorded_from_message_id\n                            )\n                        )\n                )\n            ",
+  "query": "\n            SELECT\n                m.sender_id,\n                m.sender_name,\n                m.created_at,\n                m.kind,\n                m.text,\n                m.reply_to_sender_id,\n                m.duration_secs,\n                m.file_unique_id,\n                m.file_id,\n                m.file_hash,\n                m.sticker_emoji,\n                m.sticker_set_name\n            FROM\n                chat_messages AS m\n            WHERE\n                m.chat_id = ?1\n                AND m.created_at >= ?2\n                AND m.created_at < ?3\n                AND m.sender_is_bot = 0\n                AND m.sender_id > 0\n                AND NOT EXISTS (\n                    SELECT\n                        1\n                    FROM\n                        chat_message_optouts AS o\n                    WHERE\n                        o.chat_id = m.chat_id\n                        AND o.user_id = m.sender_id\n                        AND (\n                            o.recorded_since IS NULL\n                            OR m.created_at < o.recorded_since\n                            OR (\n                                m.created_at = o.recorded_since\n                                AND m.message_id < o.recorded_from_message_id\n                            )\n                        )\n                )\n            ",
   "describe": {
     "columns": [
       {
@@ -103,8 +103,19 @@
         }
       },
       {
-        "name": "sticker_emoji",
+        "name": "file_hash",
         "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "file_hash"
+          }
+        }
+      },
+      {
+        "name": "sticker_emoji",
+        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -115,7 +126,7 @@
       },
       {
         "name": "sticker_set_name",
-        "ordinal": 10,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -139,8 +150,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "8765412691c384c2d3b5948f23bbda419ada98fe9fdec45613b4505937318796"
+  "hash": "b6ec3cb02784bf229c4f7e2d4a8c783e7a6b98c7ee83ba6d63a33312f5cccaea"
 }
