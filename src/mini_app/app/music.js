@@ -12,7 +12,7 @@ const MUSIC_TRACKS = {
   // Your Grand Prix, Grid attendance, Teammate, Pit wall, Reserve driver
   personal: [
     925328462, // Sim Dane, Gangsta Guenther: Paddock Diss Track
-    1016726262, // Sim Dane, Gangsta Guenther Rap Made Me Do It
+    1016726252, // Sim Dane, Guenther Haas Returned (feat. Perez)
     3434062691, // Don Toliver, Lose My Mind
   ],
   // Parts supplier, Your driver
@@ -25,6 +25,7 @@ const MUSIC_TRACKS = {
   group: [
     63480992, // Fleetwood Mac, The Chain
     3434062711, // Ed Sheeran, Drive
+    71954493, // Leonard Bernstein, Bizet: Carmen Suite No. 1, Les Toréadors
   ],
   // Guenther's verdict, Finale and the timing sheet
   finale: [
@@ -32,6 +33,17 @@ const MUSIC_TRACKS = {
     647229582, // Hans Zimmer, Lost but Won
   ],
 };
+
+// Driver-specific overrides for the "Your driver" slide, keyed by F1 driver code.
+const DRIVER_TRACKS = {
+  VER: [
+    2464838215, // Carte Blanq, Nils Van Zandt & Maxx Power, 33 Max Verstappen
+  ],
+};
+
+for (const [code, tracks] of Object.entries(DRIVER_TRACKS)) {
+  MUSIC_TRACKS[`driver:${code}`] = tracks;
+}
 
 /**
  * Background music: 30-second previews played through Web Audio, so the page sets the
@@ -42,6 +54,7 @@ const MUSIC_TRACKS = {
  *   audio context starts inside the user gesture. Only the first call does anything.
  * - `Music.toggle()`: the mute/unmute control, also a fresh gesture.
  * - `Music.setGroup(id)`: the story entered a slide of group `id`.
+ * - `Music.driverGroup(code)`: the music group for driver code `code`, or `null` if none.
  * - `Music.duck(active)`: dips the music under other sounds while `active`.
  * - `Music.state`: "off" | "on" | "unavailable".
  * - `Music.track`: the playing or next track, `{ title, artist, link }`, or `null`.
@@ -360,6 +373,7 @@ window.Music = (() => {
       if (state === "on" && audio) void play(group);
       else emit();
     }),
+    driverGroup: guard((code) => (code && Object.hasOwn(DRIVER_TRACKS, code) ? `driver:${code}` : null)),
     duck: guard((active) => {
       ducked = Boolean(active);
       if (audio) ramp(audio.duckGain.gain, ducked ? DUCKED : 1, DUCK_FADE_S);
