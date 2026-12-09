@@ -240,7 +240,8 @@ window.Music = (() => {
         if (token !== playToken) return;
         continue;
       }
-      if (token !== playToken || !audio) return;
+      // The story may have left this group while the music was off, which starts no newer call.
+      if (token !== playToken || !audio || id !== group) return;
       start(id, track, decoded);
       const following = nextTrack(id);
       keepOnly(track.url, following?.url);
