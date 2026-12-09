@@ -116,7 +116,9 @@ impl FinalePost {
         let button = InlineKeyboardButton::url("Open Wrapped", self.link.clone());
         bot.send_message(
             chat_id,
-            format!("The {year} season is over. Here is your Wrapped."),
+            format!(
+                "The {year} season is over, and somebody had to do the foking debrief. Tap the button and face your Wrapped."
+            ),
         )
         .reply_markup(InlineKeyboardMarkup::new([[button]]))
         .await
@@ -208,12 +210,13 @@ fn finale_ended(season: &Season) -> bool {
 mod tests {
     use super::*;
     use crate::{db, f1::ScheduledRace};
-    use claims::{assert_err, assert_ok};
+    use claims::{assert_err, assert_ok, assert_some};
     use jiff::tz::TimeZone;
     use std::net::SocketAddr;
     use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
         net::TcpListener,
+        task::JoinHandle,
     };
 
     const CHAT: ChatId = ChatId(-100);
@@ -288,22 +291,38 @@ mod tests {
         Bot::new("1:token").set_api_url(assert_ok!(Url::parse(&format!("http://{addr}"))))
     }
 
-    /// A bot whose Bot API accepts one `sendMessage`.
-    async fn working_bot() -> Bot {
+    /// A bot whose Bot API accepts one `sendMessage`, and the text it sent
+    async fn working_bot() -> (Bot, JoinHandle<String>) {
         let listener = assert_ok!(TcpListener::bind("127.0.0.1:0").await);
         let addr = assert_ok!(listener.local_addr());
-        tokio::spawn(async move {
-            let (mut socket, _) = assert_ok!(listener.accept().await);
-            let mut request = [0u8; 4096];
-            let _ = assert_ok!(socket.read(&mut request).await);
+        let sent = tokio::spawn(async move {
+            let (socket, _) = assert_ok!(listener.accept().await);
+            let mut reader = BufReader::new(socket);
+            let mut content_length = 0;
+            loop {
+                let mut line = String::new();
+                let read = assert_ok!(reader.read_line(&mut line).await);
+                if read == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    content_length = assert_ok!(value.trim().parse());
+                }
+            }
+            let mut request = vec![0u8; content_length];
+            assert_ok!(reader.read_exact(&mut request).await);
             let body = r#"{"ok":true,"result":{"message_id":1,"date":0,"chat":{"id":-100,"type":"supergroup","title":"Group"},"text":"Wrapped"}}"#;
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len(),
             );
-            assert_ok!(socket.write_all(response.as_bytes()).await);
+            assert_ok!(reader.get_mut().write_all(response.as_bytes()).await);
+            let request: serde_json::Value = assert_ok!(serde_json::from_slice(&request));
+            assert_some!(request.get("text").and_then(serde_json::Value::as_str)).to_owned()
         });
-        bot_at(addr)
+        (bot_at(addr), sent)
     }
 
     /// A bot whose Bot API refuses connections.
@@ -334,10 +353,13 @@ mod tests {
         let (pool, wrapped) = setup().await;
         let season = season_at(&wrapped, "2026-12-07T00:00:00Z");
 
-        let posted = post(&pool)
-            .post_season(&working_bot().await, &wrapped, &season)
-            .await;
+        let (bot, sent) = working_bot().await;
+        let posted = post(&pool).post_season(&bot, &wrapped, &season).await;
         assert_eq!(assert_ok!(posted), Some(CHAT));
+        assert_eq!(
+            assert_ok!(sent.await),
+            "The 2026 season is over, and somebody had to do the foking debrief. Tap the button and face your Wrapped."
+        );
 
         // A restarted bot only has the database to go by; an unreachable Bot
         // API shows it does not try to send.
@@ -359,9 +381,8 @@ mod tests {
                 .await
         );
 
-        let retried = post
-            .post_season(&working_bot().await, &wrapped, &season)
-            .await;
+        let (bot, _) = working_bot().await;
+        let retried = post.post_season(&bot, &wrapped, &season).await;
         assert_eq!(assert_ok!(retried), Some(CHAT));
     }
 }
