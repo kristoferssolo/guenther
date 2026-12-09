@@ -11,11 +11,12 @@ use crate::{
     f1::{F1, PredictionUser, ScheduleView},
     handler::MediaHandlers,
     media_posts::{MediaPosts, StatsPeriod},
+    mini_app::MediaFiles,
     purge::purge,
     status::BotStatus,
     telemetry::ErrorChain,
     utils::NO_LINK_PREVIEW,
-    wrapped::{FinalePost, Wrapped},
+    wrapped::{FinalePost, VerdictStore, Wrapped},
 };
 #[cfg(feature = "llm-captions")]
 use crate::{handler::ReplyResponder, prompt_store::answer_prompt};
@@ -132,6 +133,10 @@ pub struct CommandContext<'a> {
     pub chat_messages: &'a ChatMessages,
     pub wrapped: &'a Wrapped,
     pub finale_post: &'a FinalePost,
+    /// Guenther's stored verdicts, which `/wrapped refresh` deletes
+    pub wrapped_verdicts: &'a VerdictStore,
+    /// The Mini App's sticker and GIF cache, which `/wrapped refresh` clears
+    pub wrapped_media: &'a MediaFiles,
     pub admin: AdminContext<'a>,
     /// In-character replies; `None` when `OpenRouter` is not configured.
     #[cfg(feature = "llm-captions")]
@@ -181,9 +186,6 @@ pub async fn answer(
         comments,
         f1,
         media_posts,
-        chat_messages: _,
-        wrapped: _,
-        finale_post: _,
         admin,
         #[cfg(feature = "llm-captions")]
         replies,
@@ -193,6 +195,7 @@ pub async fn answer(
         admin_cache,
         #[cfg(feature = "bingo")]
         telegram_files,
+        ..
     } = context;
     let chat_id = message.chat.id;
     match cmd {

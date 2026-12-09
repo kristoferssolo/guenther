@@ -2,10 +2,10 @@
 
 use crate::{
     chat_messages::{ChatMessages, is_recorded_chat},
-    commands::{CommandContext, is_admin_chat},
-    f1::F1,
+    commands::{CommandContext, is_admin_chat, wrapped::admin::WrappedAdminCommand},
+    f1::{F1, ScheduledRace},
     telemetry::ErrorChain,
-    utils::{NO_LINK_PREVIEW, split_first_word, split_message},
+    utils::split_first_word,
     wrapped::{Wrapped, WrappedReport, album},
 };
 use chrono::{DateTime, Utc};
@@ -14,80 +14,36 @@ use teloxide::{
     prelude::*,
     types::{InputFile, InputMedia, InputMediaPhoto, ReplyParameters},
 };
-use tracing::{debug, warn};
+use tracing::warn;
 
-/// Answer `/wrapped optout|optin`, `/wrapped album [season]`, or
-/// `/wrapped preview [season]` and `/wrapped post`, which only work in the
-/// admin chat.
+mod admin;
+
+/// Answer `/wrapped optout|optin` and `/wrapped album [season]`, or one of
+/// the [`WrappedAdminCommand`]s, which only work in the admin chat.
 pub(super) async fn answer_wrapped(
     bot: &Bot,
     message: &Message,
     context: CommandContext<'_>,
     input: &str,
 ) -> ResponseResult<()> {
-    let (argument, season) = split_first_word(input);
+    let (argument, rest) = split_first_word(input);
     if argument.eq_ignore_ascii_case("album") {
-        return send_wrapped_album(bot, message, context, season).await;
+        return send_wrapped_album(bot, message, context, rest).await;
     }
-    let is_preview = argument.eq_ignore_ascii_case("preview");
-    let is_post = argument.eq_ignore_ascii_case("post");
-    if !is_preview && !is_post {
-        send_wrapped_setting(bot, message, context.chat_messages, input).await?;
+    let Some(command) = WrappedAdminCommand::parse(argument, rest) else {
+        let usage = if is_admin_chat(message.chat.id, context.admin.chat_id) {
+            USAGE_ADMIN
+        } else {
+            USAGE
+        };
+        send_wrapped_setting(bot, message, context.chat_messages, input, usage).await?;
         return Ok(());
-    }
-    let chat_id = message.chat.id;
-    if !is_admin_chat(chat_id, context.admin.chat_id) {
-        debug!(
-            argument,
-            "Ignoring an admin /wrapped command outside the admin chat"
-        );
-        return Ok(());
-    }
-    if is_post {
-        return send_wrapped_post(bot, chat_id, context).await;
-    }
-    let preview = wrapped_preview(context.f1, context.wrapped, season, Utc::now()).await;
-    for chunk in split_message(&preview) {
-        bot.send_message(chat_id, chunk)
-            .link_preview_options(NO_LINK_PREVIEW)
-            .await?;
-    }
-    Ok(())
-}
-
-/// Answer `/wrapped post` with the season finale post for the current season,
-/// for trying the button before the finale. It is not recorded, so the group
-/// still gets its own post after the finale.
-async fn send_wrapped_post(
-    bot: &Bot,
-    chat_id: ChatId,
-    context: CommandContext<'_>,
-) -> ResponseResult<()> {
-    let year = match context.wrapped.current_year(Utc::now()) {
-        Ok(year) => year,
-        Err(err) => {
-            warn!(error = %ErrorChain(&err), "Failed to get the current Wrapped season");
-            bot.send_message(chat_id, format!("Failed to get the current season: {err}"))
-                .await?;
-            return Ok(());
-        }
     };
-    context.finale_post.send(bot, chat_id, year).await?;
-    Ok(())
+    admin::answer(bot, message.chat.id, command, context).await
 }
 
-/// Describe `/wrapped preview [season]` with the season's report for the chat
-/// with the most recorded messages; the season defaults to the current year.
-async fn wrapped_preview(f1: &F1, wrapped: &Wrapped, input: &str, now: DateTime<Utc>) -> String {
-    let Some(year) = wrapped_season(wrapped, input, now) else {
-        return "Usage: /wrapped preview [season]".to_owned();
-    };
-    match busiest_chat_report(f1, wrapped, year, now).await {
-        Ok(report) => wrapped.preview(&report),
-        Err(reply) => reply,
-    }
-}
-
+const USAGE: &str = "Usage: /wrapped album|optout|optin";
+const USAGE_ADMIN: &str = "Usage: /wrapped album [season] | optout | optin\nAdmin: /wrapped preview [season] | post [group] | refresh [season]";
 /// The `[season]` argument of a `/wrapped` command; the current year when
 /// it is empty.
 fn wrapped_season(wrapped: &Wrapped, input: &str, now: DateTime<Utc>) -> Option<u32> {
@@ -105,18 +61,27 @@ async fn busiest_chat_report(
     year: u32,
     now: DateTime<Utc>,
 ) -> Result<WrappedReport, String> {
-    let races = f1.season_races(year).await.map_err(|err| {
-        warn!(error = %ErrorChain(&err), year, "Failed to load the season schedule");
-        format!("Failed to load the {year} F1 schedule: {err}")
-    })?;
+    let races = season_races(f1, year).await?;
     match wrapped.busiest_chat_report(f1, year, &races, now).await {
         Ok(Some(report)) => Ok(report),
-        Ok(None) => Err(format!("No messages recorded in the {year} season.")),
+        Ok(None) => Err(no_messages(year)),
         Err(err) => {
             warn!(error = %ErrorChain(&err), year, "Failed to compute Wrapped");
             Err(format!("Failed to compute Wrapped: {err}"))
         }
     }
+}
+
+/// The `year` F1 schedule, or a reply saying why it is missing
+async fn season_races(f1: &F1, year: u32) -> Result<Vec<ScheduledRace>, String> {
+    f1.season_races(year).await.map_err(|err| {
+        warn!(error = %ErrorChain(&err), year, "Failed to load the season schedule");
+        format!("Failed to load the {year} F1 schedule: {err}")
+    })
+}
+
+fn no_messages(year: u32) -> String {
+    format!("No messages recorded in the {year} season.")
 }
 
 /// Answer `/wrapped album [season]` with the sender's album, or the reason
@@ -232,22 +197,24 @@ async fn send_wrapped_setting(
     message: &Message,
     chat_messages: &ChatMessages,
     input: &str,
+    usage: &'static str,
 ) -> ResponseResult<Message> {
-    let reply = wrapped_setting_reply(message, chat_messages, input).await;
+    let reply = wrapped_setting_reply(message, chat_messages, input, usage).await;
     bot.send_message(message.chat.id, reply)
         .reply_parameters(ReplyParameters::new(message.id))
         .await
 }
 
 /// Apply `/wrapped optout` or `/wrapped optin` for the sender of `message`
-/// in its chat, and describe the outcome.
+/// in its chat, and describe the outcome; `usage` for any other `input`.
 async fn wrapped_setting_reply(
     message: &Message,
     chat_messages: &ChatMessages,
     input: &str,
+    usage: &'static str,
 ) -> &'static str {
     let Ok(setting) = input.trim().parse::<WrappedSetting>() else {
-        return "Usage: /wrapped album|optout|optin";
+        return usage;
     };
     if !is_recorded_chat(&message.chat) {
         return "Wrapped only records group chats.";
@@ -287,13 +254,13 @@ async fn wrapped_setting_reply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db;
     use claims::assert_ok;
     use serde_json::json;
 
     #[tokio::test]
     async fn forwarded_wrapped_commands_change_nothing() {
-        let chat_messages =
-            ChatMessages::new(assert_ok!(crate::db::connect("sqlite::memory:").await));
+        let chat_messages = ChatMessages::new(assert_ok!(db::connect("sqlite::memory:").await));
         let message = |message_id: i32, content: serde_json::Value| -> Message {
             let mut value = json!({
                 "message_id": message_id,
@@ -320,7 +287,7 @@ mod tests {
             }),
         );
 
-        let reply = wrapped_setting_reply(&forwarded, &chat_messages, "optout").await;
+        let reply = wrapped_setting_reply(&forwarded, &chat_messages, "optout", USAGE).await;
 
         assert_eq!(reply, "Send /wrapped yourself instead of forwarding it.");
         let next = message(2, json!({ "text": "still here" }));

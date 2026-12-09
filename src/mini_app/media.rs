@@ -144,6 +144,15 @@ impl MediaFiles {
         )
     }
 
+    /// Forget every cached file, including ones that could not be shown, so
+    /// each is fetched again on its next request; how many were cached.
+    pub fn clear(&self) -> usize {
+        let mut cache = self.lock();
+        let cleared = cache.files.len();
+        *cache = Cache::default();
+        cleared
+    }
+
     fn lock(&self) -> MutexGuard<'_, Cache> {
         self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
