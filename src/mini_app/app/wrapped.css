@@ -422,15 +422,10 @@ h3 {
   text-underline-offset: 3px;
   font-weight: 700;
 }
-@keyframes light {
-  from {
-    background: #ff2a2a;
-    box-shadow: 0 0 14px #ff2a2a;
-  }
-  to {
-    background: #ff2a2a;
-    box-shadow: 0 0 14px #ff2a2a;
-  }
+/* Lit by the lights-out start; each light switches on and stays still until lights out. */
+.gantry i.on {
+  background: #ff2a2a;
+  box-shadow: 0 0 14px #ff2a2a;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -697,18 +692,9 @@ body.story-mode {
   .s.tone.in .rvc > * {
     transition-delay: calc(var(--d, 0s) + 0.45s);
   }
-  .cover.in .gantry i {
-    animation: light calc(2.6s - var(--i) * 0.35s) linear calc(0.8s + var(--i) * 0.35s);
-  }
   .cover .rvc > .gantry {
     opacity: 1;
     transform: none;
-  }
-  .cover.in .rvc > :not(.gantry) {
-    transition-delay: calc(var(--d, 0s) + 3.5s);
-  }
-  .cover.in .rvc > .xl {
-    transition-delay: 3.5s, 3.5s, 3.5s;
   }
 }
 @supports (animation-timeline: view()) {
