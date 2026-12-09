@@ -62,6 +62,20 @@ const LIVERIES = {
 };
 const NO_TEAM = "#6e6e80";
 const CARBON = "#15151e";
+// Lights-out start: the first light comes on after LIGHTS_FIRST_MS, then one per
+// LIGHTS_STEP_MS; they go out after a hold of LIGHTS_HOLD_MS plus up to
+// LIGHTS_HOLD_JITTER_MS, like a real start, about 5-6 seconds after the tap.
+const LIGHTS_FIRST_MS = 400;
+const LIGHTS_STEP_MS = 1000;
+const LIGHTS_HOLD_MS = 600;
+const LIGHTS_HOLD_JITTER_MS = 800;
+// Grid revving and the launch at lights out: CC0 recordings, see app/CREDITS.md.
+const RACE_SOUNDS = { rev: "/wrapped/grid-rev.mp3", launch: "/wrapped/lights-out.mp3" };
+const RACE_VOLUME = 0.5;
+// The music comes back up this long after the launch starts.
+const LAUNCH_DUCK_MS = 1500;
+// A launch sound not playing this long after lights out is dropped.
+const LAUNCH_LATE_MS = 500;
 
 (() => {
   const tg = window.Telegram?.WebApp ?? null;
@@ -650,7 +664,7 @@ const CARBON = "#15151e";
     add(
       "opening",
       ctx.myLivery,
-      `<div class="gantry" aria-hidden="true">${[0, 1, 2, 3, 4].map((i) => `<i style="--i:${i}"></i>`).join("")}</div>
+      `<div class="gantry" aria-hidden="true">${"<i></i>".repeat(5)}</div>
       <p class="xl" style="${fit(name.toUpperCase(), 140)}">${esc(name.toUpperCase())}</p>
       <p class="xl" style="font-size:28px">${num(total)} MESSAGES</p>
       ${kv([
@@ -1099,6 +1113,7 @@ const CARBON = "#15151e";
 
     // A slide replays its entrance when reached again after leaving its neighbours.
     const paint = () => {
+      if (idx !== 0) endLights(false);
       segs.forEach((e, i) => e.classList.toggle("on", i <= idx));
       wrap.style.setProperty("--seg-ink", slides[idx].color ? inkOn(slides[idx].color) : "#fff");
       secs.forEach((el, j) => {
@@ -1121,7 +1136,51 @@ const CARBON = "#15151e";
       music("start");
     };
 
+    // Lights-out start: the first tap on the cover lights the gantry one light per second,
+    // holds, then puts the lights out and starts the story, with the grid revving under it
+    // and the launch at lights out. Tapping again, a key or a swipe skips it. Reduced motion
+    // goes straight to the story.
+    const lights = [...secs[0].querySelectorAll(".gantry i")];
+    const sounds = raceSoundFiles();
+    let raced = false;
+    let lightsRun = null;
+    const endLights = (launch) => {
+      if (!lightsRun) return;
+      lightsRun.timers.forEach(clearTimeout);
+      lights.forEach((el) => el.classList.remove("on"));
+      lightsRun.sound.finish(launch);
+      lightsRun = null;
+    };
+    const startLights = () => {
+      raced = true;
+      if (reduced()) {
+        go(1);
+        return;
+      }
+      const hold = LIGHTS_HOLD_MS + Math.random() * LIGHTS_HOLD_JITTER_MS;
+      const timers = lights.map((el, i) =>
+        setTimeout(() => el.classList.add("on"), LIGHTS_FIRST_MS + i * LIGHTS_STEP_MS),
+      );
+      const out = LIGHTS_FIRST_MS + (lights.length - 1) * LIGHTS_STEP_MS + hold;
+      timers.push(
+        setTimeout(() => {
+          endLights(true);
+          go(1);
+        }, out),
+      );
+      lightsRun = { timers, sound: raceSound(sounds) };
+    };
+    // Next from the cover: start the lights, or skip them while they run.
+    const leaveCover = () => {
+      if (lightsRun) {
+        endLights(false);
+        go(1);
+      } else if (!raced) startLights();
+      else go(1);
+    };
+
     const openSheet = () => {
+      endLights(false);
       inSheet = true;
       wrap.hidden = true;
       sheet.hidden = false;
@@ -1167,7 +1226,7 @@ const CARBON = "#15151e";
       }
       if (e.target.closest("a, button")) return;
       if (idx === 0) {
-        go(1);
+        leaveCover();
         return;
       }
       const box = deck.getBoundingClientRect();
@@ -1185,7 +1244,8 @@ const CARBON = "#15151e";
       if (["ArrowDown", "ArrowRight", "PageDown", " "].includes(e.key)) {
         e.preventDefault();
         begin();
-        go(idx + 1);
+        if (idx === 0) leaveCover();
+        else go(idx + 1);
       }
       if (["ArrowUp", "ArrowLeft", "PageUp"].includes(e.key)) {
         e.preventDefault();
@@ -1217,6 +1277,92 @@ const CARBON = "#15151e";
     mountMedia(app, ctx.season);
     deck.focus({ preventScroll: true });
     paint();
+  }
+
+  /** The race sounds' encoded bytes by name, fetched early so the tap plays them at once. */
+  function raceSoundFiles() {
+    if (reduced()) return {};
+    return Object.fromEntries(
+      Object.entries(RACE_SOUNDS).map(([name, url]) => [
+        name,
+        fetch(url)
+          .then((response) => (response.ok ? response.arrayBuffer() : null))
+          .catch(() => null),
+      ]),
+    );
+  }
+
+  /**
+   * Plays the grid revving from `files` now, inside the tap, with the music ducked under it.
+   * `finish(launch)` stops the revving and, when `launch`, plays the launch. Silent when the
+   * listener turned the music off or audio is unavailable; the lights run either way.
+   */
+  function raceSound(files) {
+    const silent = { finish() {} };
+    if (attempt(() => window.Music?.state) === "off") return silent;
+    const Context = window.AudioContext ?? window.webkitAudioContext;
+    const context = Context ? attempt(() => new Context()) : null;
+    if (!context) return silent;
+    void context.resume().catch(() => {});
+    const out = context.createGain();
+    out.gain.value = RACE_VOLUME;
+    out.connect(context.destination);
+    let rev = null;
+    let phase = "rev";
+    let stopped = false;
+    // A sound still loading when its phase ends never starts.
+    const play = async (name) => {
+      const bytes = await files[name];
+      if (!bytes || stopped || phase !== name) return null;
+      const buffer = await context.decodeAudioData(bytes);
+      if (stopped || phase !== name) return null;
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(out);
+      source.start();
+      return source;
+    };
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      window.removeEventListener("wrapped-music", onMusic);
+      music("duck", false);
+      setTimeout(() => void context.close().catch(() => {}), 200);
+    };
+    // Turning the music off mutes the race sounds too.
+    const onMusic = (e) => {
+      if (e.detail?.state === "off") stop();
+    };
+    window.addEventListener("wrapped-music", onMusic);
+    music("duck", true);
+    void play("rev")
+      .then((source) => (rev = source))
+      .catch(() => {});
+    return {
+      finish(launch) {
+        if (stopped) return;
+        phase = "launch";
+        attempt(() => rev?.stop());
+        if (!launch) {
+          stop();
+          return;
+        }
+        const late = setTimeout(stop, LAUNCH_LATE_MS);
+        void play("launch")
+          .then((source) => {
+            if (!source) {
+              stop();
+              return;
+            }
+            clearTimeout(late);
+            source.onended = stop;
+            setTimeout(() => {
+              if (!stopped) music("duck", false);
+            }, LAUNCH_DUCK_MS);
+          })
+          .catch(stop);
+      },
+    };
   }
 
   /**
