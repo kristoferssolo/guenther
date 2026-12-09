@@ -240,8 +240,7 @@ window.Music = (() => {
         if (token !== playToken) return;
         continue;
       }
-      // The story may have left this group while the music was off, which starts no newer call.
-      if (token !== playToken || !audio || id !== group) return;
+      if (token !== playToken || !audio) return;
       start(id, track, decoded);
       const following = nextTrack(id);
       keepOnly(track.url, following?.url);
@@ -355,6 +354,8 @@ window.Music = (() => {
     setGroup: guard((id) => {
       if (id === group || !Object.hasOwn(MUSIC_TRACKS, id)) return;
       group = id;
+      // Drop any pending preview of the group left, even while the music is off.
+      playToken += 1;
       if (state === "on" && audio) void play(group);
       else emit();
     }),
