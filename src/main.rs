@@ -30,11 +30,6 @@ use teloxide::{
 use tokio::net::TcpListener;
 use tracing::{Instrument, Span, debug, error, error_span, info, warn};
 
-#[cfg(any(
-    feature = "bingo",
-    feature = "llm-captions",
-    feature = "voice-line-capture"
-))]
 use guenther::telegram_file::TelegramFiles;
 #[cfg(feature = "llm-captions")]
 use guenther::{
@@ -88,11 +83,6 @@ async fn main() -> color_eyre::Result<()> {
     );
 
     let config = Config::from_env();
-    #[cfg(any(
-        feature = "bingo",
-        feature = "llm-captions",
-        feature = "voice-line-capture"
-    ))]
     let telegram_files = TelegramFiles::from_config(&config.telegram);
     let voice_lines = VoiceLines::from_env();
     #[cfg(feature = "voice-line-capture")]
@@ -139,7 +129,12 @@ async fn main() -> color_eyre::Result<()> {
         enable_llm(handlers, &config, &comments, &telegram_files, &pool, &me)?;
     log_enabled_platforms(&handlers);
 
-    let mini_app = MiniApp::new(bot.token(), wrapped.clone(), f1.clone());
+    let mini_app = MiniApp::new(
+        bot.clone(),
+        telegram_files.clone(),
+        wrapped.clone(),
+        f1.clone(),
+    );
     #[cfg(feature = "llm-captions")]
     let mini_app = mini_app.with_verdicts(verdicts);
     start_mini_app(config.http_addr, mini_app).await?;

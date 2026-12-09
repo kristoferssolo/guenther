@@ -1,8 +1,13 @@
 //! `GET /api/wrapped`: the caller's Wrapped and the group's, for the season's
-//! busiest chat
+//! busiest chat, and `GET /api/wrapped/media/{file_unique_id}`: the caller's
+//! top sticker or GIF
 
 use crate::{
-    mini_app::{MiniApp, init_data::TelegramUser},
+    mini_app::{
+        MiniApp,
+        init_data::TelegramUser,
+        media::{Media, MediaError},
+    },
     telemetry::ErrorChain,
     wrapped::{
         GroupReport, Mention, PersonReport, RoundSummary, Seat, WrappedError, WrappedReport,
@@ -10,16 +15,16 @@ use crate::{
 };
 use axum::{
     Json,
-    extract::{RawQuery, State},
+    extract::{Path, RawQuery, State},
     http::{
         HeaderMap, HeaderValue, StatusCode,
-        header::{AUTHORIZATION, CACHE_CONTROL},
+        header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS},
     },
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use url::form_urlencoded;
 
 /// Answer `GET /api/wrapped[?season=YYYY]` for the user signed into the
@@ -44,9 +49,7 @@ async fn respond(
     query: Option<&str>,
     now: DateTime<Utc>,
 ) -> Result<Response, ApiError> {
-    let user = authenticate(app, headers, now)?;
-    let year = season_year(app, query, now)?;
-    let report = busiest_chat_report(app, year, now).await?;
+    let (report, user) = caller_report(app, headers, query, now).await?;
     #[cfg_attr(not(feature = "llm-captions"), allow(unused_mut))]
     let mut body = WrappedResponse::new(&report, user.id).ok_or(ApiError::NotAMember)?;
     #[cfg(feature = "llm-captions")]
@@ -54,6 +57,96 @@ async fn respond(
         body.verdict = verdicts.verdict(&report, body.me).await;
     }
     Ok(Json(body).into_response())
+}
+
+/// Answer `GET /api/wrapped/media/{file_unique_id}[?season=YYYY]` with the
+/// top sticker or GIF of the user signed into the `Authorization: tma
+/// <initData>` header. Files are fetched through the bot and served only
+/// when they are the caller's own top sticker or GIF in that season.
+pub async fn media(
+    State(app): State<MiniApp>,
+    Path(file_unique_id): Path<String>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let mut response = media_response(
+        &app,
+        &file_unique_id,
+        &headers,
+        query.as_deref(),
+        Utc::now(),
+    )
+    .await
+    .map_or_else(IntoResponse::into_response, |media| {
+        (
+            [
+                (CONTENT_TYPE, media.media_type.mime_type()),
+                (X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            media.bytes,
+        )
+            .into_response()
+    });
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn media_response(
+    app: &MiniApp,
+    file_unique_id: &str,
+    headers: &HeaderMap,
+    query: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<Media, ApiError> {
+    let (report, user) = caller_report(app, headers, query, now).await?;
+    let file_id = top_file_id(&report, user.id, file_unique_id).ok_or(ApiError::NoMedia)?;
+    app.media
+        .get(file_unique_id, file_id)
+        .await
+        .map_err(|err| match err {
+            MediaError::Unsupported => ApiError::NoMedia,
+            err => {
+                warn!(error = %ErrorChain(&err), file_unique_id, "Failed to fetch Wrapped media");
+                ApiError::MediaUnavailable
+            }
+        })
+}
+
+/// The `file_id` of `user_id`'s top sticker or GIF when its stable id is
+/// `file_unique_id`.
+fn top_file_id<'a>(
+    report: &'a WrappedReport,
+    user_id: i64,
+    file_unique_id: &str,
+) -> Option<&'a str> {
+    let person = report
+        .people
+        .iter()
+        .find(|person| person.user_id == user_id)?;
+    let Seat::Race(stats) = &person.seat else {
+        return None;
+    };
+    [&stats.top_sticker, &stats.top_gif]
+        .into_iter()
+        .flatten()
+        .find(|file| file.file_unique_id == file_unique_id)?
+        .file_id
+        .as_deref()
+}
+
+/// The season's report and the caller it is for
+async fn caller_report(
+    app: &MiniApp,
+    headers: &HeaderMap,
+    query: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<(WrappedReport, TelegramUser), ApiError> {
+    let user = authenticate(app, headers, now)?;
+    let year = season_year(app, query, now)?;
+    let report = busiest_chat_report(app, year, now).await?;
+    Ok((report, user))
 }
 
 fn authenticate(
@@ -120,6 +213,10 @@ enum ApiError {
     Unauthorized,
     NotAMember,
     NoSeason,
+    /// The caller has no such file, or it cannot be shown
+    NoMedia,
+    /// Telegram did not deliver the file
+    MediaUnavailable,
     Internal,
 }
 
@@ -129,7 +226,8 @@ impl ApiError {
             Self::BadSeason => StatusCode::BAD_REQUEST,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::NotAMember => StatusCode::FORBIDDEN,
-            Self::NoSeason => StatusCode::NOT_FOUND,
+            Self::NoSeason | Self::NoMedia => StatusCode::NOT_FOUND,
+            Self::MediaUnavailable => StatusCode::BAD_GATEWAY,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -140,6 +238,8 @@ impl ApiError {
             Self::Unauthorized => "unauthorized",
             Self::NotAMember => "not_a_member",
             Self::NoSeason => "no_season",
+            Self::NoMedia => "no_media",
+            Self::MediaUnavailable => "media_unavailable",
             Self::Internal => "internal",
         }
     }
@@ -232,8 +332,9 @@ mod tests {
     use super::*;
     use crate::wrapped::{
         Attendance, Championship, DriverStats, KindCounts, LinkEconomy, PartsSupplier, Teammate,
+        TopFile,
     };
-    use claims::{assert_none, assert_ok, assert_some};
+    use claims::{assert_none, assert_ok, assert_some, assert_some_eq};
     use serde_json::{Value, json};
 
     fn person(user_id: i64, name: &str, seat: Seat) -> PersonReport {
@@ -260,7 +361,13 @@ mod tests {
                 replies_to: None,
                 replied_by: None,
             },
-            top_sticker: None,
+            top_sticker: Some(TopFile {
+                file_unique_id: "laugh".to_owned(),
+                file_id: Some("laugh-id".to_owned()),
+                sticker_emoji: Some("😂".to_owned()),
+                sticker_set_name: None,
+                uses: 9,
+            }),
             top_gif: None,
             parts_supplier: PartsSupplier {
                 links: 4,
@@ -301,6 +408,15 @@ mod tests {
                 },
             },
         }
+    }
+
+    #[test]
+    fn only_the_owner_of_a_top_file_may_fetch_it() {
+        let report = report();
+        assert_some_eq!(top_file_id(&report, 1, "laugh"), "laugh-id");
+        assert_none!(top_file_id(&report, 1, "other"));
+        assert_none!(top_file_id(&report, 2, "laugh"));
+        assert_none!(top_file_id(&report, 3, "laugh"));
     }
 
     #[test]

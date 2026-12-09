@@ -3,13 +3,19 @@
 
 mod api;
 mod init_data;
+mod media;
 #[cfg(feature = "llm-captions")]
 mod verdict;
 
 #[cfg(feature = "llm-captions")]
 pub use crate::mini_app::verdict::Verdicts;
 
-use crate::{f1::F1, mini_app::init_data::InitDataVerifier, wrapped::Wrapped};
+use crate::{
+    f1::F1,
+    mini_app::{init_data::InitDataVerifier, media::MediaFiles},
+    telegram_file::TelegramFiles,
+    wrapped::Wrapped,
+};
 use axum::{
     Router,
     http::header::{CACHE_CONTROL, CONTENT_TYPE},
@@ -17,6 +23,7 @@ use axum::{
     routing::get,
 };
 use std::{future, io, sync::Arc};
+use teloxide::Bot;
 use tokio::net::TcpListener;
 
 const HTML: &str = "text/html; charset=utf-8";
@@ -76,16 +83,18 @@ pub struct MiniApp {
     /// Guenther's verdicts; `None` when `OpenRouter` is not configured.
     #[cfg(feature = "llm-captions")]
     verdicts: Option<Verdicts>,
+    media: MediaFiles,
 }
 
 impl MiniApp {
-    /// Serve Wrapped from `wrapped` and `f1` to users of the bot with
-    /// `bot_token`.
-    pub fn new(bot_token: &str, wrapped: Wrapped, f1: F1) -> Self {
+    /// Serve Wrapped from `wrapped` and `f1` to users of `bot`, which also
+    /// fetches stickers and GIFs through `files`.
+    pub fn new(bot: Bot, files: TelegramFiles, wrapped: Wrapped, f1: F1) -> Self {
         Self {
             wrapped,
             f1,
-            verifier: Arc::new(InitDataVerifier::new(bot_token)),
+            verifier: Arc::new(InitDataVerifier::new(bot.token())),
+            media: MediaFiles::new(bot, files),
             #[cfg(feature = "llm-captions")]
             verdicts: None,
         }
@@ -107,6 +116,7 @@ impl MiniApp {
                 router.route(asset.path, get(move || future::ready(asset.response())))
             })
             .route("/api/wrapped", get(api::wrapped))
+            .route("/api/wrapped/media/{file_unique_id}", get(api::media))
             .with_state(self)
     }
 }
@@ -136,7 +146,8 @@ mod tests {
         let wrapped = assert_ok!(Wrapped::new(pool, TimeZone::UTC));
         let listener = assert_ok!(TcpListener::bind("127.0.0.1:0").await);
         let addr = assert_ok!(listener.local_addr());
-        tokio::spawn(serve(listener, MiniApp::new("1:token", wrapped, f1)));
+        let app = MiniApp::new(Bot::new("1:token"), TelegramFiles::default(), wrapped, f1);
+        tokio::spawn(serve(listener, app));
         addr
     }
 
@@ -164,12 +175,15 @@ mod tests {
         assert_eq!(header(CACHE_CONTROL), content_type.map(|_| "no-cache"));
     }
 
+    #[rstest]
+    #[case::report("/api/wrapped")]
+    #[case::media("/api/wrapped/media/laugh")]
     #[tokio::test]
-    async fn api_rejects_unsigned_init_data() {
+    async fn api_rejects_unsigned_init_data(#[case] path: &str) {
         let addr = serve_app().await;
         let response = assert_ok!(
             reqwest::Client::new()
-                .get(format!("http://{addr}/api/wrapped"))
+                .get(format!("http://{addr}{path}"))
                 .header("Authorization", "tma auth_date=1&hash=00")
                 .send()
                 .await
