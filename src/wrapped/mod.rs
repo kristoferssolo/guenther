@@ -1,6 +1,7 @@
 //! Chat Wrapped: per-person and group stats of a chat's F1 season, computed
 //! from `chat_messages`, race predictions, and the season's schedule.
 
+pub mod album;
 mod aliases;
 mod finale;
 mod links;

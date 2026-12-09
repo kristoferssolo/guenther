@@ -3,8 +3,12 @@
 
 mod draw;
 mod font;
+mod wrap;
 
+#[cfg(feature = "bingo")]
+pub use crate::raster::font::LINE_GAP;
 pub use crate::raster::{
     draw::{Rect, draw_line, fill_rect},
-    font::{Font, LINE_GAP, Size, Weight},
+    font::{Font, Size, Weight},
+    wrap::wrap_text,
 };

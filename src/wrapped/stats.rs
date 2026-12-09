@@ -781,7 +781,7 @@ fn count<T>(items: impl Iterator<Item = T>) -> u32 {
 
 /// F1 countback on sorted finishing positions: more wins first, then more
 /// second places, and so on.
-fn countback(left: &[u32], right: &[u32]) -> Ordering {
+pub fn countback(left: &[u32], right: &[u32]) -> Ordering {
     for (left, right) in left.iter().zip(right) {
         match left.cmp(right) {
             Ordering::Equal => {}
