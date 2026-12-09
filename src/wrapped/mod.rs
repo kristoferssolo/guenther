@@ -22,7 +22,8 @@ pub use crate::wrapped::{
 };
 
 use crate::{
-    f1::{ScheduledRace, StandingRow},
+    f1::{F1, ScheduledRace, StandingRow},
+    telemetry::ErrorChain,
     wrapped::{
         aliases::Aliases,
         links::LinkFinder,
@@ -36,6 +37,7 @@ use sqlx::SqlitePool;
 use std::sync::Arc;
 use teloxide::types::ChatId;
 use thiserror::Error;
+use tracing::warn;
 
 #[derive(Debug, Error)]
 pub enum WrappedError {
@@ -147,6 +149,37 @@ impl Wrapped {
             );
         }
         Ok(tally.finish(chat_id.0, self.time_zone_name(), predictions))
+    }
+
+    /// Compute the Wrapped of the chat with the most recorded messages in the
+    /// `year` season, scheduled as `races`; `None` when the season has no
+    /// recorded messages.
+    ///
+    /// Race predictions are optional in the report, so a failure to load them
+    /// is logged and leaves them out.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `year` is out of range or a query fails.
+    pub async fn busiest_chat_report(
+        &self,
+        f1: &F1,
+        year: u32,
+        races: &[ScheduledRace],
+        now: DateTime<Utc>,
+    ) -> Result<Option<WrappedReport>> {
+        let season = self.season(year, races, now)?;
+        let Some(chat_id) = self.busiest_chat(&season).await? else {
+            return Ok(None);
+        };
+        let predictions = f1
+            .prediction_standings(chat_id, year, now)
+            .await
+            .unwrap_or_else(|err| {
+                warn!(error = %ErrorChain(&err), "Failed to load race predictions for Wrapped");
+                Vec::new()
+            });
+        self.report(chat_id, &season, &predictions).await.map(Some)
     }
 
     /// The report as plain text, for checking the numbers.
