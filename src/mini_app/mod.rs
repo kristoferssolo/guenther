@@ -15,6 +15,7 @@ use std::{future, io, sync::Arc};
 use tokio::net::TcpListener;
 
 const HTML: &str = "text/html; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
 
 /// Files of the static app, embedded in the binary.
@@ -25,9 +26,19 @@ const ASSETS: &[Asset] = &[
         body: include_str!("app/index.html"),
     },
     Asset {
+        path: "/wrapped/wrapped.css",
+        content_type: CSS,
+        body: include_str!("app/wrapped.css"),
+    },
+    Asset {
         path: "/wrapped/wrapped.js",
         content_type: JAVASCRIPT,
         body: include_str!("app/wrapped.js"),
+    },
+    Asset {
+        path: "/wrapped/music.js",
+        content_type: JAVASCRIPT,
+        body: include_str!("app/music.js"),
     },
 ];
 
@@ -113,6 +124,7 @@ mod tests {
 
     #[rstest]
     #[case::app("/wrapped", StatusCode::OK, Some(HTML))]
+    #[case::stylesheet("/wrapped/wrapped.css", StatusCode::OK, Some(CSS))]
     #[case::script("/wrapped/wrapped.js", StatusCode::OK, Some(JAVASCRIPT))]
     #[case::unknown("/wrapped/missing.js", StatusCode::NOT_FOUND, None)]
     #[tokio::test]
