@@ -39,7 +39,7 @@ impl<'a> Context<'a> {
         Self {
             report,
             person,
-            livery: livery(person.team.as_ref()),
+            livery: livery(person.livery.as_ref()),
             count,
         }
     }
@@ -63,7 +63,7 @@ impl<'a> Context<'a> {
                 .people
                 .iter()
                 .find(|person| person.user_id == user_id)
-                .and_then(|person| person.team.as_ref()),
+                .and_then(|person| person.livery.as_ref()),
         )
     }
 

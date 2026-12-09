@@ -1,11 +1,11 @@
 //! Slide colours: the F1 carbon ground and each person's team livery.
 
-use crate::wrapped::report::Mention;
+use crate::wrapped::report::Livery;
 
 pub type Color = [u8; 4];
 
 pub const CARBON: Color = rgb(0x15, 0x15, 0x1e);
-/// The livery of anyone who never mentions a team.
+/// The colour of anyone without a livery
 pub const NO_TEAM: Color = rgb(0x6e, 0x6e, 0x80);
 const WHITE: Color = rgb(0xff, 0xff, 0xff);
 const BLACK: Color = rgb(0x00, 0x00, 0x00);
@@ -30,15 +30,16 @@ const fn rgb(red: u8, green: u8, blue: u8) -> Color {
     [red, green, blue, 255]
 }
 
-/// The livery of someone whose most-mentioned team is `team`.
-pub fn livery(team: Option<&Mention>) -> Color {
-    team.and_then(|team| {
-        LIVERIES
-            .iter()
-            .find(|(id, _)| *id == team.id)
-            .map(|&(_, color)| color)
-    })
-    .unwrap_or(NO_TEAM)
+/// The colour of `livery`
+pub fn livery(livery: Option<&Livery>) -> Color {
+    livery
+        .and_then(|livery| {
+            LIVERIES
+                .iter()
+                .find(|(id, _)| *id == livery.id)
+                .map(|&(_, color)| color)
+        })
+        .unwrap_or(NO_TEAM)
 }
 
 /// Solid black or white, whichever contrasts more with `background` by WCAG
@@ -147,6 +148,8 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wrapped::aliases::Aliases;
+    use claims::assert_ok;
     use rstest::rstest;
 
     #[rstest]
@@ -157,5 +160,18 @@ mod tests {
     #[case::no_team(NO_TEAM, WHITE)]
     fn ink_contrasts_with_the_livery(#[case] livery: Color, #[case] ink: Color) {
         assert_eq!(ink_on(livery), ink);
+    }
+
+    /// Any team can be assigned as a livery, so each needs a colour
+    #[test]
+    fn every_team_has_a_colour() {
+        let aliases = assert_ok!(Aliases::builtin());
+        for team in aliases.teams() {
+            assert!(
+                LIVERIES.iter().any(|(id, _)| *id == team.id),
+                "{} has no livery colour",
+                team.id
+            );
+        }
     }
 }

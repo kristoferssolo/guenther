@@ -10,8 +10,7 @@ use crate::{
     },
     telemetry::ErrorChain,
     wrapped::{
-        GroupReport, Mention, PersonReport, RoundSummary, Seat, TopFile, WrappedError,
-        WrappedReport,
+        GroupReport, Livery, PersonReport, RoundSummary, Seat, TopFile, WrappedError, WrappedReport,
     },
 };
 use axum::{
@@ -293,7 +292,7 @@ struct MemberSummary<'a> {
     user_id: i64,
     name: &'a str,
     messages: u32,
-    team: Option<&'a Mention>,
+    livery: Option<&'a Livery>,
     reserve: bool,
     /// New links posted; `None` for reserves.
     links: Option<u32>,
@@ -309,7 +308,7 @@ impl<'a> From<&'a PersonReport> for MemberSummary<'a> {
             user_id: person.user_id,
             name: &person.name,
             messages: person.messages,
-            team: person.team.as_ref(),
+            livery: person.livery.as_ref(),
             reserve,
             links,
         }
@@ -337,6 +336,7 @@ mod tests {
             },
             driver: None,
             team: None,
+            livery: None,
             seat,
         }
     }
@@ -377,7 +377,13 @@ mod tests {
             rounds: Vec::new(),
             completed_rounds: 0,
             people: vec![
-                person(1, "Alice", Seat::Race(Box::new(stats))),
+                PersonReport {
+                    livery: Some(Livery {
+                        id: "ferrari".to_owned(),
+                        name: "Ferrari".to_owned(),
+                    }),
+                    ..person(1, "Alice", Seat::Race(Box::new(stats)))
+                },
                 person(2, "Bob", Seat::Reserve),
             ],
             group: GroupReport {
@@ -430,8 +436,15 @@ mod tests {
         assert_eq!(
             body.get("members"),
             Some(&json!([
-                { "user_id": 1, "name": "Alice", "messages": 120, "team": null, "reserve": false, "links": 4 },
-                { "user_id": 2, "name": "Bob", "messages": 120, "team": null, "reserve": true, "links": null },
+                {
+                    "user_id": 1,
+                    "name": "Alice",
+                    "messages": 120,
+                    "livery": { "id": "ferrari", "name": "Ferrari" },
+                    "reserve": false,
+                    "links": 4,
+                },
+                { "user_id": 2, "name": "Bob", "messages": 120, "livery": null, "reserve": true, "links": null },
             ]))
         );
     }

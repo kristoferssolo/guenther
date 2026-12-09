@@ -34,7 +34,7 @@ const COPY = {
   // Masthead link to the sheet; short so it fits beside the slide counter at 360px.
   sheet_button: "Timing sheet",
   results_legend:
-    "Weekend position by messages. Inverted cell is a weekend win. Colour is each member's livery: their most-mentioned team.",
+    "Weekend position by messages. Inverted cell is a weekend win. Colour is each member's livery: their most-mentioned team if unclaimed by anyone ranked higher, otherwise an unused team.",
   music_on: "Music on",
   music_off: "Music off",
   music_unavailable: "No music",
@@ -46,7 +46,8 @@ const COPY = {
   loading: "Loading telemetry",
 };
 
-// Team id from the report → livery colour (the teams' broadcast hues).
+// Team id from the report → livery colour (the teams' broadcast hues). Keep in sync with
+// `LIVERIES` in `src/wrapped/album/theme.rs`.
 const LIVERIES = {
   mclaren: "#ff8000",
   ferrari: "#e8002d",
@@ -113,7 +114,8 @@ const LAUNCH_LATE_MS = 500;
     const l = lum(hex);
     return (l + 0.05) / 0.05 > 1.05 / (l + 0.05) ? "#000" : "#fff";
   };
-  const livery = (team) => (team && Object.hasOwn(LIVERIES, team.id) ? LIVERIES[team.id] : NO_TEAM);
+  // A livery from the report: the team whose colours a member wears.
+  const livery = (worn) => (worn && Object.hasOwn(LIVERIES, worn.id) ? LIVERIES[worn.id] : NO_TEAM);
   // Card colours on a livery: text tokens are solid ink; rules and bars may be translucent.
   const tone = (color) => {
     const ink = inkOn(color);
@@ -220,7 +222,7 @@ const LAUNCH_LATE_MS = 500;
 
     const members = arr(report.members);
     const memberById = new Map(members.map((m) => [m.user_id, m]));
-    const memberLivery = (id) => livery(memberById.get(id)?.team);
+    const memberLivery = (id) => livery(memberById.get(id)?.livery);
     const done = arr(report.rounds).filter((r) => r.completed);
     const roundByNo = new Map(arr(report.rounds).map((r) => [r.round, r]));
 
@@ -277,7 +279,7 @@ const LAUNCH_LATE_MS = 500;
       season: int(report.season),
       members,
       memberLivery,
-      myLivery: livery(me.team),
+      myLivery: livery(me.livery),
       done,
       roundByNo,
       standings,
@@ -521,7 +523,7 @@ const LAUNCH_LATE_MS = 500;
   function reservesBlock(ctx, limit) {
     if (!ctx.reserves.length) return "";
     const { shown, more } = capped(ctx.reserves, limit, (m) => m.user_id === ctx.me.user_id);
-    return `<h3>Reserve drivers</h3>${kv(shown.map(([m]) => [`${tick(livery(m.team))}${esc(m.name)}`, `${fmt(m.messages)} msgs`]))}${moreLine(more)}`;
+    return `<h3>Reserve drivers</h3>${kv(shown.map(([m]) => [`${tick(livery(m.livery))}${esc(m.name)}`, `${fmt(m.messages)} msgs`]))}${moreLine(more)}`;
   }
 
   function byMember(ctx, limit) {
@@ -530,7 +532,7 @@ const LAUNCH_LATE_MS = 500;
       .sort((a, b) => int(b.links) - int(a.links));
     const { shown, more } = capped(members, limit, (m) => m.user_id === ctx.me.user_id);
     const rows = shown.map(([m]) => [
-      `${tick(livery(m.team))}${m.user_id === ctx.me.user_id ? `<span class="you">${esc(m.name)}</span>` : esc(m.name)}`,
+      `${tick(livery(m.livery))}${m.user_id === ctx.me.user_id ? `<span class="you">${esc(m.name)}</span>` : esc(m.name)}`,
       fmt(m.links),
     ]);
     if (!rows.length) return "";
@@ -668,7 +670,7 @@ const LAUNCH_LATE_MS = 500;
       <p class="xl" style="${fit(name.toUpperCase(), 140)}">${esc(name.toUpperCase())}</p>
       <p class="xl" style="font-size:28px">${num(total)} MESSAGES</p>
       ${kv([
-        me.team ? ["Livery", esc(me.team.name)] : null,
+        me.livery ? ["Livery", esc(me.livery.name)] : null,
         ["Rounds attended", attendance],
         myChampLine(ctx) ? ["Chat championship", myChampLine(ctx)] : null,
         pos ? ["Weekend wins", fmt(pos.wins)] : null,
@@ -758,13 +760,13 @@ const LAUNCH_LATE_MS = 500;
       const rows = driverRows(ctx);
       add(
         "supplier",
-        me.team ? ctx.myLivery : null,
+        me.livery ? ctx.myLivery : null,
         me.driver
           ? `${hd("Your driver", COPY.driver_quip)}${driverHead(ctx)}${rows.length ? kv(rows) : ""}`
           : `${hd("Your driver")}<p class="big">${esc(COPY.driver_none)}</p>${rows.length ? kv(rows) : ""}`,
       );
     } else {
-      const team = me.team ? ["Livery", `${tick(ctx.myLivery)}${esc(me.team.name)}`] : null;
+      const team = me.livery ? ["Livery", `${tick(ctx.myLivery)}${esc(me.livery.name)}`] : null;
       add(
         "personal",
         null,
@@ -848,7 +850,7 @@ const LAUNCH_LATE_MS = 500;
     const name = String(me.name ?? "").toUpperCase();
     const pos = ctx.myStanding >= 0 ? ctx.standings[ctx.myStanding] : null;
     const figures = [
-      me.team ? ["Livery", esc(me.team.name)] : null,
+      me.livery ? ["Livery", esc(me.livery.name)] : null,
       ["Messages", num(me.messages)],
       ["Rounds", `${num(me.attendance?.weekends)}/${fmt(me.attendance?.rounds)}`],
       pos ? ["Position", `P${ctx.myStanding + 1}`] : null,
@@ -956,7 +958,7 @@ const LAUNCH_LATE_MS = 500;
           `<h2>${esc(COPY.reserve_title)}</h2><p class="xl" style="${fit(`${fmt(me.messages)} MSGS`, 48)}">${num(me.messages)}<small> MSGS</small></p>${kv(
             [
               ["Rounds attended", `${fmt(me.attendance?.weekends)}/${fmt(me.attendance?.rounds)}`],
-              me.team ? ["Livery", `${tick(ctx.myLivery)}${esc(me.team.name)}`] : null,
+              me.livery ? ["Livery", `${tick(ctx.myLivery)}${esc(me.livery.name)}`] : null,
             ],
           )}`,
         ),

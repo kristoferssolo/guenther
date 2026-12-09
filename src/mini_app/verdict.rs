@@ -198,6 +198,7 @@ mod tests {
             },
             driver: None,
             team: None,
+            livery: None,
             seat,
         }
     }

@@ -192,6 +192,7 @@ mod tests {
                 messages: 187,
             }),
             team: None,
+            livery: None,
             seat,
         }
     }

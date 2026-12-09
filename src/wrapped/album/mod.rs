@@ -96,8 +96,9 @@ mod tests {
         album::theme::{CARBON, Color, NO_TEAM},
         report::{
             Attendance, Championship, ChampionshipEntry, DriverStats, Finisher, GroupReport,
-            KindCounts, LinkEconomy, Mention, PartsSupplier, PlatformCount, PredictionResult,
-            ReplyPartner, RoundCount, RoundResult, RoundSummary, Teammate, TopFile,
+            KindCounts, LinkEconomy, Livery, Mention, PartsSupplier, PlatformCount,
+            PredictionResult, ReplyPartner, RoundCount, RoundResult, RoundSummary, Teammate,
+            TopFile,
         },
     };
     use chrono::DateTime;
@@ -251,13 +252,17 @@ mod tests {
                 name: "Fernando Alonso".to_owned(),
                 messages: 187,
             }),
+            livery: team.as_ref().map(|team| Livery {
+                id: team.id.clone(),
+                name: team.name.clone(),
+            }),
             team,
             seat,
         }
     }
 
     /// A season of three completed rounds and one to come, with Edgars and
-    /// Mārcis on `team`.
+    /// Mārcis on `team`, which is also their livery.
     fn report(team: Option<Mention>) -> WrappedReport {
         let race = || Seat::Race(Box::new(stats()));
         WrappedReport {
@@ -360,7 +365,7 @@ mod tests {
     }
 
     #[test]
-    fn full_album_without_a_team_is_grey_with_white_ink() {
+    fn full_album_without_a_livery_is_grey_with_white_ink() {
         let report = report(None);
         let album = assert_ok!(render(&report, find(&report, EDGARS)));
 
@@ -372,7 +377,7 @@ mod tests {
 
     #[rstest]
     #[case::ferrari(Some(team("ferrari", "Ferrari", 4)), FERRARI)]
-    #[case::no_team(None, NO_TEAM)]
+    #[case::no_livery(None, NO_TEAM)]
     fn reserves_get_a_one_slide_summary(#[case] team: Option<Mention>, #[case] livery: Color) {
         let report = report(team);
         let album = assert_ok!(render(&report, find(&report, MARCIS)));
