@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            DELETE FROM\n                wrapped_verdicts\n            WHERE\n                chat_id = ?\n                AND user_id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "da6615fae6b1b393796f8f8d277db039473583928fe7a3582dfca1c8a388c72f"
+}

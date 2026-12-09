@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            INSERT INTO\n                wrapped_verdicts (chat_id, season, user_id, verdict, created_at)\n            SELECT\n                ?1,\n                ?2,\n                ?3,\n                ?4,\n                ?5\n            WHERE\n                NOT EXISTS (\n                    SELECT\n                        1\n                    FROM\n                        chat_message_optouts AS o\n                    WHERE\n                        o.chat_id = ?1\n                        AND o.user_id = ?3\n                        AND (\n                            o.recorded_since IS NULL\n                            OR o.recorded_since >= ?6\n                        )\n                ) ON CONFLICT (chat_id, season, user_id) DO\n            UPDATE\n            SET\n                verdict = wrapped_verdicts.verdict\n            RETURNING\n                verdict\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "verdict",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "wrapped_verdicts",
+            "name": "verdict"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f44e30125188d104e21bd10964356e3e2627b4b2f0ee8250f18463a69a6e5db0"
+}

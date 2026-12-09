@@ -38,7 +38,7 @@ use tracing::{Instrument, Span, debug, error, error_span, info, warn};
 use guenther::telegram_file::TelegramFiles;
 #[cfg(feature = "llm-captions")]
 use guenther::{
-    handler::ReplyResponder, llm::Captioner, prompt_store::PromptStore,
+    handler::ReplyResponder, llm::Captioner, mini_app::Verdicts, prompt_store::PromptStore,
     reply_threads::ReplyThreads, web_page::PageFetcher,
 };
 #[cfg(feature = "llm-captions")]
@@ -123,8 +123,6 @@ async fn main() -> color_eyre::Result<()> {
     let wrapped = Wrapped::new(pool.clone(), config.time_zone.clone())?;
     info!("Database ready");
 
-    let mini_app = MiniApp::new(bot.token(), wrapped.clone(), f1.clone());
-    start_mini_app(config.http_addr, mini_app).await?;
     let finale_post = FinalePost::new(pool.clone(), &bot_name, &config.mini_app_short_name)
         .wrap_err("Failed to build the Wrapped Mini App link")?;
     finale_post.start(&bot, &f1, &wrapped);
@@ -137,13 +135,14 @@ async fn main() -> color_eyre::Result<()> {
         comments.clone(),
     )?;
     #[cfg(feature = "llm-captions")]
-    let (handlers, replies) =
+    let (handlers, replies, verdicts) =
         enable_llm(handlers, &config, &comments, &telegram_files, &pool, &me)?;
-    let enabled_platforms = handlers
-        .enabled_platforms()
-        .map(|platform| platform.to_string())
-        .collect::<Vec<_>>();
-    info!(?enabled_platforms, "Platform handlers configured");
+    log_enabled_platforms(&handlers);
+
+    let mini_app = MiniApp::new(bot.token(), wrapped.clone(), f1.clone());
+    #[cfg(feature = "llm-captions")]
+    let mini_app = mini_app.with_verdicts(verdicts);
+    start_mini_app(config.http_addr, mini_app).await?;
 
     let status = Arc::new(BotStatus::new(handlers.clone(), media_cache.clone()));
 
@@ -185,6 +184,14 @@ async fn main() -> color_eyre::Result<()> {
     Ok(())
 }
 
+fn log_enabled_platforms(handlers: &MediaHandlers) {
+    let enabled_platforms = handlers
+        .enabled_platforms()
+        .map(|platform| platform.to_string())
+        .collect::<Vec<_>>();
+    info!(?enabled_platforms, "Platform handlers configured");
+}
+
 /// Bind the Mini App server to `addr` and serve `mini_app` in the background.
 async fn start_mini_app(addr: SocketAddr, mini_app: MiniApp) -> color_eyre::Result<()> {
     let listener = TcpListener::bind(addr)
@@ -209,8 +216,8 @@ fn schema() -> UpdateHandler<color_eyre::Report> {
     schema.branch(Update::filter_inline_query().endpoint(inline_query_handler))
 }
 
-/// Attach LLM captions to `handlers` and build in-character replies when
-/// `OpenRouter` is configured.
+/// Attach LLM captions to `handlers` and build in-character replies and
+/// Wrapped verdicts when `OpenRouter` is configured.
 #[cfg(feature = "llm-captions")]
 fn enable_llm(
     handlers: MediaHandlers,
@@ -219,16 +226,16 @@ fn enable_llm(
     files: &TelegramFiles,
     pool: &SqlitePool,
     me: &Me,
-) -> color_eyre::Result<(MediaHandlers, Option<ReplyResponder>)> {
+) -> color_eyre::Result<(MediaHandlers, Option<ReplyResponder>, Option<Verdicts>)> {
     let Some(openrouter) = &config.openrouter else {
-        info!("LLM captions and replies disabled; OpenRouter is not configured");
-        return Ok((handlers, None));
+        info!("LLM captions, replies, and verdicts disabled; OpenRouter is not configured");
+        return Ok((handlers, None, None));
     };
     info!(
         model = %openrouter.model,
         video_input = openrouter.video_input,
         reply_cooldown = ?openrouter.reply_cooldown,
-        "LLM captions and replies enabled"
+        "LLM captions, replies, and verdicts enabled"
     );
     // `CHAT_ID` is the owner's private chat when it is a user id.
     let owner = config.chat_id.map(ChatId).and_then(ChatId::as_user);
@@ -248,9 +255,11 @@ fn enable_llm(
         me.username().into(),
         openrouter.reply_cooldown,
     );
+    let verdicts = Verdicts::new(pool.clone(), captioner.clone());
     Ok((
         handlers.with_captioner(captioner, files.clone()),
         Some(replies),
+        Some(verdicts),
     ))
 }
 

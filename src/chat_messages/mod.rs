@@ -226,11 +226,11 @@ impl ChatMessages {
         Ok(updated.rows_affected() > 0)
     }
 
-    /// Stop recording `user_id` in `chat_id`, delete their stored messages
-    /// and reactions there, and drop their id from replies to them, for the
-    /// opt-out command `command_message_id`. A command no newer than the
-    /// latest applied one changes nothing, so redelivered updates cannot undo
-    /// a newer choice.
+    /// Stop recording `user_id` in `chat_id`, delete their stored messages,
+    /// reactions, and Wrapped verdicts there, and drop their id from replies
+    /// to them, for the opt-out command `command_message_id`. A command no
+    /// newer than the latest applied one changes nothing, so redelivered
+    /// updates cannot undo a newer choice.
     ///
     /// # Errors
     ///
@@ -306,6 +306,19 @@ impl ChatMessages {
             r#"
             DELETE FROM
                 message_reactions
+            WHERE
+                chat_id = ?
+                AND user_id = ?
+            "#,
+            chat_id.0,
+            user_id,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query!(
+            r#"
+            DELETE FROM
+                wrapped_verdicts
             WHERE
                 chat_id = ?
                 AND user_id = ?

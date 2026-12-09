@@ -8,6 +8,7 @@ mod error;
 mod media;
 mod openrouter;
 mod prompt;
+mod verdict;
 
 pub use crate::llm::{
     error::{LlmError, Result},
@@ -25,10 +26,12 @@ use crate::{
             PromptContext, ReplyContext, STYLE_EXAMPLE_COUNT, caption_system_prompt,
             reply_system_prompt, sanitize_caption,
         },
+        verdict::{VerdictContext, contains_figures, verdict_system_prompt},
     },
     prompt_store::PromptStore,
     utils::MediaKind,
     web_page::WebPage,
+    wrapped::PersonReport,
 };
 use std::{sync::Arc, time::Duration};
 use teloxide::types::UserId;
@@ -210,6 +213,30 @@ impl Captioner {
         };
         let system = reply_system_prompt(&self.prompts.active_set().await?);
         self.complete(&system, context.render(), visuals).await
+    }
+
+    /// Ask the model for Guenther's verdict on `person`'s `season`, from
+    /// their stats alone.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the prompts cannot be loaded, the request fails,
+    /// or the verdict is not usable, such as when it states a figure.
+    pub async fn verdict(&self, season: u32, person: &PersonReport) -> Result<String> {
+        let style_examples = self.comments.sample(STYLE_EXAMPLE_COUNT);
+        let user = u64::try_from(person.user_id).ok().map(UserId);
+        let context = VerdictContext {
+            season,
+            person,
+            member_is_owner: self.is_owner(user),
+            style_examples: &style_examples,
+        };
+        let system = verdict_system_prompt(&self.prompts.active_set().await?);
+        let verdict = self.complete(&system, context.render(), Vec::new()).await?;
+        if contains_figures(&verdict) {
+            return Err(LlmError::UnusableVerdict(verdict));
+        }
+        Ok(verdict)
     }
 
     async fn complete(

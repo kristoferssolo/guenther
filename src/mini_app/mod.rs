@@ -3,6 +3,11 @@
 
 mod api;
 mod init_data;
+#[cfg(feature = "llm-captions")]
+mod verdict;
+
+#[cfg(feature = "llm-captions")]
+pub use crate::mini_app::verdict::Verdicts;
 
 use crate::{f1::F1, mini_app::init_data::InitDataVerifier, wrapped::Wrapped};
 use axum::{
@@ -68,6 +73,9 @@ pub struct MiniApp {
     wrapped: Wrapped,
     f1: F1,
     verifier: Arc<InitDataVerifier>,
+    /// Guenther's verdicts; `None` when `OpenRouter` is not configured.
+    #[cfg(feature = "llm-captions")]
+    verdicts: Option<Verdicts>,
 }
 
 impl MiniApp {
@@ -78,7 +86,17 @@ impl MiniApp {
             wrapped,
             f1,
             verifier: Arc::new(InitDataVerifier::new(bot_token)),
+            #[cfg(feature = "llm-captions")]
+            verdicts: None,
         }
+    }
+
+    /// Add Guenther's verdict from `verdicts` to each caller's Wrapped;
+    /// `None` leaves it out.
+    #[cfg(feature = "llm-captions")]
+    #[must_use]
+    pub fn with_verdicts(self, verdicts: Option<Verdicts>) -> Self {
+        Self { verdicts, ..self }
     }
 
     /// The app's routes; any other path is a 404.

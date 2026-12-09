@@ -32,7 +32,7 @@ pub fn reply_system_prompt(prompts: &PromptSet) -> String {
     )
 }
 
-fn system_prompt(task: &str, persona: &str, rules: &str, guard: &str) -> String {
+pub(super) fn system_prompt(task: &str, persona: &str, rules: &str, guard: &str) -> String {
     format!("{task} {persona}\n\nRules:\n{rules}\n{guard}")
 }
 
@@ -228,11 +228,11 @@ fn push_linked_page(text: &mut String, linked: &LinkedPage) {
 
 /// Collapse whitespace so chat text cannot start a line of its own, such as a
 /// fake `- Guenther:` entry in the conversation.
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn push_style_examples(text: &mut String, examples: &[&str]) {
+pub(super) fn push_style_examples(text: &mut String, examples: &[&str]) {
     if examples.is_empty() {
         return;
     }
