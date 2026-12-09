@@ -458,6 +458,34 @@ mod tests {
     }
 
     #[test]
+    fn pit_wall_counts_stickers_and_gifs_without_a_favourite() {
+        let report = report(None);
+        let pit_wall = |stats: &DriverStats| {
+            let slides = slides::full_album(&report, find(&report, EDGARS), stats);
+            assert_some!(slides.into_iter().nth(2)).texts
+        };
+        let mut stats = DriverStats {
+            top_sticker: None,
+            top_gif: None,
+            ..stats()
+        };
+        stats.kinds.gifs = 1;
+
+        let texts = pit_wall(&stats);
+        assert!(texts.iter().any(|text| text == "198 STICKERS"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "1 GIF"), "{texts:?}");
+        assert!(!texts.iter().any(|text| text.starts_with("No stickers")));
+
+        stats.kinds.stickers = 0;
+        stats.kinds.gifs = 0;
+        let texts = pit_wall(&stats);
+        assert!(
+            texts.iter().any(|text| text.starts_with("No stickers")),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
     fn cover_is_a_jpeg_of_the_first_slide() {
         let report = report(Some(team("mclaren", "McLaren", 141)));
         let jpeg = assert_ok!(render_cover_jpeg(&report, find(&report, EDGARS)));

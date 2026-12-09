@@ -592,21 +592,27 @@ const CARBON = "#15151e";
     const sticker = seat?.top_sticker;
     const gif = seat?.top_gif;
     const reacted = seat?.most_reacted;
-    if (!sticker && !gif && !reacted) return null;
+    // Without a favourite, such as when none reached the minimum uses, the counts still show.
+    const stickers = int(seat?.kinds?.stickers);
+    const gifs = int(seat?.kinds?.gifs);
+    if (!sticker && !gif && !stickers && !gifs && !reacted) return null;
     const rows = [];
     const media = (file, label) =>
       file.file_id || file.stored ? ` data-media="${esc(file.id)}" data-label="${esc(label)}"` : "";
+    const sent = (label, count) =>
+      `<div class="sq">${label}</div><div><p class="xl" style="font-size:40px">${fmt(count)}</p><p class="dim">sent</p></div>`;
     if (sticker) {
       const face = sticker.sticker_emoji
         ? `<div class="sq emoji"${media(sticker, sticker.sticker_emoji)}>${esc(sticker.sticker_emoji)}</div>`
         : `<div class="sq"${media(sticker, "Sticker")}>Sticker</div>`;
       const set = sticker.sticker_set_name ? `<p class="dim">${esc(sticker.sticker_set_name)}</p>` : "";
       rows.push(`${face}<div><p class="xl" style="font-size:40px">×${fmt(sticker.uses)}</p>${set}</div>`);
-    }
+    } else if (stickers) rows.push(sent(stickers === 1 ? "Sticker" : "Stickers", stickers));
     if (gif)
       rows.push(
         `<div class="sq"${media(gif, "GIF")}>GIF</div><div><p class="xl" style="font-size:40px">×${fmt(gif.uses)}</p></div>`,
       );
+    else if (gifs) rows.push(sent(gifs === 1 ? "GIF" : "GIFs", gifs));
     const grid = rows.length ? `<div class="pw">${rows.join("")}</div>` : "";
     const most = reacted ? `<div>${kv([["Most reacted", plural(int(reacted.reactions), "reaction")]])}</div>` : "";
     return grid + most;
