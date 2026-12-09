@@ -24,8 +24,8 @@ const COPY = {
   reserve_title: "Reserve Driver",
   reserve_quip: "Barely warmed the tyres this year, so speak up next season.",
   verdict_title: "Guenther's verdict",
-  finale_title: "Chequered Flag",
-  finale_quip: "Pack the garage and try to be foking faster next season.",
+  finale_title: "Season scorecard",
+  finale_quip: "Your season readout is filed, so let me lock the foking garage.",
   finale_sheet_link: "Open timing sheet",
   finale_restart: "Replay from start",
   finale_share: "Share your cover to a chat",
@@ -318,6 +318,13 @@ const LAUNCH_LATE_MS = 500;
   // Font size that fits `text` on one line in the container (Noto Sans Mono advance is 0.6em).
   const fit = (text, max) =>
     `font-size:min(${max}px,calc(100cqi / ${(Math.max(1, Array.from(text).length) * 0.6).toFixed(2)}))`;
+  // Each word reveals in turn.
+  const words = (text) =>
+    String(text)
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((w, i) => `<span class="w" style="--i:${i}">${esc(w)}</span>`)
+      .join(" ");
   const hd = (title, line) =>
     `<div class="hd"><h2>${title}</h2>${line ? `<p class="quip">${esc(line)}</p>` : ""}</div>`;
   const barRows = (rows, max, lab) =>
@@ -608,6 +615,10 @@ const LAUNCH_LATE_MS = 500;
     };
   }
 
+  // Lets mountMedia swap the box for the favourite's file when the server can fetch it.
+  const mediaAttrs = (file, label) =>
+    file.file_id || file.stored ? ` data-media="${esc(file.id)}" data-label="${esc(label)}"` : "";
+
   function pitWall(ctx) {
     const seat = ctx.race;
     const sticker = seat?.top_sticker;
@@ -618,25 +629,77 @@ const LAUNCH_LATE_MS = 500;
     const gifs = int(seat?.kinds?.gifs);
     if (!sticker && !gif && !stickers && !gifs && !reacted) return null;
     const rows = [];
-    const media = (file, label) =>
-      file.file_id || file.stored ? ` data-media="${esc(file.id)}" data-label="${esc(label)}"` : "";
     const sent = (label, count) =>
       `<div class="sq">${label}</div><div><p class="xl" style="font-size:40px">${fmt(count)}</p><p class="dim">sent</p></div>`;
     if (sticker) {
       const face = sticker.sticker_emoji
-        ? `<div class="sq emoji"${media(sticker, sticker.sticker_emoji)}>${esc(sticker.sticker_emoji)}</div>`
-        : `<div class="sq"${media(sticker, "Sticker")}>Sticker</div>`;
+        ? `<div class="sq emoji"${mediaAttrs(sticker, sticker.sticker_emoji)}>${esc(sticker.sticker_emoji)}</div>`
+        : `<div class="sq"${mediaAttrs(sticker, "Sticker")}>Sticker</div>`;
       const set = sticker.sticker_set_name ? `<p class="dim">${esc(sticker.sticker_set_name)}</p>` : "";
       rows.push(`${face}<div><p class="xl" style="font-size:40px">×${fmt(sticker.uses)}</p>${set}</div>`);
     } else if (stickers) rows.push(sent(stickers === 1 ? "Sticker" : "Stickers", stickers));
     if (gif)
       rows.push(
-        `<div class="sq"${media(gif, "GIF")}>GIF</div><div><p class="xl" style="font-size:40px">×${fmt(gif.uses)}</p></div>`,
+        `<div class="sq"${mediaAttrs(gif, "GIF")}>GIF</div><div><p class="xl" style="font-size:40px">×${fmt(gif.uses)}</p></div>`,
       );
     else if (gifs) rows.push(sent(gifs === 1 ? "GIF" : "GIFs", gifs));
     const grid = rows.length ? `<div class="pw">${rows.map((row) => `<div>${row}</div>`).join("")}</div>` : "";
     const most = reacted ? `<div>${kv([["Most reacted", plural(int(reacted.reactions), "reaction")]])}</div>` : "";
     return grid + most;
+  }
+
+  // The finale's Pit wall row: each favourite small with its uses, else how many of that kind were sent.
+  function pitWallFavs(seat) {
+    const fav = (file, label, emoji) =>
+      `<span class="fav"><span class="sq${emoji ? " emoji" : ""}"${mediaAttrs(file, label)}>${esc(emoji || label)}</span>×${fmt(file.uses)}</span>`;
+    const sent = (count, one, many) =>
+      count ? `<span class="fav">${fmt(count)} ${count === 1 ? one : many}</span>` : "";
+    const sticker = seat.top_sticker;
+    const gif = seat.top_gif;
+    return (
+      (sticker
+        ? fav(sticker, "Sticker", sticker.sticker_emoji)
+        : sent(int(seat.kinds?.stickers), "sticker", "stickers")) +
+      (gif ? fav(gif, "GIF", null) : sent(int(seat.kinds?.gifs), "GIF", "GIFs"))
+    );
+  }
+
+  function finale(ctx) {
+    const { me, race } = ctx;
+    const pos = ctx.myStanding >= 0 ? ctx.standings[ctx.myStanding] : null;
+    const place = pos ? `P${ctx.myStanding + 1}` : "";
+    const field = ` OF ${ctx.standings.length}`;
+    // The small part is 0.45em, so it counts for less of the line's width.
+    const placeWidth = ((place.length + field.length * 0.45) * 0.6).toFixed(2);
+    const figures = [
+      pos ? ["Points", num(pos.points)] : null,
+      pos ? ["Weekend wins", num(pos.wins)] : null,
+      ["Messages", num(me.messages)],
+      ["Rounds attended", `${num(me.attendance?.weekends)}<small>/${fmt(me.attendance?.rounds)}</small>`],
+    ].filter(Boolean);
+    const gp = race?.grand_prix;
+    const mate = teammate(ctx);
+    const favs = race ? pitWallFavs(race) : "";
+    const highlights = [
+      race && me.driver ? ["Driver", `${esc(me.driver.id)}, ${fmt(me.driver.messages)}`] : null,
+      gp ? ["Grand Prix", `${esc(short(gp.name))}, ${fmt(gp.messages)} msgs`] : null,
+      mate ? ["Teammate", esc(mate.partner.name)] : null,
+      favs ? ["Pit wall", favs] : null,
+    ].filter(Boolean);
+    return `<section class="vd"><p>${words(COPY.finale_title)}</p></section>
+      <p class="quip">${esc(COPY.finale_quip)}</p>
+      ${pos ? `<p class="xl" style="font-size:min(112px,10dvh,calc(100cqi / ${placeWidth}))">${place}<small>${field}</small></p>` : ""}
+      <div class="fx">${figures.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("")}</div>
+      ${highlights.length ? kv(highlights) : ""}`;
+  }
+
+  function finaleActions() {
+    const acts = [
+      ["sheet", COPY.finale_sheet_link],
+      ["top", COPY.finale_restart],
+      canShare() ? ["share", COPY.finale_share] : null,
+    ].filter(Boolean);
+    return `<p class="acts">${acts.map(([act, label]) => `<a href="#" class="act" data-act="${act}">${esc(label)}</a>`).join("")}</p>`;
   }
 
   function driverRows(ctx) {
@@ -662,7 +725,8 @@ const LAUNCH_LATE_MS = 500;
   function storySlides(ctx) {
     const { me, race } = ctx;
     const slides = [];
-    const add = (group, color, html, extra = "") => slides.push({ group, color, html, extra });
+    // `foot` sits below the scrolling body, so it stays on screen.
+    const add = (group, color, html, extra = "", foot = "") => slides.push({ group, color, html, extra, foot });
     const total = int(me.messages);
     const attendance = `${fmt(me.attendance?.weekends)}/${fmt(me.attendance?.rounds)}`;
     const name = String(me.name ?? "");
@@ -822,29 +886,11 @@ const LAUNCH_LATE_MS = 500;
       );
     }
 
-    // Each word reveals in turn.
-    const words = (text) =>
-      String(text)
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((w, i) => `<span class="w" style="--i:${i}">${esc(w)}</span>`)
-        .join(" ");
     // Written by the LLM from the caller's stats; shown as text only, never parsed for numbers.
     const verdict = String(ctx.report.verdict ?? "").trim();
     if (verdict)
       add("finale", null, `${hd(esc(COPY.verdict_title))}<section class="vd"><p>${words(verdict)}</p></section>`);
-
-    const summary = myChampLine(ctx) ? `${myChampLine(ctx)}, ${fmt(total)} msgs` : `${fmt(total)} msgs`;
-    add(
-      "finale",
-      ctx.myLivery,
-      `<section class="vd"><p>${words(COPY.finale_title)}</p></section>
-      <p class="quip">${esc(COPY.finale_quip)}</p>
-      <div class="push">${kv([[esc(name), summary]])}</div>
-      <p><a href="#" class="act" data-act="sheet">${esc(COPY.finale_sheet_link)}</a><br><a href="#" class="act" data-act="top">${esc(COPY.finale_restart)}</a>${
-        canShare() ? `<br><a href="#" class="act" data-act="share">${esc(COPY.finale_share)}</a>` : ""
-      }</p>`,
-    );
+    add("finale", ctx.myLivery, finale(ctx), " finale", finaleActions());
     return slides;
   }
 
@@ -1098,7 +1144,7 @@ const LAUNCH_LATE_MS = 500;
         <div class="deck" tabindex="0" aria-label="Wrapped cards, swipe up for next">${slides
           .map(
             (sl, i) =>
-              `<section class="s anim${sl.color ? " tone" : ""}${sl.extra}" data-group="${sl.group}" style="${sl.color ? tone(sl.color) : ""}">${mast(i)}<div class="body rvc">${sl.html}</div></section>`,
+              `<section class="s anim${sl.color ? " tone" : ""}${sl.extra}" data-group="${sl.group}" style="${sl.color ? tone(sl.color) : ""}">${mast(i)}<div class="body rvc">${sl.html}</div>${sl.foot}</section>`,
           )
           .join("")}</div>
       </div>

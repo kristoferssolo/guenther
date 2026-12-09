@@ -454,6 +454,90 @@ h3 {
   text-underline-offset: 3px;
   font-weight: 700;
 }
+/* Finale scorecard: four season figures in a ruled 2x2 grid. */
+.fx {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--rule);
+}
+.fx div {
+  padding: min(8px, 1dvh) 0 min(10px, 1.2dvh);
+  border-bottom: 1px solid var(--rule);
+}
+.fx div:nth-child(odd) {
+  padding-right: 12px;
+  border-right: 1px solid var(--rule);
+}
+.fx div:nth-child(even) {
+  padding-left: 12px;
+}
+.fx div > span {
+  display: block;
+  font-size: 12px;
+}
+.fx b {
+  display: block;
+  font-size: min(40px, 9cqi, 5dvh);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  white-space: nowrap;
+}
+.fx small {
+  font-size: 0.5em;
+  letter-spacing: 0;
+}
+/* Labels are short, so a long value such as a teammate's name truncates instead. */
+.finale .kv {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+.finale .kv dd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fav {
+  --media-h: min(44px, 6dvh);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: middle;
+}
+.fav + .fav {
+  margin-left: 14px;
+}
+.fav .sq {
+  height: var(--media-h);
+  aspect-ratio: auto;
+  padding: 0 6px;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--ink);
+  font-size: 11px;
+}
+.fav .sq.emoji {
+  width: var(--media-h);
+  padding: 0;
+  font-size: calc(var(--media-h) * 0.7);
+}
+.fav .sq.shown {
+  width: auto;
+  padding: 0;
+  box-shadow: none;
+  aspect-ratio: var(--ar, 1);
+  max-width: min(calc(var(--media-h) * var(--ar, 1)), 24cqi);
+}
+/* Outside the scrolling body, so the actions stay on screen on short phones. */
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 20px;
+  margin: -10px 0;
+}
+@media (max-height: 760px) {
+  .finale .vd p {
+    font-size: 22px;
+  }
+}
 /* Lit by the lights-out start; each light switches on and stays still until lights out. */
 .gantry i.on {
   background: #ff2a2a;
