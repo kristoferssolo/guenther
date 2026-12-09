@@ -110,6 +110,31 @@ impl VerdictStore {
         .await?;
         Ok(stored)
     }
+
+    /// Delete the verdicts on `chat_id`'s `season`, so each is written again
+    /// from the current stats on its next request; how many were deleted.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the query fails.
+    pub async fn delete_season(&self, chat_id: i64, season: u32) -> Result<u64> {
+        let season = i64::from(season);
+        let deleted = sqlx::query!(
+            r#"
+            DELETE FROM
+                wrapped_verdicts
+            WHERE
+                chat_id = ?
+                AND season = ?
+            "#,
+            chat_id,
+            season,
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok(deleted)
+    }
 }
 
 #[cfg(test)]
@@ -140,6 +165,33 @@ mod tests {
         assert_some_eq!(first, "Box. Now.");
         assert_some_eq!(second, "Box. Now.");
         assert_some_eq!(assert_ok!(store.get(KEY).await), "Box. Now.");
+    }
+
+    #[tokio::test]
+    async fn deleting_a_season_keeps_other_chats_and_seasons() {
+        let store = VerdictStore::new(pool().await);
+        let other_chat = VerdictKey {
+            chat_id: -200,
+            ..KEY
+        };
+        let other_season = VerdictKey {
+            season: 2025,
+            ..KEY
+        };
+        for key in [KEY, other_chat, other_season] {
+            assert_ok!(store.insert(key, "Box. Now.", Utc::now(), Utc::now()).await);
+        }
+
+        assert_eq!(
+            assert_ok!(store.delete_season(KEY.chat_id, KEY.season).await),
+            1
+        );
+
+        assert_none!(assert_ok!(store.get(KEY).await));
+        assert_some!(assert_ok!(store.get(other_chat).await));
+        assert_some!(assert_ok!(store.get(other_season).await));
+        let rewritten = store.insert(KEY, "Fok off.", Utc::now(), Utc::now()).await;
+        assert_some_eq!(assert_ok!(rewritten), "Fok off.");
     }
 
     #[tokio::test]

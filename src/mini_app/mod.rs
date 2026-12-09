@@ -9,15 +9,14 @@ mod share;
 #[cfg(feature = "llm-captions")]
 mod verdict;
 
+pub use crate::mini_app::media::MediaFiles;
 #[cfg(feature = "llm-captions")]
 pub use crate::mini_app::verdict::Verdicts;
 
 use crate::{
     chat_messages::StoredMedia,
     f1::F1,
-    mini_app::{
-        init_data::InitDataVerifier, media::MediaFiles, music::MusicPreviews, share::CoverSigner,
-    },
+    mini_app::{init_data::InitDataVerifier, music::MusicPreviews, share::CoverSigner},
     telegram_file::TelegramFiles,
     wrapped::Wrapped,
 };
@@ -146,6 +145,11 @@ impl MiniApp {
     #[must_use]
     pub fn with_verdicts(self, verdicts: Option<Verdicts>) -> Self {
         Self { verdicts, ..self }
+    }
+
+    /// The stickers and GIFs the app serves; clones share one cache
+    pub const fn media(&self) -> &MediaFiles {
+        &self.media
     }
 
     /// The app's routes; any other path is a 404.

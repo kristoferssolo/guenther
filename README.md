@@ -438,6 +438,14 @@ The reply reports how many rows were deleted, one per cached media item.
 - `/wrapped post`: send the season finale post with the **Open Wrapped**
   button to the admin chat, for trying the button before the finale. It is
   not recorded, so the group still gets its own post after the finale
+- `/wrapped post group`: send the same season finale post to the chat that
+  `/wrapped preview` shows. Every use sends a new message. It is not recorded,
+  so it does not stop or replace the automatic post after the finale
+- `/wrapped refresh [season]`: delete stored "Guenther's verdict" texts for
+  the busiest chat in the season, which defaults to the current year, and
+  clear the Mini App's entire in-memory sticker and GIF cache. The Wrapped
+  report is already computed on every open. The next open writes a new verdict
+  only if the `llm-captions` feature is enabled and OpenRouter is configured
 
 With the `llm-captions` feature and `OpenRouter` configured, `/prompt` edits
 Guenther's system prompts without a deploy. Each prompt is built from three

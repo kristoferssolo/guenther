@@ -13,12 +13,12 @@ use guenther::{
     handler::{HandlerError, MediaFitter, MediaHandlers, MediaLink, UploadLimits},
     inline::answer_inline_query,
     media_posts::MediaPosts,
-    mini_app::{self, MiniApp},
+    mini_app::{self, MediaFiles, MiniApp},
     status::BotStatus,
     telemetry::{ErrorChain, setup_logger},
     utils::{NO_LINK_PREVIEW, text_or_caption},
     voice_lines::VoiceLines,
-    wrapped::{FinalePost, Wrapped},
+    wrapped::{FinalePost, VerdictStore, Wrapped},
 };
 use std::{net::SocketAddr, sync::Arc, time::Instant};
 use teloxide::{
@@ -55,6 +55,8 @@ struct AppState {
     chat_messages: ChatMessages,
     wrapped: Wrapped,
     finale_post: FinalePost,
+    wrapped_verdicts: VerdictStore,
+    wrapped_media: MediaFiles,
     #[cfg(feature = "bingo")]
     telegram_files: TelegramFiles,
     /// In-character replies; `None` when `OpenRouter` is not configured.
@@ -69,19 +71,7 @@ async fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
     setup_logger();
 
-    let comments = Arc::new(
-        Comments::load_from_file("comments.txt")
-            .await
-            .unwrap_or_else(|err| {
-                warn!(
-                    error = %ErrorChain(&err),
-                    path = "comments.txt",
-                    "Failed to load comments; using fallback comments"
-                );
-                Comments::default()
-            }),
-    );
-
+    let comments = load_comments().await;
     let config = Config::from_env();
     let telegram_files = TelegramFiles::from_config(&config.telegram);
     let voice_lines = VoiceLines::from_env();
@@ -138,7 +128,9 @@ async fn main() -> color_eyre::Result<()> {
     )?;
     #[cfg(feature = "llm-captions")]
     let mini_app = mini_app.with_verdicts(verdicts);
+    let wrapped_media = mini_app.media().clone();
     start_mini_app(config.http_addr, mini_app).await?;
+    let wrapped_verdicts = VerdictStore::new(pool.clone());
 
     let status = Arc::new(BotStatus::new(handlers.clone(), media_cache.clone()));
 
@@ -155,6 +147,8 @@ async fn main() -> color_eyre::Result<()> {
         chat_messages,
         wrapped,
         finale_post,
+        wrapped_verdicts,
+        wrapped_media,
         #[cfg(feature = "bingo")]
         telegram_files,
         #[cfg(feature = "llm-captions")]
@@ -178,6 +172,22 @@ async fn main() -> color_eyre::Result<()> {
     info!("Bot stopped");
 
     Ok(())
+}
+
+/// The comments in `comments.txt`, or the fallback comments when it cannot
+/// be read.
+async fn load_comments() -> Arc<Comments> {
+    let comments = Comments::load_from_file("comments.txt")
+        .await
+        .unwrap_or_else(|err| {
+            warn!(
+                error = %ErrorChain(&err),
+                path = "comments.txt",
+                "Failed to load comments; using fallback comments"
+            );
+            Comments::default()
+        });
+    Arc::new(comments)
 }
 
 fn log_enabled_platforms(handlers: &MediaHandlers) {
@@ -315,6 +325,8 @@ async fn message_handler(
                     chat_messages: &state.chat_messages,
                     wrapped: &state.wrapped,
                     finale_post: &state.finale_post,
+                    wrapped_verdicts: &state.wrapped_verdicts,
+                    wrapped_media: &state.wrapped_media,
                     admin: AdminContext {
                         chat_id: state.admin_chat_id,
                         handlers: &handlers,
@@ -549,6 +561,12 @@ mod tests {
         let bingo_store = BingoStore::new(pool.clone());
         let chat_messages = ChatMessages::new(pool.clone());
         let finale_post = assert_ok!(FinalePost::new(pool.clone(), "guenther_bot", "wrapped"));
+        let wrapped_verdicts = VerdictStore::new(pool.clone());
+        let wrapped_media = MediaFiles::new(
+            Bot::new("1:token"),
+            TelegramFiles::default(),
+            StoredMedia::new(guenther::chat_messages::DEFAULT_STORED_MEDIA_DIR),
+        );
         let wrapped = assert_ok!(Wrapped::new(pool, jiff::tz::TimeZone::UTC));
         let downloader = assert_ok!(Downloader::new(CobaltConfig::default()));
         let handlers = assert_ok!(MediaHandlers::new(
@@ -571,6 +589,8 @@ mod tests {
             chat_messages,
             wrapped,
             finale_post,
+            wrapped_verdicts,
+            wrapped_media,
             #[cfg(feature = "bingo")]
             telegram_files: TelegramFiles::default(),
             #[cfg(feature = "llm-captions")]
