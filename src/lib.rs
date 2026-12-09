@@ -14,6 +14,7 @@ pub mod inline;
 #[cfg(feature = "llm-captions")]
 pub mod llm;
 pub mod media_posts;
+pub mod mini_app;
 #[cfg(feature = "llm-captions")]
 pub mod prompt_store;
 pub mod purge;

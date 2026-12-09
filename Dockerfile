@@ -43,4 +43,5 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 WORKDIR /app
 COPY --from=builder-rs /app/guenther /usr/local/bin/guenther
 USER guenther
+EXPOSE 8080
 CMD ["/usr/local/bin/guenther"]
