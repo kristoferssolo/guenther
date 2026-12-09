@@ -176,12 +176,33 @@ const CARBON = "#15151e";
     const finishersByRound = new Map(arr(champ.results).map((r) => [r.round, arr(r.finishers)]));
     const finisher = (round, id) => finishersByRound.get(round)?.find((f) => f.user_id === id) ?? null;
 
-    // Championship position after each round: rank by cumulative points, ties keep standings order.
+    // Championship position after each round, ranked like the server's final standings
+    // (`src/wrapped/stats.rs`) but only on results so far: points, then countback on
+    // weekend positions (best first; more finishes wins a tie), then name, then user id.
+    const countback = (left, right) => {
+      for (let i = 0; i < Math.min(left.length, right.length); i++) {
+        if (left[i] !== right[i]) return left[i] - right[i];
+      }
+      return right.length - left.length;
+    };
+    const byText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
+    const finishes = standings.map(() => []);
     const positions = standings.map(() => []);
-    champRounds.forEach((_, i) => {
+    champRounds.forEach((round, i) => {
+      standings.forEach((s, k) => {
+        const result = finisher(round, s.user_id);
+        if (result) finishes[k].push(int(result.position));
+      });
+      const sorted = finishes.map((list) => [...list].sort((a, b) => a - b));
       standings
         .map((_, k) => k)
-        .sort((a, b) => int(standings[b].progression?.[i]) - int(standings[a].progression?.[i]))
+        .sort(
+          (a, b) =>
+            int(standings[b].progression?.[i]) - int(standings[a].progression?.[i]) ||
+            countback(sorted[a], sorted[b]) ||
+            byText(String(standings[a].name), String(standings[b].name)) ||
+            int(standings[a].user_id) - int(standings[b].user_id),
+        )
         .forEach((k, p) => {
           positions[k][i] = p + 1;
         });
