@@ -74,6 +74,8 @@ const RACE_SOUNDS = { rev: "/wrapped/grid-rev.mp3", launch: "/wrapped/lights-out
 const RACE_VOLUME = 0.5;
 // The music comes back up this long after the launch starts.
 const LAUNCH_DUCK_MS = 1500;
+// A launch sound not playing this long after lights out is dropped.
+const LAUNCH_LATE_MS = 500;
 
 (() => {
   const tg = window.Telegram?.WebApp ?? null;
@@ -1345,12 +1347,14 @@ const LAUNCH_DUCK_MS = 1500;
           stop();
           return;
         }
+        const late = setTimeout(stop, LAUNCH_LATE_MS);
         void play("launch")
           .then((source) => {
             if (!source) {
               stop();
               return;
             }
+            clearTimeout(late);
             source.onended = stop;
             setTimeout(() => {
               if (!stopped) music("duck", false);
