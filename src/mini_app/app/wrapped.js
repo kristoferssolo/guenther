@@ -404,7 +404,6 @@ const CARBON = "#15151e";
     video.currentTime = 0;
     video.play()?.catch(() => lastFrame(video));
   };
-  const playMedia = (root) => root.querySelectorAll("video.media").forEach(playOnce);
   // Runs fn once, when el is first at least half on screen; hidden elements, such as the closed sheet, are not
   const whenSeen = (el, fn) => {
     if (!window.IntersectionObserver) {
@@ -1069,7 +1068,6 @@ const CARBON = "#15151e";
         if (j === idx && !el.classList.contains("in")) {
           el.classList.add("in");
           countUp(el);
-          playMedia(el);
         } else if (Math.abs(j - idx) > 1) el.classList.remove("in");
       });
       if (!inSheet) music("setGroup", slides[idx].group);
@@ -1169,7 +1167,6 @@ const CARBON = "#15151e";
               if (!entry.isIntersecting) return;
               entry.target.classList.add("in");
               countUp(entry.target);
-              playMedia(entry.target);
               io.unobserve(entry.target);
             }),
           { threshold: 0.15 },
