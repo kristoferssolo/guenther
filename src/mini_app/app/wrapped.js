@@ -372,6 +372,83 @@ const CARBON = "#15151e";
     });
   };
 
+  // One request per file, shared by the story and the sheet; resolves to null on any failure.
+  const mediaFiles = new Map();
+  const mediaFile = (id, season) => {
+    if (!mediaFiles.has(id)) {
+      const initData = tg?.initData ?? "";
+      const request = initData
+        ? fetch(`/api/wrapped/media/${encodeURIComponent(id)}?season=${season}`, {
+            headers: { Authorization: `tma ${initData}` },
+          })
+            .then((response) => (response.ok ? response.blob() : null))
+            .then(
+              (blob) => (blob ? { url: URL.createObjectURL(blob), video: blob.type.startsWith("video/") } : null),
+              () => null,
+            )
+        : Promise.resolve(null);
+      mediaFiles.set(id, request);
+    }
+    return mediaFiles.get(id);
+  };
+
+  const lastFrame = (video) => {
+    if (Number.isFinite(video.duration)) video.currentTime = video.duration;
+  };
+  // Plays once and stops on the last frame; under reduced motion shows only the last frame.
+  const playOnce = (video) => {
+    if (reduced()) {
+      lastFrame(video);
+      return;
+    }
+    video.currentTime = 0;
+    video.play()?.catch(() => lastFrame(video));
+  };
+  const playMedia = (root) => root.querySelectorAll("video.media").forEach(playOnce);
+  // Runs fn once, when el is first at least half on screen; hidden elements, such as the closed sheet, are not
+  const whenSeen = (el, fn) => {
+    if (!window.IntersectionObserver) {
+      fn();
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.intersectionRatio >= 0.5)) return;
+        io.disconnect();
+        fn();
+      },
+      { threshold: 0.5 },
+    );
+    io.observe(el);
+  };
+
+  // Replaces each [data-media] emoji or label with its file once the file can be shown; otherwise the emoji stays.
+  function mountMedia(root, season) {
+    root.querySelectorAll("[data-media]").forEach(async (box) => {
+      const file = await mediaFile(box.dataset.media, season);
+      if (!file) return;
+      const el = document.createElement(file.video ? "video" : "img");
+      el.className = "media";
+      const show = () => {
+        box.replaceChildren(el);
+        if (!file.video) return;
+        if (reduced()) lastFrame(el);
+        else whenSeen(box, () => playOnce(el));
+      };
+      if (file.video) {
+        el.muted = true;
+        el.playsInline = true;
+        el.preload = "auto";
+        el.setAttribute("aria-label", box.dataset.label);
+        el.addEventListener("loadeddata", show, { once: true });
+      } else {
+        el.alt = box.dataset.label;
+        el.addEventListener("load", show, { once: true });
+      }
+      el.src = file.url;
+    });
+  }
+
   // ---- Blocks shared by the story and the sheet ----
 
   function myChampLine(ctx) {
@@ -492,15 +569,19 @@ const CARBON = "#15151e";
     const reacted = seat?.most_reacted;
     if (!sticker && !gif && !reacted) return null;
     const rows = [];
+    const media = (file, label) =>
+      file.file_id ? ` data-media="${esc(file.file_unique_id)}" data-label="${esc(label)}"` : "";
     if (sticker) {
       const face = sticker.sticker_emoji
-        ? `<div class="sq emoji">${esc(sticker.sticker_emoji)}</div>`
-        : `<div class="sq">Sticker</div>`;
+        ? `<div class="sq emoji"${media(sticker, sticker.sticker_emoji)}>${esc(sticker.sticker_emoji)}</div>`
+        : `<div class="sq"${media(sticker, "Sticker")}>Sticker</div>`;
       const set = sticker.sticker_set_name ? `<p class="dim">${esc(sticker.sticker_set_name)}</p>` : "";
       rows.push(`${face}<div><p class="xl" style="font-size:40px">×${fmt(sticker.uses)}</p>${set}</div>`);
     }
     if (gif)
-      rows.push(`<div class="sq">GIF</div><div><p class="xl" style="font-size:40px">×${fmt(gif.uses)}</p></div>`);
+      rows.push(
+        `<div class="sq"${media(gif, "GIF")}>GIF</div><div><p class="xl" style="font-size:40px">×${fmt(gif.uses)}</p></div>`,
+      );
     const grid = rows.length ? `<div class="pw">${rows.join("")}</div>` : "";
     const most = reacted ? `<div>${kv([["Most reacted", plural(int(reacted.reactions), "reaction")]])}</div>` : "";
     return grid + most;
@@ -988,6 +1069,7 @@ const CARBON = "#15151e";
         if (j === idx && !el.classList.contains("in")) {
           el.classList.add("in");
           countUp(el);
+          playMedia(el);
         } else if (Math.abs(j - idx) > 1) el.classList.remove("in");
       });
       if (!inSheet) music("setGroup", slides[idx].group);
@@ -1087,6 +1169,7 @@ const CARBON = "#15151e";
               if (!entry.isIntersecting) return;
               entry.target.classList.add("in");
               countUp(entry.target);
+              playMedia(entry.target);
               io.unobserve(entry.target);
             }),
           { threshold: 0.15 },
@@ -1094,6 +1177,7 @@ const CARBON = "#15151e";
       : null;
     sheet.querySelectorAll(".anim").forEach((el) => (io ? io.observe(el) : el.classList.add("in")));
 
+    mountMedia(app, ctx.season);
     mountMusicToggle();
     deck.focus({ preventScroll: true });
     paint();
