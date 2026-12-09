@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            INSERT INTO\n                wrapped_posts (chat_id, season)\n            VALUES\n                (?1, ?2) ON CONFLICT DO NOTHING\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2f0be4248264a028a3a391329c8e0f6f0b4b5d58210fccc18b17e3e1d1a7e8ed"
+}

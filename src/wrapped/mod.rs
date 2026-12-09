@@ -2,6 +2,7 @@
 //! from `chat_messages`, race predictions, and the season's schedule.
 
 mod aliases;
+mod finale;
 mod links;
 mod preview;
 mod report;
@@ -11,6 +12,7 @@ mod store;
 
 pub use crate::wrapped::{
     aliases::AliasError,
+    finale::{FinalePost, FinalePostError},
     report::{
         Attendance, Championship, ChampionshipEntry, DriverStats, Finisher, GroupReport,
         KindCounts, LinkEconomy, LoudestMinute, Mention, PartsSupplier, PersonReport,

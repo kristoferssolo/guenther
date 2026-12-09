@@ -14,7 +14,7 @@ use crate::{
     status::BotStatus,
     telemetry::ErrorChain,
     utils::{NO_LINK_PREVIEW, split_first_word, split_message},
-    wrapped::Wrapped,
+    wrapped::{FinalePost, Wrapped},
 };
 #[cfg(feature = "llm-captions")]
 use crate::{handler::ReplyResponder, prompt_store::answer_prompt};
@@ -129,6 +129,7 @@ pub struct CommandContext<'a> {
     pub media_posts: &'a MediaPosts,
     pub chat_messages: &'a ChatMessages,
     pub wrapped: &'a Wrapped,
+    pub finale_post: &'a FinalePost,
     pub admin: AdminContext<'a>,
     /// In-character replies; `None` when `OpenRouter` is not configured.
     #[cfg(feature = "llm-captions")]
@@ -180,6 +181,7 @@ pub async fn answer(
         media_posts,
         chat_messages: _,
         wrapped: _,
+        finale_post: _,
         admin,
         #[cfg(feature = "llm-captions")]
         replies,
@@ -395,8 +397,8 @@ async fn send_link_stats(
         .await
 }
 
-/// Answer `/wrapped optout|optin`, or `/wrapped preview [season]`, which
-/// only works in the admin chat.
+/// Answer `/wrapped optout|optin`, or `/wrapped preview [season]` and
+/// `/wrapped post`, which only work in the admin chat.
 async fn answer_wrapped(
     bot: &Bot,
     message: &Message,
@@ -404,14 +406,22 @@ async fn answer_wrapped(
     input: &str,
 ) -> ResponseResult<()> {
     let (argument, season) = split_first_word(input);
-    if !argument.eq_ignore_ascii_case("preview") {
+    let is_preview = argument.eq_ignore_ascii_case("preview");
+    let is_post = argument.eq_ignore_ascii_case("post");
+    if !is_preview && !is_post {
         send_wrapped_setting(bot, message, context.chat_messages, input).await?;
         return Ok(());
     }
     let chat_id = message.chat.id;
     if !is_admin_chat(chat_id, context.admin.chat_id) {
-        debug!("Ignoring /wrapped preview outside the admin chat");
+        debug!(
+            argument,
+            "Ignoring an admin /wrapped command outside the admin chat"
+        );
         return Ok(());
+    }
+    if is_post {
+        return send_wrapped_post(bot, chat_id, context).await;
     }
     let preview = wrapped_preview(context.f1, context.wrapped, season, Utc::now()).await;
     for chunk in split_message(&preview) {
@@ -419,6 +429,27 @@ async fn answer_wrapped(
             .link_preview_options(NO_LINK_PREVIEW)
             .await?;
     }
+    Ok(())
+}
+
+/// Answer `/wrapped post` with the season finale post for the current season,
+/// for trying the button before the finale. It is not recorded, so the group
+/// still gets its own post after the finale.
+async fn send_wrapped_post(
+    bot: &Bot,
+    chat_id: ChatId,
+    context: CommandContext<'_>,
+) -> ResponseResult<()> {
+    let year = match context.wrapped.current_year(Utc::now()) {
+        Ok(year) => year,
+        Err(err) => {
+            warn!(error = %ErrorChain(&err), "Failed to get the current Wrapped season");
+            bot.send_message(chat_id, format!("Failed to get the current season: {err}"))
+                .await?;
+            return Ok(());
+        }
+    };
+    context.finale_post.send(bot, chat_id, year).await?;
     Ok(())
 }
 

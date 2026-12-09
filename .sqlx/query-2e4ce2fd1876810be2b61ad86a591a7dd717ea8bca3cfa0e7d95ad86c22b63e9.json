@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                EXISTS (\n                    SELECT\n                        1\n                    FROM\n                        wrapped_posts\n                    WHERE\n                        chat_id = ?1\n                        AND season = ?2\n                ) AS \"posted!: bool\"\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "posted!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2e4ce2fd1876810be2b61ad86a591a7dd717ea8bca3cfa0e7d95ad86c22b63e9"
+}

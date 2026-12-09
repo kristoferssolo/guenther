@@ -25,6 +25,10 @@ pub use crate::config::telegram::TelegramConfig;
 const DEFAULT_HTTP_ADDR: SocketAddr =
     SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 8080));
 
+/// The Mini App short name set in `BotFather` unless `MINI_APP_SHORT_NAME`
+/// says otherwise.
+const DEFAULT_MINI_APP_SHORT_NAME: &str = "wrapped";
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub chat_id: Option<i64>,
@@ -33,6 +37,9 @@ pub struct Config {
     pub time_zone: TimeZone,
     /// The Mini App server's address, from `HTTP_ADDR`.
     pub http_addr: SocketAddr,
+    /// The Wrapped Mini App's `BotFather` short name, from
+    /// `MINI_APP_SHORT_NAME`; `wrapped` by default.
+    pub mini_app_short_name: String,
     pub cobalt: CobaltConfig,
     pub platforms: PlatformConfig,
     pub f1: F1Config,
@@ -57,6 +64,8 @@ impl Config {
                 .unwrap_or_else(|| crate::db::DEFAULT_DATABASE_URL.to_owned()),
             time_zone: time_zone_from_env(),
             http_addr: http_addr_from_env(),
+            mini_app_short_name: get_string_from_env("MINI_APP_SHORT_NAME")
+                .unwrap_or_else(|| DEFAULT_MINI_APP_SHORT_NAME.to_owned()),
             cobalt: CobaltConfig::from_env(),
             platforms: PlatformConfig::from_env(),
             f1: F1Config::from_env(),

@@ -21,6 +21,7 @@ fn with_clean_config_env<T>(f: impl FnOnce() -> T) -> T {
             ("F1_UTC_OFFSET", None),
             ("TIME_ZONE", None),
             ("HTTP_ADDR", None),
+            ("MINI_APP_SHORT_NAME", None),
             ("DATABASE_URL", None),
             ("OPENROUTER_API_KEY", None),
             ("OPENROUTER_MODEL", None),
@@ -120,6 +121,15 @@ fn time_zone(#[case] raw: Option<&str>, #[case] expected: &str) {
 fn http_addr(#[case] raw: Option<&str>, #[case] expected: &str) {
     let http_addr = config_with(&[("HTTP_ADDR", raw)]).http_addr;
     assert_eq!(http_addr.to_string(), expected);
+}
+
+#[rstest]
+#[case::set(Some(" season_wrapped "), "season_wrapped")]
+#[case::blank(Some(" "), "wrapped")]
+#[case::missing(None, "wrapped")]
+fn mini_app_short_name(#[case] raw: Option<&str>, #[case] expected: &str) {
+    let config = config_with(&[("MINI_APP_SHORT_NAME", raw)]);
+    assert_eq!(config.mini_app_short_name, expected);
 }
 
 #[rstest]
