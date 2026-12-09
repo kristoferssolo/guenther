@@ -100,6 +100,9 @@ window.Music = (() => {
   const onUpdate = (event) => {
     const data = event?.data;
     if (!data || data.isPaused !== false) return;
+    // Right after a track switch the previous track may still report; it doesn't
+    // confirm that the new one plays.
+    if (data.playingURI && data.playingURI !== loadedUri) return;
     if (state !== "on") {
       controller.pause();
       return;
@@ -183,8 +186,10 @@ window.Music = (() => {
       if (!Object.hasOwn(MUSIC_TRACKS, id) || id === group) return;
       group = id;
       if (!ready || state === "unavailable") return;
-      syncUri();
-      if (state === "on") controller.play();
+      // A switch can be blocked like the first play (a swipe is no user gesture),
+      // so it goes through the same confirmation and fallback.
+      if (state === "on") attempt();
+      else syncUri();
     }),
   };
 })();
