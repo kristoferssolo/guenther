@@ -827,7 +827,7 @@ const AUDIO_STALL_MS = 250;
 
       const rows = driverRows(ctx);
       add(
-        "supplier",
+        music("driverGroup", me.driver?.id) ?? "supplier",
         me.livery ? ctx.myLivery : null,
         me.driver
           ? `${hd("Your driver", COPY.driver_quip)}${driverHead(ctx)}${rows.length ? kv(rows) : ""}`
