@@ -47,7 +47,12 @@ async fn respond(
     let user = authenticate(app, headers, now)?;
     let year = season_year(app, query, now)?;
     let report = busiest_chat_report(app, year, now).await?;
-    let body = WrappedResponse::new(&report, user.id).ok_or(ApiError::NotAMember)?;
+    #[cfg_attr(not(feature = "llm-captions"), allow(unused_mut))]
+    let mut body = WrappedResponse::new(&report, user.id).ok_or(ApiError::NotAMember)?;
+    #[cfg(feature = "llm-captions")]
+    if let Some(verdicts) = &app.verdicts {
+        body.verdict = verdicts.verdict(&report, body.me).await;
+    }
     Ok(Json(body).into_response())
 }
 
@@ -163,6 +168,9 @@ struct WrappedResponse<'a> {
     completed_rounds: u32,
     rounds: &'a [RoundSummary],
     me: &'a PersonReport,
+    /// Guenther's verdict on the caller's season, never a source of numbers;
+    /// `None` without one.
+    verdict: Option<String>,
     /// Most messages first.
     members: Vec<MemberSummary<'a>>,
     group: &'a GroupReport,
@@ -184,6 +192,7 @@ impl<'a> WrappedResponse<'a> {
             completed_rounds: report.completed_rounds,
             rounds: &report.rounds,
             me,
+            verdict: None,
             members: report.people.iter().map(MemberSummary::from).collect(),
             group: &report.group,
         })
@@ -306,6 +315,7 @@ mod tests {
         let body: Value = assert_ok!(serde_json::to_value(&response));
 
         assert_eq!(body.pointer("/me/name"), Some(&json!("Bob")));
+        assert_eq!(body.get("verdict"), Some(&Value::Null));
         assert_eq!(
             body.pointer("/me/seat"),
             Some(&json!({ "kind": "reserve" }))

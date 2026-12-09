@@ -20,6 +20,9 @@ pub enum LlmError {
     #[error("Model output is not a usable caption: {0}")]
     UnusableCaption(String),
 
+    #[error("Model verdict states a figure: {0}")]
+    UnusableVerdict(String),
+
     #[error("I/O error while preparing media: {0}")]
     Io(#[from] io::Error),
 

@@ -9,6 +9,7 @@ mod report;
 mod season;
 mod stats;
 mod store;
+mod verdict;
 
 pub use crate::wrapped::{
     aliases::AliasError,
@@ -21,6 +22,7 @@ pub use crate::wrapped::{
     },
     season::{Season, Weekend},
     stats::Thresholds,
+    verdict::{VerdictKey, VerdictStore},
 };
 
 use crate::{

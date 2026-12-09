@@ -23,6 +23,7 @@ const COPY = {
   link_economy_quip: "The chat imports internet drama faster than we import spare parts.",
   reserve_title: "Reserve Driver",
   reserve_quip: "Barely warmed the tyres this year, so speak up next season.",
+  verdict_title: "Guenther's verdict",
   finale_title: "Chequered Flag",
   finale_quip: "Pack the garage and try to be foking faster next season.",
   finale_sheet_link: "Open timing sheet",
@@ -688,15 +689,23 @@ const CARBON = "#15151e";
       );
     }
 
-    const words = String(COPY.finale_title)
-      .split(" ")
-      .map((w, i) => `<span class="w" style="--i:${i}">${esc(w)}</span>`)
-      .join(" ");
+    // Each word reveals in turn.
+    const words = (text) =>
+      String(text)
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((w, i) => `<span class="w" style="--i:${i}">${esc(w)}</span>`)
+        .join(" ");
+    // Written by the LLM from the caller's stats; shown as text only, never parsed for numbers.
+    const verdict = String(ctx.report.verdict ?? "").trim();
+    if (verdict)
+      add("finale", null, `${hd(esc(COPY.verdict_title))}<section class="vd"><p>${words(verdict)}</p></section>`);
+
     const summary = myChampLine(ctx) ? `${myChampLine(ctx)}, ${fmt(total)} msgs` : `${fmt(total)} msgs`;
     add(
       "finale",
       ctx.myLivery,
-      `<section class="vd"><p>${words}</p></section>
+      `<section class="vd"><p>${words(COPY.finale_title)}</p></section>
       <p class="quip">${esc(COPY.finale_quip)}</p>
       <div class="push">${kv([[esc(name), summary]])}</div>
       <p><a href="#" class="act" data-act="sheet">${esc(COPY.finale_sheet_link)}</a><br><a href="#" class="act" data-act="top">${esc(COPY.finale_restart)}</a></p>`,

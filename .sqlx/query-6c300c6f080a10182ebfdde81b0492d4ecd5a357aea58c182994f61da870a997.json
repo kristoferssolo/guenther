@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                verdict\n            FROM\n                wrapped_verdicts\n            WHERE\n                chat_id = ?\n                AND season = ?\n                AND user_id = ?\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "verdict",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "wrapped_verdicts",
+            "name": "verdict"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6c300c6f080a10182ebfdde81b0492d4ecd5a357aea58c182994f61da870a997"
+}
