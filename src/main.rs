@@ -18,7 +18,7 @@ use guenther::{
     telemetry::{ErrorChain, setup_logger},
     utils::{NO_LINK_PREVIEW, text_or_caption},
     voice_lines::VoiceLines,
-    wrapped::Wrapped,
+    wrapped::{FinalePost, Wrapped},
 };
 use std::{net::SocketAddr, sync::Arc, time::Instant};
 use teloxide::{
@@ -59,6 +59,7 @@ struct AppState {
     media_posts: MediaPosts,
     chat_messages: ChatMessages,
     wrapped: Wrapped,
+    finale_post: FinalePost,
     #[cfg(feature = "bingo")]
     telegram_files: TelegramFiles,
     /// In-character replies; `None` when `OpenRouter` is not configured.
@@ -124,6 +125,9 @@ async fn main() -> color_eyre::Result<()> {
 
     let mini_app = MiniApp::new(bot.token(), wrapped.clone(), f1.clone());
     start_mini_app(config.http_addr, mini_app).await?;
+    let finale_post = FinalePost::new(pool.clone(), &bot_name, &config.mini_app_short_name)
+        .wrap_err("Failed to build the Wrapped Mini App link")?;
+    finale_post.start(&bot, &f1, &wrapped);
 
     let downloader = Downloader::new(config.cobalt.clone())?;
     let handlers = MediaHandlers::new(
@@ -155,6 +159,7 @@ async fn main() -> color_eyre::Result<()> {
         media_posts,
         chat_messages,
         wrapped,
+        finale_post,
         #[cfg(feature = "bingo")]
         telegram_files,
         #[cfg(feature = "llm-captions")]
@@ -304,6 +309,7 @@ async fn message_handler(
                     media_posts: &state.media_posts,
                     chat_messages: &state.chat_messages,
                     wrapped: &state.wrapped,
+                    finale_post: &state.finale_post,
                     admin: AdminContext {
                         chat_id: state.admin_chat_id,
                         handlers: &handlers,
@@ -537,6 +543,7 @@ mod tests {
         #[cfg(feature = "bingo")]
         let bingo_store = BingoStore::new(pool.clone());
         let chat_messages = ChatMessages::new(pool.clone());
+        let finale_post = assert_ok!(FinalePost::new(pool.clone(), "guenther_bot", "wrapped"));
         let wrapped = assert_ok!(Wrapped::new(pool, jiff::tz::TimeZone::UTC));
         let downloader = assert_ok!(Downloader::new(CobaltConfig::default()));
         let handlers = assert_ok!(MediaHandlers::new(
@@ -558,6 +565,7 @@ mod tests {
             media_posts,
             chat_messages,
             wrapped,
+            finale_post,
             #[cfg(feature = "bingo")]
             telegram_files: TelegramFiles::default(),
             #[cfg(feature = "llm-captions")]

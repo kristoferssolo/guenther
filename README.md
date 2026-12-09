@@ -59,6 +59,7 @@ Optional:
 - `F1_UTC_OFFSET`: offset for F1 schedule output, for example `+3` or `+03:00`
 - `TIME_ZONE`: the chats' IANA time zone, for example `Europe/Riga`; Wrapped race weekends run from Friday 00:00 to Monday 00:00 in it. Defaults to UTC
 - `HTTP_ADDR`: address of the [Wrapped Mini App](#wrapped-mini-app) server; defaults to `0.0.0.0:8080`
+- `MINI_APP_SHORT_NAME`: the Wrapped Mini App's short name in BotFather, used in the `t.me/<bot>/<short name>` link of the season finale post; defaults to `wrapped`
 - `DATABASE_URL`: SQLx SQLite URL; defaults to `sqlite://data/bingo.sqlite3`; also stores the media `file_id` cache and link stats
 - `VOICE_LINES_PATH`: override the path to `voice_lines.toml`
 - `FFMPEG_BIN`: override the `ffmpeg` executable
@@ -431,6 +432,9 @@ The reply reports how many rows were deleted, one per cached media item.
   fewer than 100 messages or 3 race weekends get the short Reserve Driver
   summary. Driver and team aliases for the "Your driver" stat live in
   `src/wrapped/aliases.toml`
+- `/wrapped post`: send the season finale post with the **Open Wrapped**
+  button to the admin chat, for trying the button before the finale. It is
+  not recorded, so the group still gets its own post after the finale
 
 With the `llm-captions` feature and `OpenRouter` configured, `/prompt` edits
 Guenther's system prompts without a deploy. Each prompt is built from three
@@ -618,7 +622,16 @@ Setup:
    routed to container port 8080 with HTTPS. Compose publishes no host port.
 2. In BotFather, run `/newapp`, choose the bot, and set the URL to
    `https://guenther.kristofers.xyz/wrapped` and the short name to `wrapped`.
-   The app then opens from `t.me/<bot>/wrapped`.
+   The app then opens from `t.me/<bot>/wrapped`. Set `MINI_APP_SHORT_NAME`
+   if you chose another short name.
+
+Once the last race weekend of the season ends, Guenther posts one message
+with an **Open Wrapped** button to the chat that `/wrapped preview` shows. The
+button is a URL button with the Mini App link, because `web_app` buttons do
+not work in groups, and each person sees their own Wrapped. The bot checks
+every hour and on start, so it still posts if it was down at the finale. Each
+chat gets the post once per season; the database records it, and a failed
+post is retried on the next check.
 
 ## Inline Voice Lines
 
