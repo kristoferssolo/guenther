@@ -4,6 +4,7 @@
 mod api;
 mod init_data;
 mod media;
+mod share;
 #[cfg(feature = "llm-captions")]
 mod verdict;
 
@@ -12,7 +13,7 @@ pub use crate::mini_app::verdict::Verdicts;
 
 use crate::{
     f1::F1,
-    mini_app::{init_data::InitDataVerifier, media::MediaFiles},
+    mini_app::{init_data::InitDataVerifier, media::MediaFiles, share::CoverSigner},
     telegram_file::TelegramFiles,
     wrapped::Wrapped,
 };
@@ -20,7 +21,7 @@ use axum::{
     Router,
     http::header::{CACHE_CONTROL, CONTENT_TYPE},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use std::{future, io, sync::Arc};
 use teloxide::Bot;
@@ -79,7 +80,9 @@ impl Asset {
 pub struct MiniApp {
     wrapped: Wrapped,
     f1: F1,
+    bot: Bot,
     verifier: Arc<InitDataVerifier>,
+    covers: Arc<CoverSigner>,
     /// Guenther's verdicts; `None` when `OpenRouter` is not configured.
     #[cfg(feature = "llm-captions")]
     verdicts: Option<Verdicts>,
@@ -94,7 +97,9 @@ impl MiniApp {
             wrapped,
             f1,
             verifier: Arc::new(InitDataVerifier::new(bot.token())),
-            media: MediaFiles::new(bot, files),
+            covers: Arc::new(CoverSigner::new(bot.token())),
+            media: MediaFiles::new(bot.clone(), files),
+            bot,
             #[cfg(feature = "llm-captions")]
             verdicts: None,
         }
@@ -117,6 +122,11 @@ impl MiniApp {
             })
             .route("/api/wrapped", get(api::wrapped))
             .route("/api/wrapped/media/{file_unique_id}", get(api::media))
+            .route("/api/wrapped/share", post(share::share))
+            .route(
+                "/api/wrapped/cover/{user_id}/{season}/{expires}/{signature}",
+                get(share::cover),
+            )
             .with_state(self)
     }
 }
@@ -134,7 +144,7 @@ pub async fn serve(listener: TcpListener, app: MiniApp) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::{config::F1Config, db};
-    use axum::http::StatusCode;
+    use axum::http::{Method, StatusCode};
     use claims::assert_ok;
     use jiff::tz::TimeZone;
     use rstest::rstest;
@@ -176,14 +186,15 @@ mod tests {
     }
 
     #[rstest]
-    #[case::report("/api/wrapped")]
-    #[case::media("/api/wrapped/media/laugh")]
+    #[case::report(Method::GET, "/api/wrapped")]
+    #[case::media(Method::GET, "/api/wrapped/media/laugh")]
+    #[case::share(Method::POST, "/api/wrapped/share")]
     #[tokio::test]
-    async fn api_rejects_unsigned_init_data(#[case] path: &str) {
+    async fn api_rejects_unsigned_init_data(#[case] method: Method, #[case] path: &str) {
         let addr = serve_app().await;
         let response = assert_ok!(
             reqwest::Client::new()
-                .get(format!("http://{addr}{path}"))
+                .request(method, format!("http://{addr}{path}"))
                 .header("Authorization", "tma auth_date=1&hash=00")
                 .send()
                 .await
@@ -200,5 +211,18 @@ mod tests {
             assert_ok!(response.text().await),
             r#"{"error":"unauthorized"}"#
         );
+    }
+
+    #[tokio::test]
+    async fn cover_rejects_a_forged_link() {
+        let addr = serve_app().await;
+        let forged = "0".repeat(64);
+        let response = assert_ok!(
+            reqwest::get(format!(
+                "http://{addr}/api/wrapped/cover/102/2026/99999999999/{forged}"
+            ))
+            .await
+        );
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 }

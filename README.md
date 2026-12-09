@@ -616,6 +616,13 @@ Guenther serves Wrapped as a Telegram Mini App from an HTTP server on
   must be signed with the bot token within the last 24 hours. Callers see
   their own full stats and only group-level facts about everyone else; people
   missing from the report get `403`
+- `POST /api/wrapped/share[?season=YYYY]`: with the same `Authorization`,
+  saves the caller's album cover as a prepared inline message and returns its
+  `id` for `Telegram.WebApp.shareMessage`. An inline message holds one photo,
+  so it shares the first slide; `/wrapped album` sends the whole album
+- `GET /api/wrapped/cover/{user_id}/{season}/{expires}/{signature}`: the cover
+  as a JPEG for Telegram to fetch, on the host the app was loaded from. The
+  link is signed with a key derived from the bot token and works for 24 hours
 
 Setup:
 
