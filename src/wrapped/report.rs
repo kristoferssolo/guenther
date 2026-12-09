@@ -56,10 +56,21 @@ pub struct PersonReport {
     pub attendance: Attendance,
     /// Most-mentioned driver.
     pub driver: Option<Mention>,
-    /// Most-mentioned team, counting mentions of its drivers. Delivery takes
-    /// the person's livery from it; `None` when they never mention one.
+    /// Most-mentioned team, counting mentions of its drivers; `None` when
+    /// they never mention one.
     pub team: Option<Mention>,
+    /// The team whose colours they wear, distinct from other members' while
+    /// teams last; `None` only without any teams.
+    pub livery: Option<Livery>,
     pub seat: Seat,
+}
+
+/// A team whose colours a person wears
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Livery {
+    /// Team id, such as `red_bull`
+    pub id: String,
+    pub name: String,
 }
 
 /// Race weekends with at least one message, out of the completed rounds.

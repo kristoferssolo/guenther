@@ -5,6 +5,7 @@ pub mod album;
 mod aliases;
 mod finale;
 mod links;
+mod livery;
 mod preview;
 mod report;
 mod season;
@@ -17,7 +18,7 @@ pub use crate::wrapped::{
     finale::{FinalePost, FinalePostError},
     report::{
         Attendance, Championship, ChampionshipEntry, DriverStats, Finisher, GroupReport,
-        KindCounts, LinkEconomy, LoudestMinute, Mention, PartsSupplier, PersonReport,
+        KindCounts, LinkEconomy, Livery, LoudestMinute, Mention, PartsSupplier, PersonReport,
         PlatformCount, PredictionResult, ReactedPost, ReplyPartner, ResharedLink, RoundCount,
         RoundResult, RoundSummary, Seat, Teammate, TopFile, WrappedReport,
     },

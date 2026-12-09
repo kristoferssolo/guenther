@@ -3,6 +3,7 @@ use crate::{
     f1::StandingRow,
     wrapped::{
         aliases::Aliases,
+        livery,
         report::{
             Attendance, Championship, ChampionshipEntry, DriverStats, Finisher, GroupReport,
             KindCounts, LinkEconomy, LoudestMinute, Mention, PartsSupplier, PersonReport,
@@ -242,7 +243,7 @@ impl<'a> Tally<'a> {
         let eligible = self.eligible(&people, &completed);
         let replied_by = self.replied_by();
         let link_tallies = self.link_tallies();
-        let reports = people
+        let mut reports: Vec<PersonReport> = people
             .iter()
             .map(|&(user_id, person)| {
                 let seat = if eligible.contains(&user_id) {
@@ -271,6 +272,7 @@ impl<'a> Tally<'a> {
                     attendance: attendance(person, &completed),
                     driver: self.top_driver(person),
                     team: self.top_team(person),
+                    livery: None,
                     seat,
                 }
             })
@@ -290,6 +292,11 @@ impl<'a> Tally<'a> {
             loudest_minute: self.loudest_minute(),
             links: link_tallies.economy,
         };
+        livery::assign(
+            &mut reports,
+            &group.championship.standings,
+            self.aliases.teams(),
+        );
         WrappedReport {
             chat_id,
             season: season.year,
@@ -1255,6 +1262,29 @@ mod tests {
         let carl = person(&report, CARL);
         assert_eq!(carl.seat, Seat::Reserve);
         assert_eq!(assert_some!(carl.team.clone()).id, "ferrari");
+        assert_eq!(assert_some!(carl.livery.clone()).id, "ferrari");
+    }
+
+    #[test]
+    fn the_championship_leader_keeps_a_shared_livery() {
+        let mut messages = regulars();
+        messages.extend([
+            // Alice wins both weekends; Bob mentions Ferrari more often
+            text(ALICE, "2026-03-06T10:01:00Z", "Ferrari"),
+            text(ALICE, "2026-03-13T10:02:00Z", "a"),
+            text(BOB, "2026-02-01T10:00:00Z", "Ferrari"),
+            text(BOB, "2026-02-01T10:00:01Z", "Ferrari"),
+            text(BOB, "2026-02-01T10:00:02Z", "Ferrari"),
+        ]);
+        let report = compute(messages, Vec::new(), &[]);
+
+        let leader = assert_some!(report.group.championship.standings.first());
+        assert_eq!(leader.user_id, ALICE);
+        let alice = person(&report, ALICE);
+        let bob = person(&report, BOB);
+        assert_eq!(assert_some!(bob.team.clone()).id, "ferrari");
+        assert_eq!(assert_some!(alice.livery.clone()).id, "ferrari");
+        assert_ne!(assert_some!(bob.livery.clone()).id, "ferrari");
     }
 
     #[test]
