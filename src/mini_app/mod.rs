@@ -65,14 +65,9 @@ const ASSETS: &[Asset] = &[
         body: include_bytes!("app/deezer.svg"),
     },
     Asset {
-        path: "/wrapped/grid-rev.mp3",
+        path: "/wrapped/start-lights.mp3",
         content_type: MP3,
-        body: include_bytes!("app/grid-rev.mp3"),
-    },
-    Asset {
-        path: "/wrapped/lights-out.mp3",
-        content_type: MP3,
-        body: include_bytes!("app/lights-out.mp3"),
+        body: include_bytes!("app/start-lights.mp3"),
     },
 ];
 
@@ -219,7 +214,7 @@ mod tests {
     #[case::app("/wrapped", StatusCode::OK, Some(HTML))]
     #[case::stylesheet("/wrapped/wrapped.css", StatusCode::OK, Some(CSS))]
     #[case::script("/wrapped/wrapped.js", StatusCode::OK, Some(JAVASCRIPT))]
-    #[case::sound("/wrapped/lights-out.mp3", StatusCode::OK, Some(MP3))]
+    #[case::sound("/wrapped/start-lights.mp3", StatusCode::OK, Some(MP3))]
     #[case::unknown("/wrapped/missing.js", StatusCode::NOT_FOUND, None)]
     #[tokio::test]
     async fn serves_the_static_app(
