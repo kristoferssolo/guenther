@@ -17,8 +17,9 @@ const MUSIC_TRACKS = {
   ],
   // Parts supplier, Your driver
   supplier: [
+    // Plays on its own, looping its preview. The preview covers about 0:48 to 1:18 of
+    // the song, before the chorus at 1:52, so it cannot start at the chorus.
     1030591232, // Sade, Smooth Operator
-    1030591242, // Sade, Your Love Is King
   ],
   // Chat Constructors' Championship, Messages per round, Link economy
   group: [
