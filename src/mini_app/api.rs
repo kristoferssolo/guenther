@@ -137,7 +137,7 @@ fn top_file_id<'a>(
 }
 
 /// The season's report and the caller it is for
-async fn caller_report(
+pub async fn caller_report(
     app: &MiniApp,
     headers: &HeaderMap,
     query: Option<&str>,
@@ -183,7 +183,7 @@ fn season_year(app: &MiniApp, query: Option<&str>, now: DateTime<Utc>) -> Result
     })
 }
 
-async fn busiest_chat_report(
+pub async fn busiest_chat_report(
     app: &MiniApp,
     year: u32,
     now: DateTime<Utc>,
@@ -208,7 +208,8 @@ async fn busiest_chat_report(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ApiError {
+pub enum ApiError {
+    BadRequest,
     BadSeason,
     Unauthorized,
     NotAMember,
@@ -223,7 +224,7 @@ enum ApiError {
 impl ApiError {
     const fn status(self) -> StatusCode {
         match self {
-            Self::BadSeason => StatusCode::BAD_REQUEST,
+            Self::BadRequest | Self::BadSeason => StatusCode::BAD_REQUEST,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::NotAMember => StatusCode::FORBIDDEN,
             Self::NoSeason | Self::NoMedia => StatusCode::NOT_FOUND,
@@ -234,6 +235,7 @@ impl ApiError {
 
     const fn code(self) -> &'static str {
         match self {
+            Self::BadRequest => "bad_request",
             Self::BadSeason => "bad_season",
             Self::Unauthorized => "unauthorized",
             Self::NotAMember => "not_a_member",

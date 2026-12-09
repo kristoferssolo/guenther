@@ -8,7 +8,7 @@ default-run = "guenther"
 
 [features]
 default = []
-bingo = ["dep:image", "dep:noto-sans-mono-bitmap"]
+bingo = []
 voice-line-capture = []
 llm-captions = ["dep:base64", "dep:encoding_rs", "dep:scraper"]
 
@@ -23,7 +23,7 @@ futures = "0.3"
 hex = "0.4"
 hmac = "0.13"
 infer = "0.22"
-image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # The runtime image has no system tz database, so bundle one as a fallback.
 jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 noto-sans-mono-bitmap = { version = "0.4", default-features = false, features = [
@@ -36,7 +36,7 @@ noto-sans-mono-bitmap = { version = "0.4", default-features = false, features = 
   "unicode-latin-1-supplement",
   "unicode-latin-extended-a",
   "unicode-specials",
-], optional = true }
+] }
 rand = "0.10"
 regex = "1.12"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }

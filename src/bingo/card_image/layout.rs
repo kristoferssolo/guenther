@@ -1,4 +1,7 @@
-use crate::bingo::model::{GRID_SIDE, Position};
+use crate::{
+    bingo::model::{GRID_SIDE, Position},
+    raster::Rect,
+};
 
 pub const IMAGE_WIDTH: u32 = 1_400;
 pub const IMAGE_HEIGHT: u32 = 2_000;
@@ -17,24 +20,7 @@ pub const CELL_PADDING: u32 = 18;
 pub const GRID_LINE_WIDTH: u32 = 4;
 pub const CIRCLE_DIAMETER: u32 = CELL_SIZE * 3 / 4;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Rect {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
 impl Rect {
-    pub const fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
-    }
-
     pub const fn inset(self, amount: u32) -> Self {
         let inset = amount.saturating_mul(2);
         Self {

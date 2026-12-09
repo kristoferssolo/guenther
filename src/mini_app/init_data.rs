@@ -146,7 +146,7 @@ impl Debug for InitDataVerifier {
 ///
 /// HMAC pads shorter keys with zeros (RFC 2104), so this equals
 /// `new_from_slice` without its error, which HMAC never returns.
-fn hmac_sha256(key: &[u8]) -> HmacSha256 {
+pub fn hmac_sha256(key: &[u8]) -> HmacSha256 {
     debug_assert!(key.len() <= 64, "HMAC-SHA256 key longer than a block");
     let mut padded = Key::<HmacSha256>::default();
     padded

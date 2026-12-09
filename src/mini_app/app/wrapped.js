@@ -28,6 +28,8 @@ const COPY = {
   finale_quip: "Pack the garage and try to be foking faster next season.",
   finale_sheet_link: "Open timing sheet",
   finale_restart: "Replay from start",
+  finale_share: "Share your cover to a chat",
+  share_failed: "The share stalled in the pit lane, so try again later.",
   sheet_title: "Season Classification",
   // Masthead link to the sheet; short so it fits beside the slide counter at 360px.
   sheet_button: "Timing sheet",
@@ -145,6 +147,30 @@ const CARBON = "#15151e";
       return { error: body?.error ?? "failed" };
     } catch {
       return { error: "failed" };
+    }
+  }
+
+  // shareMessage arrived in Bot API 8.0 and needs the signed initData.
+  function canShare() {
+    return Boolean(tg?.initData && attempt(() => tg.isVersionAtLeast("8.0")) && typeof tg.shareMessage === "function");
+  }
+
+  /** Prepare the album cover as an inline message and open Telegram's chat picker for it. */
+  async function shareCover(link, season) {
+    if (link.getAttribute("aria-disabled") === "true") return;
+    link.setAttribute("aria-disabled", "true");
+    try {
+      const response = await fetch(`/api/wrapped/share?season=${encodeURIComponent(season)}`, {
+        method: "POST",
+        headers: { Authorization: `tma ${tg.initData}` },
+      });
+      const body = response.ok ? await response.json() : null;
+      if (!body?.id) throw new Error("no prepared message");
+      tg.shareMessage(body.id);
+    } catch {
+      attempt(() => tg.showAlert(COPY.share_failed));
+    } finally {
+      link.removeAttribute("aria-disabled");
     }
   }
 
@@ -788,7 +814,9 @@ const CARBON = "#15151e";
       `<section class="vd"><p>${words(COPY.finale_title)}</p></section>
       <p class="quip">${esc(COPY.finale_quip)}</p>
       <div class="push">${kv([[esc(name), summary]])}</div>
-      <p><a href="#" class="act" data-act="sheet">${esc(COPY.finale_sheet_link)}</a><br><a href="#" class="act" data-act="top">${esc(COPY.finale_restart)}</a></p>`,
+      <p><a href="#" class="act" data-act="sheet">${esc(COPY.finale_sheet_link)}</a><br><a href="#" class="act" data-act="top">${esc(COPY.finale_restart)}</a>${
+        canShare() ? `<br><a href="#" class="act" data-act="share">${esc(COPY.finale_share)}</a>` : ""
+      }</p>`,
     );
     return slides;
   }
@@ -1122,6 +1150,7 @@ const CARBON = "#15151e";
       if (act) {
         e.preventDefault();
         if (act.dataset.act === "sheet") openSheet();
+        else if (act.dataset.act === "share") shareCover(act, ctx.season);
         else go(0);
         return;
       }

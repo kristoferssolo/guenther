@@ -18,6 +18,7 @@ pub mod mini_app;
 #[cfg(feature = "llm-captions")]
 pub mod prompt_store;
 pub mod purge;
+mod raster;
 #[cfg(feature = "llm-captions")]
 pub mod reply_threads;
 pub mod status;

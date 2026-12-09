@@ -1,86 +1,6 @@
-use crate::bingo::card_image::layout::Rect;
-use noto_sans_mono_bitmap::{FontWeight, RasterHeight, get_raster_width};
+use crate::raster::{Font, LINE_GAP, Rect, Size, Weight, wrap_text};
 
-const LINE_GAP: u32 = 5;
 const DEFAULT_FONT: Font = Font::new(Size::Small, Weight::Regular);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Weight {
-    Regular,
-    Bold,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Size {
-    Small,
-    Medium,
-    Large,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Font {
-    pub size: Size,
-    pub weight: Weight,
-    pub scale: u32,
-}
-
-impl Font {
-    pub const fn new(size: Size, weight: Weight) -> Self {
-        Self {
-            size,
-            weight,
-            scale: 1,
-        }
-    }
-
-    pub const fn scaled(mut self, scale: u32) -> Self {
-        self.scale = scale;
-        self
-    }
-
-    pub const fn height(self) -> u32 {
-        self.size.height().saturating_mul(self.scale)
-    }
-
-    pub fn character_width(self) -> u32 {
-        u32::try_from(get_raster_width(self.weight.into(), self.size.into()))
-            .unwrap_or(u32::MAX)
-            .saturating_mul(self.scale)
-    }
-
-    pub const fn line_height(self) -> u32 {
-        self.height().saturating_add(LINE_GAP)
-    }
-}
-
-impl Size {
-    const fn height(self) -> u32 {
-        match self {
-            Self::Small => 16,
-            Self::Medium => 24,
-            Self::Large => 32,
-        }
-    }
-}
-
-impl From<Size> for RasterHeight {
-    fn from(value: Size) -> Self {
-        match value {
-            Size::Small => Self::Size16,
-            Size::Medium => Self::Size24,
-            Size::Large => Self::Size32,
-        }
-    }
-}
-
-impl From<Weight> for FontWeight {
-    fn from(value: Weight) -> Self {
-        match value {
-            Weight::Regular => Self::Regular,
-            Weight::Bold => Self::Bold,
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextBlock {
@@ -166,57 +86,6 @@ fn column_capacity(font: Font, bounds: Rect) -> usize {
     .unwrap_or(usize::MAX)
 }
 
-pub fn wrap_text(text: &str, columns: usize) -> Vec<String> {
-    if columns == 0 {
-        return vec![String::new()];
-    }
-    let mut lines = Vec::new();
-    for paragraph in text.split('\n') {
-        if paragraph.trim().is_empty() {
-            lines.push(String::new());
-            continue;
-        }
-        let mut current = String::new();
-        let mut current_columns = 0_usize;
-        for word in paragraph.split_whitespace() {
-            let word_columns = word.chars().count();
-            let required = word_columns.saturating_add(usize::from(!current.is_empty()));
-            if current_columns.saturating_add(required) <= columns {
-                if !current.is_empty() {
-                    current.push(' ');
-                }
-                current.push_str(word);
-                current_columns = current_columns.saturating_add(required);
-                continue;
-            }
-            if !current.is_empty() {
-                lines.push(std::mem::take(&mut current));
-            }
-            let mut remaining = word;
-            let mut remaining_columns = word_columns;
-            while remaining_columns > columns {
-                let split = remaining
-                    .char_indices()
-                    .nth(columns)
-                    .map_or(remaining.len(), |(index, _)| index);
-                let (line, rest) = remaining.split_at(split);
-                lines.push(line.to_owned());
-                remaining = rest;
-                remaining_columns = remaining_columns.saturating_sub(columns);
-            }
-            current.push_str(remaining);
-            current_columns = remaining_columns;
-        }
-        if !current.is_empty() {
-            lines.push(current);
-        }
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
-    }
-    lines
-}
-
 fn lines_fit(lines: &[String], font: Font, height: u32) -> bool {
     let line_count = u32::try_from(lines.len()).unwrap_or(u32::MAX);
     line_count
@@ -235,12 +104,6 @@ mod tests {
         Font::new(Size::Medium, Weight::Regular),
         Font::new(Size::Small, Weight::Regular),
     ];
-
-    #[test]
-    fn wraps_words_and_unbroken_text() {
-        assert_eq!(wrap_text("one two three", 7), ["one two", "three"]);
-        assert_eq!(wrap_text("abcdefgh", 3), ["abc", "def", "gh"]);
-    }
 
     #[test]
     fn fits_typical_128_character_entries() {

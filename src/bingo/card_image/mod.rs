@@ -9,11 +9,12 @@ use crate::bingo::{
             BLACK, CELL_PADDING, DESCRIPTION, FOOTER, FREE_GOLD, IMAGE_HEIGHT, IMAGE_WIDTH,
             MARKED_RED, TITLE, WHITE, cell_rect,
         },
-        text::{Font, Size, Weight, fit_text},
+        text::fit_text,
     },
     error::Result,
     model::Card,
 };
+use crate::raster::{Font, Size, Weight};
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use std::io::Cursor;
 
@@ -127,7 +128,7 @@ mod tests {
     #[test]
     fn clips_circles_to_image_bounds() {
         let mut image = RgbaImage::new(8, 8);
-        draw_circle(&mut image, layout::Rect::new(0, 0, 4, 4), MARKED_RED);
+        draw_circle(&mut image, crate::raster::Rect::new(0, 0, 4, 4), MARKED_RED);
         assert_eq!(image.get_pixel(0, 0), &Rgba(MARKED_RED));
     }
 

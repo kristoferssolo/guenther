@@ -110,6 +110,11 @@ bingo-card-preview:
     cargo nextest run --features bingo bingo_card_preview --run-ignored only --no-capture
     @echo "Wrote target/bingo-card-preview.png"
 
+[group("dev")]
+wrapped-album-preview:
+    cargo nextest run wrapped_album_preview --run-ignored only --no-capture
+    @echo "Wrote target/wrapped-album-*.png"
+
 [group("services")]
 cobalt-up:
     podman run --rm -p 9000:9000 -e API_URL=http://127.0.0.1:9000/ ghcr.io/imputnet/cobalt:11
