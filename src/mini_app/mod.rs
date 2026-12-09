@@ -4,6 +4,7 @@
 mod api;
 mod init_data;
 mod media;
+mod music;
 mod share;
 #[cfg(feature = "llm-captions")]
 mod verdict;
@@ -14,7 +15,9 @@ pub use crate::mini_app::verdict::Verdicts;
 use crate::{
     chat_messages::StoredMedia,
     f1::F1,
-    mini_app::{init_data::InitDataVerifier, media::MediaFiles, share::CoverSigner},
+    mini_app::{
+        init_data::InitDataVerifier, media::MediaFiles, music::MusicPreviews, share::CoverSigner,
+    },
     telegram_file::TelegramFiles,
     wrapped::Wrapped,
 };
@@ -31,6 +34,7 @@ use tokio::net::TcpListener;
 const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
+const SVG: &str = "image/svg+xml";
 
 /// Files of the static app, embedded in the binary.
 const ASSETS: &[Asset] = &[
@@ -53,6 +57,11 @@ const ASSETS: &[Asset] = &[
         path: "/wrapped/music.js",
         content_type: JAVASCRIPT,
         body: include_str!("app/music.js"),
+    },
+    Asset {
+        path: "/wrapped/deezer.svg",
+        content_type: SVG,
+        body: include_str!("app/deezer.svg"),
     },
 ];
 
@@ -88,29 +97,36 @@ pub struct MiniApp {
     #[cfg(feature = "llm-captions")]
     verdicts: Option<Verdicts>,
     media: MediaFiles,
+    music: MusicPreviews,
 }
 
 impl MiniApp {
     /// Serve Wrapped from `wrapped` and `f1` to users of `bot`, which also
     /// fetches stickers and GIFs through `files`. Imported stickers and GIFs
     /// come from `stored`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the HTTP client for music lookups cannot be
+    /// built.
     pub fn new(
         bot: Bot,
         files: TelegramFiles,
         stored: StoredMedia,
         wrapped: Wrapped,
         f1: F1,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, reqwest::Error> {
+        Ok(Self {
             wrapped,
             f1,
             verifier: Arc::new(InitDataVerifier::new(bot.token())),
             covers: Arc::new(CoverSigner::new(bot.token())),
             media: MediaFiles::new(bot.clone(), files, stored),
+            music: MusicPreviews::deezer()?,
             bot,
             #[cfg(feature = "llm-captions")]
             verdicts: None,
-        }
+        })
     }
 
     /// Add Guenther's verdict from `verdicts` to each caller's Wrapped;
@@ -130,6 +146,7 @@ impl MiniApp {
             })
             .route("/api/wrapped", get(api::wrapped))
             .route("/api/wrapped/media/{id}", get(api::media))
+            .route("/api/wrapped/music", get(music::music))
             .route("/api/wrapped/share", post(share::share))
             .route(
                 "/api/wrapped/cover/{user_id}/{season}/{expires}/{signature}",
@@ -164,13 +181,13 @@ mod tests {
         let wrapped = assert_ok!(Wrapped::new(pool, TimeZone::UTC));
         let listener = assert_ok!(TcpListener::bind("127.0.0.1:0").await);
         let addr = assert_ok!(listener.local_addr());
-        let app = MiniApp::new(
+        let app = assert_ok!(MiniApp::new(
             Bot::new("1:token"),
             TelegramFiles::default(),
             StoredMedia::new(DEFAULT_STORED_MEDIA_DIR),
             wrapped,
             f1,
-        );
+        ));
         tokio::spawn(serve(listener, app));
         addr
     }
@@ -202,6 +219,7 @@ mod tests {
     #[rstest]
     #[case::report(Method::GET, "/api/wrapped")]
     #[case::media(Method::GET, "/api/wrapped/media/laugh")]
+    #[case::music(Method::GET, "/api/wrapped/music?tracks=1")]
     #[case::share(Method::POST, "/api/wrapped/share")]
     #[tokio::test]
     async fn api_rejects_unsigned_init_data(#[case] method: Method, #[case] path: &str) {
