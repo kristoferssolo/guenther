@@ -269,13 +269,27 @@ const CARBON = "#15151e";
           `<div class="br" style="--i:${i}"><span>${k}</span><i style="width:${Math.max(1, (v / Math.max(1, max)) * 100)}%"></i><b>${fmt(v)}</b></div>`,
       )
       .join("")}</div>`;
-  const split = (rows, total) =>
-    `<div class="stack">${rows.map((r, i) => `<span style="flex:${int(r.links)};--i:${i}"></span>`).join("")}</div><div class="lg">${rows
+  // The story caps long lists so a card fits one screen; the timing sheet passes no limit.
+  // Returns [item, index] pairs: the first `limit` items plus the caller's when it falls past them.
+  const capped = (items, limit, isMe) => {
+    const shown = items.slice(0, limit || items.length).map((item, i) => [item, i]);
+    const mine = items.findIndex(isMe);
+    if (mine >= shown.length) shown.push([items[mine], mine]);
+    return { shown, more: items.length - shown.length };
+  };
+  const moreLine = (more) => (more > 0 ? `<p class="dim">+${fmt(more)} more on the timing sheet</p>` : "");
+  const split = (all, total, limit) => {
+    const rows =
+      limit && all.length > limit
+        ? [...all.slice(0, limit - 1), { platform: "Other", links: all.slice(limit - 1).reduce((sum, r) => sum + int(r.links), 0) }]
+        : all;
+    return `<div class="stack">${rows.map((r, i) => `<span style="flex:${int(r.links)};--i:${i}"></span>`).join("")}</div><div class="lg">${rows
       .map(
         (r) =>
           `<div><i></i><span>${esc(r.platform)}</span><span>${Math.round((int(r.links) / Math.max(1, total)) * 100)}%</span><b>${fmt(r.links)}</b></div>`,
       )
       .join("")}</div>`;
+  };
   const strip = (items, cls, height) => {
     const max = Math.max(1, ...items.map((x) => x.value));
     return `<div class="strip" style="height:${height}px">${items
@@ -341,14 +355,15 @@ const CARBON = "#15151e";
     return s ? `P${ctx.myStanding + 1}, ${fmt(s.points)} pts` : null;
   }
 
-  function standingsTable(ctx) {
+  function standingsTable(ctx, limit) {
     const top = int(ctx.standings[0]?.points);
-    return `<table class="t"><tr><th>Pos</th><th class="l">Name</th><th>Wins</th><th>Pts</th><th>Gap</th></tr>${ctx.standings
+    const { shown, more } = capped(ctx.standings, limit, (s) => s.user_id === ctx.me.user_id);
+    return `<table class="t"><tr><th>Pos</th><th class="l">Name</th><th>Wins</th><th>Pts</th><th>Gap</th></tr>${shown
       .map(
-        (s, i) =>
+        ([s, i]) =>
           `<tr class="${s.user_id === ctx.me.user_id ? "me" : ""}" style="--i:${i}"><td>${i + 1}</td><td class="l nm" title="${esc(s.name)}">${tick(ctx.memberLivery(s.user_id))}${esc(s.name)}</td><td>${fmt(s.wins)}</td><td>${fmt(s.points)}</td><td>${i ? `-${fmt(top - int(s.points))}` : ""}</td></tr>`,
       )
-      .join("")}</table>`;
+      .join("")}</table>${moreLine(more)}`;
   }
 
   function leaderBlock(ctx) {
@@ -363,19 +378,19 @@ const CARBON = "#15151e";
     return `<h3>Leader after each round</h3><div class="lead" style="--n:${ctx.leaders.length}">${cells}</div><p class="dim">Lead changed ${plural(ctx.leadChanges, "time")}.</p>`;
   }
 
-  function reservesBlock(ctx) {
+  function reservesBlock(ctx, limit) {
     if (!ctx.reserves.length) return "";
-    return `<h3>Reserve drivers</h3>${kv(ctx.reserves.map((m) => [`${tick(livery(m.team))}${esc(m.name)}`, `${fmt(m.messages)} msgs`]))}`;
+    const { shown, more } = capped(ctx.reserves, limit, (m) => m.user_id === ctx.me.user_id);
+    return `<h3>Reserve drivers</h3>${kv(shown.map(([m]) => [`${tick(livery(m.team))}${esc(m.name)}`, `${fmt(m.messages)} msgs`]))}${moreLine(more)}`;
   }
 
-  function byMember(ctx) {
-    const rows = ctx.members
-      .filter((m) => m.links !== null && m.links !== undefined)
-      .sort((a, b) => int(b.links) - int(a.links))
-      .map((m) => [`${tick(livery(m.team))}${m.user_id === ctx.me.user_id ? `<span class="you">${esc(m.name)}</span>` : esc(m.name)}`, fmt(m.links)]);
+  function byMember(ctx, limit) {
+    const members = ctx.members.filter((m) => m.links !== null && m.links !== undefined).sort((a, b) => int(b.links) - int(a.links));
+    const { shown, more } = capped(members, limit, (m) => m.user_id === ctx.me.user_id);
+    const rows = shown.map(([m]) => [`${tick(livery(m.team))}${m.user_id === ctx.me.user_id ? `<span class="you">${esc(m.name)}</span>` : esc(m.name)}`, fmt(m.links)]);
     if (!rows.length) return "";
     const half = Math.ceil(rows.length / 2);
-    return `<h3>By member</h3><div class="two">${kv(rows.slice(0, half))}${kv(rows.slice(half))}</div>`;
+    return `<h3>By member</h3><div class="two">${kv(rows.slice(0, half))}${kv(rows.slice(half))}</div>${moreLine(more)}`;
   }
 
   function mostReshared(ctx) {
@@ -555,7 +570,7 @@ const CARBON = "#15151e";
         int(supplier?.links) > 0
           ? `${hd("Parts supplier", COPY.parts_supplier_quip)}
             <p class="xl" style="${fit(`${fmt(supplier.links)} LINKS`, 64)}">${num(supplier.links)} LINKS</p>
-            ${split(arr(supplier.platforms), supplier.links)}
+            ${split(arr(supplier.platforms), supplier.links, 5)}
             ${kv([["Reposts", fmt(supplier.reposts)], groupLinks ? ["Share of chat links", pct(supplier.links, groupLinks)] : null])}`
           : `${hd("Parts supplier")}<p class="big">${esc(COPY.parts_supplier_none)}</p>`,
       );
@@ -584,9 +599,9 @@ const CARBON = "#15151e";
         "group",
         null,
         `${hd("Chat Constructors' Championship", COPY.championship_quip)}
-        ${standingsTable(ctx)}
+        ${standingsTable(ctx, 6)}
         ${leaderBlock(ctx)}
-        ${reservesBlock(ctx)}`,
+        ${reservesBlock(ctx, 3)}`,
       );
     }
 
@@ -614,8 +629,8 @@ const CARBON = "#15151e";
         null,
         `${hd("Link economy", COPY.link_economy_quip)}
         <p class="xl" style="${fit(`${fmt(links.links)} LINKS`, 64)}">${num(links.links)} LINKS</p>
-        ${split(arr(links.platforms), links.links)}
-        ${byMember(ctx)}
+        ${split(arr(links.platforms), links.links, 5)}
+        ${byMember(ctx, 6)}
         ${mostReshared(ctx)}`,
       );
     }

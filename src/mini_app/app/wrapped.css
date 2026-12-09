@@ -141,7 +141,9 @@ body.story-mode { height: 100vh; height: var(--tg-viewport-stable-height, 100dvh
 .deck { height: 100%; overflow-y: auto; overflow-x: hidden; scroll-snap-type: y mandatory; overscroll-behavior: contain; scrollbar-width: none; outline: none; }
 .deck::-webkit-scrollbar { display: none; }
 .s { position: relative; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; overflow: hidden; display: flex; flex-direction: column; gap: 16px; background: var(--bg); color: var(--ink); padding: calc(var(--it) + 28px) max(20px, var(--ir)) calc(var(--ib) + max(28px, var(--dock))) max(20px, var(--il)); }
-.body { flex: 1; display: flex; flex-direction: column; gap: 16px; justify-content: center; container-type: inline-size; }
+/* A card still taller than the screen scrolls inside itself; scroll then chains to the deck. */
+.body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 16px; justify-content: safe center; container-type: inline-size; }
+.body::-webkit-scrollbar { display: none; }
 .push { margin-top: auto; }
 .seg { position: absolute; top: calc(var(--it) + 10px); left: max(20px, var(--il)); right: max(20px, var(--ir)); display: flex; gap: 3px; z-index: 2; pointer-events: none; }
 .seg i { flex: 1; height: 3px; background: var(--seg-ink, #fff); opacity: .3; }
