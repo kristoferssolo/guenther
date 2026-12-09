@@ -1,4 +1,6 @@
 [tools]
+"aqua:oxc-project/oxc/oxfmt" = "0.80.0"
+"aqua:oxc-project/oxc/oxlint" = "1.95.0"
 just = "1.59.0"
 cargo-nextest = "0.9.152"
 # The justfile wraps rustc with sccache unless RUSTC_WRAPPER is set
