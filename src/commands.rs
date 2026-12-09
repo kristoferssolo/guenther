@@ -7,14 +7,14 @@ use crate::{
     cache::MediaCache,
     chat_messages::{ChatMessages, is_recorded_chat},
     comments::Comments,
-    f1::{F1, PredictionUser, ScheduleView, ScheduledRace},
+    f1::{F1, PredictionUser, ScheduleView},
     handler::MediaHandlers,
     media_posts::{MediaPosts, StatsPeriod},
     purge::purge,
     status::BotStatus,
     telemetry::ErrorChain,
     utils::{NO_LINK_PREVIEW, split_first_word, split_message},
-    wrapped::{self, Wrapped, WrappedReport},
+    wrapped::Wrapped,
 };
 #[cfg(feature = "llm-captions")]
 use crate::{handler::ReplyResponder, prompt_store::answer_prompt};
@@ -439,7 +439,7 @@ async fn wrapped_preview(f1: &F1, wrapped: &Wrapped, input: &str, now: DateTime<
             return format!("Failed to load the {year} F1 schedule: {err}");
         }
     };
-    match busiest_chat_report(f1, wrapped, year, &races, now).await {
+    match wrapped.busiest_chat_report(f1, year, &races, now).await {
         Ok(Some(report)) => wrapped.preview(&report),
         Ok(None) => format!("No messages recorded in the {year} season."),
         Err(err) => {
@@ -447,32 +447,6 @@ async fn wrapped_preview(f1: &F1, wrapped: &Wrapped, input: &str, now: DateTime<
             format!("Failed to compute Wrapped: {err}")
         }
     }
-}
-
-async fn busiest_chat_report(
-    f1: &F1,
-    wrapped: &Wrapped,
-    year: u32,
-    races: &[ScheduledRace],
-    now: DateTime<Utc>,
-) -> wrapped::Result<Option<WrappedReport>> {
-    let season = wrapped.season(year, races, now)?;
-    let Some(chat_id) = wrapped.busiest_chat(&season).await? else {
-        return Ok(None);
-    };
-    // Predictions are optional in the report, so a Jolpica failure leaves
-    // them out instead of failing the preview.
-    let predictions = f1
-        .prediction_standings(chat_id, year, now)
-        .await
-        .unwrap_or_else(|err| {
-            warn!(error = %ErrorChain(&err), "Failed to load race predictions for Wrapped");
-            Vec::new()
-        });
-    wrapped
-        .report(chat_id, &season, &predictions)
-        .await
-        .map(Some)
 }
 
 /// `/wrapped` arguments that change whether the sender is recorded.

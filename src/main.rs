@@ -1,3 +1,4 @@
+use color_eyre::eyre::WrapErr;
 use dotenvy::dotenv;
 use guenther::{
     cache::MediaCache,
@@ -12,19 +13,21 @@ use guenther::{
     handler::{HandlerError, MediaFitter, MediaHandlers, MediaLink, UploadLimits},
     inline::answer_inline_query,
     media_posts::MediaPosts,
+    mini_app::{self, MiniApp},
     status::BotStatus,
     telemetry::{ErrorChain, setup_logger},
     utils::{NO_LINK_PREVIEW, text_or_caption},
     voice_lines::VoiceLines,
     wrapped::Wrapped,
 };
-use std::{sync::Arc, time::Instant};
+use std::{net::SocketAddr, sync::Arc, time::Instant};
 use teloxide::{
     dispatching::{UpdateFilterExt, UpdateHandler},
     dptree,
     prelude::*,
     types::{ChatId, InlineQuery, MessageReactionUpdated},
 };
+use tokio::net::TcpListener;
 use tracing::{Instrument, Span, debug, error, error_span, info, warn};
 
 #[cfg(any(
@@ -119,6 +122,9 @@ async fn main() -> color_eyre::Result<()> {
     let wrapped = Wrapped::new(pool.clone(), config.time_zone.clone())?;
     info!("Database ready");
 
+    let mini_app = MiniApp::new(bot.token(), wrapped.clone(), f1.clone());
+    start_mini_app(config.http_addr, mini_app).await?;
+
     let downloader = Downloader::new(config.cobalt.clone())?;
     let handlers = MediaHandlers::new(
         &config.platforms,
@@ -171,6 +177,20 @@ async fn main() -> color_eyre::Result<()> {
         .await;
     info!("Bot stopped");
 
+    Ok(())
+}
+
+/// Bind the Mini App server to `addr` and serve `mini_app` in the background.
+async fn start_mini_app(addr: SocketAddr, mini_app: MiniApp) -> color_eyre::Result<()> {
+    let listener = TcpListener::bind(addr)
+        .await
+        .wrap_err_with(|| format!("Failed to bind the Mini App server to {addr}"))?;
+    info!(%addr, "Mini App server listening");
+    tokio::spawn(async move {
+        if let Err(err) = mini_app::serve(listener, mini_app).await {
+            error!(error = %ErrorChain(&err), "Mini App server stopped");
+        }
+    });
     Ok(())
 }
 
@@ -478,10 +498,7 @@ mod tests {
         types::AllowedUpdate,
         update_listeners::{AsUpdateStream, UpdateListener},
     };
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-    };
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use url::Url;
 
     struct HintRecorder {

@@ -1,0 +1,160 @@
+//! The Wrapped Telegram Mini App: a static app under `/wrapped` and its API
+//! under `/api`.
+
+mod api;
+mod init_data;
+
+use crate::{f1::F1, mini_app::init_data::InitDataVerifier, wrapped::Wrapped};
+use axum::{
+    Router,
+    http::header::{CACHE_CONTROL, CONTENT_TYPE},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use std::{future, io, sync::Arc};
+use tokio::net::TcpListener;
+
+const HTML: &str = "text/html; charset=utf-8";
+const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
+
+/// Files of the static app, embedded in the binary.
+const ASSETS: &[Asset] = &[
+    Asset {
+        path: "/wrapped",
+        content_type: HTML,
+        body: include_str!("app/index.html"),
+    },
+    Asset {
+        path: "/wrapped/wrapped.js",
+        content_type: JAVASCRIPT,
+        body: include_str!("app/wrapped.js"),
+    },
+];
+
+#[derive(Debug)]
+struct Asset {
+    path: &'static str,
+    content_type: &'static str,
+    body: &'static str,
+}
+
+impl Asset {
+    fn response(&self) -> Response {
+        (
+            [
+                (CONTENT_TYPE, self.content_type),
+                (CACHE_CONTROL, "no-cache"),
+            ],
+            self.body,
+        )
+            .into_response()
+    }
+}
+
+/// Shared state of the Mini App server.
+#[derive(Debug, Clone)]
+pub struct MiniApp {
+    wrapped: Wrapped,
+    f1: F1,
+    verifier: Arc<InitDataVerifier>,
+}
+
+impl MiniApp {
+    /// Serve Wrapped from `wrapped` and `f1` to users of the bot with
+    /// `bot_token`.
+    pub fn new(bot_token: &str, wrapped: Wrapped, f1: F1) -> Self {
+        Self {
+            wrapped,
+            f1,
+            verifier: Arc::new(InitDataVerifier::new(bot_token)),
+        }
+    }
+
+    /// The app's routes; any other path is a 404.
+    pub fn router(self) -> Router {
+        ASSETS
+            .iter()
+            .fold(Router::new(), |router, asset| {
+                router.route(asset.path, get(move || future::ready(asset.response())))
+            })
+            .route("/api/wrapped", get(api::wrapped))
+            .with_state(self)
+    }
+}
+
+/// Serve `app` on `listener` until the server fails.
+///
+/// # Errors
+///
+/// Returns an error when accepting connections fails.
+pub async fn serve(listener: TcpListener, app: MiniApp) -> io::Result<()> {
+    axum::serve(listener, app.router()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{config::F1Config, db};
+    use axum::http::StatusCode;
+    use claims::assert_ok;
+    use jiff::tz::TimeZone;
+    use rstest::rstest;
+    use std::net::SocketAddr;
+
+    async fn serve_app() -> SocketAddr {
+        let pool = assert_ok!(db::connect("sqlite::memory:").await);
+        let f1 = assert_ok!(F1::new(F1Config::default(), pool.clone()));
+        let wrapped = assert_ok!(Wrapped::new(pool, TimeZone::UTC));
+        let listener = assert_ok!(TcpListener::bind("127.0.0.1:0").await);
+        let addr = assert_ok!(listener.local_addr());
+        tokio::spawn(serve(listener, MiniApp::new("1:token", wrapped, f1)));
+        addr
+    }
+
+    #[rstest]
+    #[case::app("/wrapped", StatusCode::OK, Some(HTML))]
+    #[case::script("/wrapped/wrapped.js", StatusCode::OK, Some(JAVASCRIPT))]
+    #[case::unknown("/wrapped/missing.js", StatusCode::NOT_FOUND, None)]
+    #[tokio::test]
+    async fn serves_the_static_app(
+        #[case] path: &str,
+        #[case] status: StatusCode,
+        #[case] content_type: Option<&str>,
+    ) {
+        let addr = serve_app().await;
+        let response = assert_ok!(reqwest::get(format!("http://{addr}{path}")).await);
+        assert_eq!(response.status(), status);
+        let header = |name| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+        };
+        assert_eq!(header(CONTENT_TYPE), content_type);
+        assert_eq!(header(CACHE_CONTROL), content_type.map(|_| "no-cache"));
+    }
+
+    #[tokio::test]
+    async fn api_rejects_unsigned_init_data() {
+        let addr = serve_app().await;
+        let response = assert_ok!(
+            reqwest::Client::new()
+                .get(format!("http://{addr}/api/wrapped"))
+                .header("Authorization", "tma auth_date=1&hash=00")
+                .send()
+                .await
+        );
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            response
+                .headers()
+                .get(CACHE_CONTROL)
+                .and_then(|value| value.to_str().ok()),
+            Some("no-store")
+        );
+        assert_eq!(
+            assert_ok!(response.text().await),
+            r#"{"error":"unauthorized"}"#
+        );
+    }
+}

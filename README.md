@@ -18,6 +18,7 @@ It currently supports:
 - Serves repeat links instantly from Telegram's servers using cached `file_id`s
 - Records delivered links per chat and shows who shares what with `/stats`
 - Records group messages, edits, and reactions (when the bot is a chat admin) for a per-person chat Wrapped; anyone can opt out per chat with `/wrapped optout`
+- Serves each member their Wrapped as a Telegram Mini App
 - Re-encodes videos and photos over Telegram's upload limit, and links to the source when they still do not fit
 - Uses random caption lines from `comments.txt`
 - Can optionally replace those captions with LLM-written ones that react to the media and the sender's message
@@ -57,6 +58,7 @@ Optional:
 - `ENABLED_PLATFORMS`: comma-separated platforms to enable; defaults to all platforms
 - `F1_UTC_OFFSET`: offset for F1 schedule output, for example `+3` or `+03:00`
 - `TIME_ZONE`: the chats' IANA time zone, for example `Europe/Riga`; Wrapped race weekends run from Friday 00:00 to Monday 00:00 in it. Defaults to UTC
+- `HTTP_ADDR`: address of the [Wrapped Mini App](#wrapped-mini-app) server; defaults to `0.0.0.0:8080`
 - `DATABASE_URL`: SQLx SQLite URL; defaults to `sqlite://data/bingo.sqlite3`; also stores the media `file_id` cache and link stats
 - `VOICE_LINES_PATH`: override the path to `voice_lines.toml`
 - `FFMPEG_BIN`: override the `ffmpeg` executable
@@ -596,6 +598,27 @@ Bingo queries use SQLx's compile-time checked macros. Docker and CI builds use
 database or installing `sqlx-cli`. After changing queries, regenerate the
 metadata with `cargo sqlx prepare` against a migrated SQLite database configured
 by `DATABASE_URL` and commit the updated `.sqlx` files.
+
+## Wrapped Mini App
+
+Guenther serves Wrapped as a Telegram Mini App from an HTTP server on
+`HTTP_ADDR`:
+
+- `GET /wrapped`: the app, with its files under `/wrapped/`
+- `GET /api/wrapped[?season=YYYY]`: the caller's Wrapped and the group's, for
+  the chat that `/wrapped preview` shows; the season defaults to the current
+  year in `TIME_ZONE`. Requests carry `Authorization: tma <initData>`, which
+  must be signed with the bot token within the last 24 hours. Callers see
+  their own full stats and only group-level facts about everyone else; people
+  missing from the report get `403`
+
+Setup:
+
+1. In Dokploy, add the domain `guenther.kristofers.xyz` to the `bot` service,
+   routed to container port 8080 with HTTPS. Compose publishes no host port.
+2. In BotFather, run `/newapp`, choose the bot, and set the URL to
+   `https://guenther.kristofers.xyz/wrapped` and the short name to `wrapped`.
+   The app then opens from `t.me/<bot>/wrapped`.
 
 ## Inline Voice Lines
 

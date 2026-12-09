@@ -7,7 +7,10 @@ mod platform;
 mod telegram;
 
 use jiff::tz::TimeZone;
-use std::env;
+use std::{
+    env,
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+};
 use tracing::warn;
 
 pub use crate::config::cobalt::CobaltConfig;
@@ -18,12 +21,18 @@ pub use crate::config::openrouter::OpenRouterConfig;
 pub use crate::config::platform::{ParsePlatformError, Platform, PlatformConfig};
 pub use crate::config::telegram::TelegramConfig;
 
+/// Where the Mini App server listens unless `HTTP_ADDR` says otherwise.
+const DEFAULT_HTTP_ADDR: SocketAddr =
+    SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 8080));
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub chat_id: Option<i64>,
     pub database_url: String,
     /// The chats' time zone, from the IANA name in `TIME_ZONE`; UTC by default.
     pub time_zone: TimeZone,
+    /// The Mini App server's address, from `HTTP_ADDR`.
+    pub http_addr: SocketAddr,
     pub cobalt: CobaltConfig,
     pub platforms: PlatformConfig,
     pub f1: F1Config,
@@ -47,6 +56,7 @@ impl Config {
             database_url: get_string_from_env("DATABASE_URL")
                 .unwrap_or_else(|| crate::db::DEFAULT_DATABASE_URL.to_owned()),
             time_zone: time_zone_from_env(),
+            http_addr: http_addr_from_env(),
             cobalt: CobaltConfig::from_env(),
             platforms: PlatformConfig::from_env(),
             f1: F1Config::from_env(),
@@ -65,6 +75,16 @@ fn time_zone_from_env() -> TimeZone {
     TimeZone::get(&raw).unwrap_or_else(|err| {
         warn!(raw = %raw, error = %err, "TIME_ZONE is set but invalid; expected an IANA name such as Europe/Riga");
         TimeZone::UTC
+    })
+}
+
+fn http_addr_from_env() -> SocketAddr {
+    let Some(raw) = get_string_from_env("HTTP_ADDR") else {
+        return DEFAULT_HTTP_ADDR;
+    };
+    raw.parse().unwrap_or_else(|err| {
+        warn!(raw = %raw, error = %err, default = %DEFAULT_HTTP_ADDR, "HTTP_ADDR is set but invalid; expected an address such as 0.0.0.0:8080");
+        DEFAULT_HTTP_ADDR
     })
 }
 

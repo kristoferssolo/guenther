@@ -20,6 +20,7 @@ fn with_clean_config_env<T>(f: impl FnOnce() -> T) -> T {
             ("ENABLED_PLATFORMS", None),
             ("F1_UTC_OFFSET", None),
             ("TIME_ZONE", None),
+            ("HTTP_ADDR", None),
             ("DATABASE_URL", None),
             ("OPENROUTER_API_KEY", None),
             ("OPENROUTER_MODEL", None),
@@ -110,6 +111,15 @@ fn f1_utc_offset(#[case] raw: Option<&str>, #[case] expected_seconds: i32) {
 fn time_zone(#[case] raw: Option<&str>, #[case] expected: &str) {
     let time_zone = config_with(&[("TIME_ZONE", raw)]).time_zone;
     assert_eq!(time_zone.iana_name(), Some(expected));
+}
+
+#[rstest]
+#[case::set(Some(" 127.0.0.1:3000 "), "127.0.0.1:3000")]
+#[case::invalid(Some("localhost"), "0.0.0.0:8080")]
+#[case::missing(None, "0.0.0.0:8080")]
+fn http_addr(#[case] raw: Option<&str>, #[case] expected: &str) {
+    let http_addr = config_with(&[("HTTP_ADDR", raw)]).http_addr;
+    assert_eq!(http_addr.to_string(), expected);
 }
 
 #[rstest]
