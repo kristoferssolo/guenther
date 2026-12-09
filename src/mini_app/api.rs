@@ -6,7 +6,7 @@ use crate::{
     mini_app::{
         MiniApp,
         init_data::TelegramUser,
-        media::{Media, MediaError},
+        media::{Media, MediaError, Videos},
     },
     telemetry::ErrorChain,
     wrapped::{
@@ -24,6 +24,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use std::borrow::Cow;
 use tracing::{error, info, warn};
 use url::form_urlencoded;
 
@@ -59,11 +60,13 @@ async fn respond(
     Ok(Json(body).into_response())
 }
 
-/// Answer `GET /api/wrapped/media/{id}[?season=YYYY]` with the top sticker
-/// or GIF of the user signed into the `Authorization: tma <initData>` header,
-/// where `id` is its [`TopFile::id`]. Files are fetched through the bot or
-/// read from the files an import stored, and served only when they are the
-/// caller's own top sticker or GIF in that season.
+/// Answer `GET /api/wrapped/media/{id}[?season=YYYY][&video=webm]` with the
+/// top sticker or GIF of the user signed into the `Authorization: tma
+/// <initData>` header, where `id` is its [`TopFile::id`]. Files are fetched
+/// through the bot or read from the files an import stored, and served only
+/// when they are the caller's own top sticker or GIF in that season.
+/// `video=webm` converts MP4 GIFs to `WebM` for webviews that cannot play
+/// H.264.
 pub async fn media(
     State(app): State<MiniApp>,
     Path(id): Path<String>,
@@ -97,7 +100,12 @@ async fn media_response(
 ) -> Result<Media, ApiError> {
     let (report, user) = caller_report(app, headers, query, now).await?;
     let file = top_file(&report, user.id, id).ok_or(ApiError::NoMedia)?;
-    app.media.get(file).await.map_err(|err| match err {
+    let videos = if query_value(query, "video").is_some_and(|video| video == "webm") {
+        Videos::WebmOnly
+    } else {
+        Videos::Any
+    };
+    app.media.get(file, videos).await.map_err(|err| match err {
         MediaError::Unsupported => ApiError::NoMedia,
         err => {
             warn!(error = %ErrorChain(&err), id, "Failed to fetch Wrapped media");
@@ -156,17 +164,19 @@ pub fn authenticate(
 
 /// The `season` query parameter, or the current year when it is absent.
 fn season_year(app: &MiniApp, query: Option<&str>, now: DateTime<Utc>) -> Result<u32, ApiError> {
-    let season = query.and_then(|query| {
-        form_urlencoded::parse(query.as_bytes())
-            .find_map(|(key, value)| (key == "season").then_some(value))
-    });
-    if let Some(season) = season {
+    if let Some(season) = query_value(query, "season") {
         return season.parse().map_err(|_| ApiError::BadSeason);
     }
     app.wrapped.current_year(now).map_err(|err| {
         error!(error = %ErrorChain(&err), "Failed to get the current Wrapped season");
         ApiError::Internal
     })
+}
+
+/// The value of the first `name` parameter in `query`
+fn query_value<'a>(query: Option<&'a str>, name: &str) -> Option<Cow<'a, str>> {
+    form_urlencoded::parse(query?.as_bytes())
+        .find_map(|(key, value)| (key == name).then_some(value))
 }
 
 pub async fn busiest_chat_report(

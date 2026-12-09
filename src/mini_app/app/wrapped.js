@@ -414,13 +414,17 @@ const LAUNCH_LATE_MS = 500;
     });
   };
 
+  // WebKitGTK webviews, as in Telegram Desktop on Linux, often lack an H.264 decoder; the server sends them GIFs as WebM.
+  const webmOnly =
+    attempt(() => !document.createElement("video").canPlayType('video/mp4; codecs="avc1.42E01E"')) ?? false;
   // One request per file, shared by the story and the sheet; resolves to null on any failure.
   const mediaFiles = new Map();
   const mediaFile = (id, season) => {
     if (!mediaFiles.has(id)) {
       const initData = tg?.initData ?? "";
+      const video = webmOnly ? "&video=webm" : "";
       const request = initData
-        ? fetch(`/api/wrapped/media/${encodeURIComponent(id)}?season=${season}`, {
+        ? fetch(`/api/wrapped/media/${encodeURIComponent(id)}?season=${season}${video}`, {
             headers: { Authorization: `tma ${initData}` },
           })
             .then((response) => (response.ok ? response.blob() : null))
@@ -471,7 +475,10 @@ const LAUNCH_LATE_MS = 500;
       const el = document.createElement(file.video ? "video" : "img");
       el.className = "media";
       const show = () => {
+        const [width, height] = file.video ? [el.videoWidth, el.videoHeight] : [el.naturalWidth, el.naturalHeight];
+        if (width && height) box.style.setProperty("--ar", width / height);
         box.replaceChildren(el);
+        box.classList.add("shown");
         if (!file.video) return;
         if (reduced()) lastFrame(el);
         else whenSeen(box, () => playOnce(el));
@@ -627,7 +634,7 @@ const LAUNCH_LATE_MS = 500;
         `<div class="sq"${media(gif, "GIF")}>GIF</div><div><p class="xl" style="font-size:40px">×${fmt(gif.uses)}</p></div>`,
       );
     else if (gifs) rows.push(sent(gifs === 1 ? "GIF" : "GIFs", gifs));
-    const grid = rows.length ? `<div class="pw">${rows.join("")}</div>` : "";
+    const grid = rows.length ? `<div class="pw">${rows.map((row) => `<div>${row}</div>`).join("")}</div>` : "";
     const most = reacted ? `<div>${kv([["Most reacted", plural(int(reacted.reactions), "reaction")]])}</div>` : "";
     return grid + most;
   }
