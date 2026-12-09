@@ -395,6 +395,7 @@ The bot currently exposes:
 - `/predictions`: show this chat's F1 prediction standings and the last scored race
 - `/stats [week|month|year|all]`: show this chat's delivered links per sender and per platform, plus links shared more than once; defaults to `all`
 - `/wrapped optout` or `/wrapped optin`: stop or resume recording your messages and reactions in this chat for Wrapped; opting out also deletes your recorded messages and reactions here. The bot answers in the group as a reply to your command, which other members can see, and posts no other announcement
+- `/wrapped album [season]`: get your Wrapped as an album of PNG slides for the chat with the most recorded messages, or a one-slide short summary below the activity thresholds; the season defaults to the current year. The album names other members, so it is only sent in that chat or in a private chat with the bot
 - `/bingo`: show F1 bingo help when built with the `bingo` feature
 - `/analysis [your question]`: as a reply to any message, Guenther analyses its
   text, first link, and photo, video, or GIF in character, answering the
