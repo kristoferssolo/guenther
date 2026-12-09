@@ -527,9 +527,7 @@ const LAUNCH_LATE_MS = 500;
   }
 
   function byMember(ctx, limit) {
-    const members = ctx.members
-      .filter((m) => m.links !== null && m.links !== undefined)
-      .sort((a, b) => int(b.links) - int(a.links));
+    const members = ctx.members.filter((m) => int(m.links) > 0).sort((a, b) => int(b.links) - int(a.links));
     const { shown, more } = capped(members, limit, (m) => m.user_id === ctx.me.user_id);
     const rows = shown.map(([m]) => [
       `${tick(livery(m.livery))}${m.user_id === ctx.me.user_id ? `<span class="you">${esc(m.name)}</span>` : esc(m.name)}`,
