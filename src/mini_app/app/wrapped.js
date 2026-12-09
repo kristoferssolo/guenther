@@ -63,20 +63,19 @@ const LIVERIES = {
 };
 const NO_TEAM = "#6e6e80";
 const CARBON = "#15151e";
-// Lights-out start: the first light comes on after LIGHTS_FIRST_MS, then one per
-// LIGHTS_STEP_MS; they go out after a hold of LIGHTS_HOLD_MS plus up to
-// LIGHTS_HOLD_JITTER_MS, like a real start, about 5-6 seconds after the tap.
-const LIGHTS_FIRST_MS = 400;
-const LIGHTS_STEP_MS = 1000;
-const LIGHTS_HOLD_MS = 600;
-const LIGHTS_HOLD_JITTER_MS = 800;
-// Grid revving and the launch at lights out: CC0 recordings, see app/CREDITS.md.
-const RACE_SOUNDS = { rev: "/wrapped/grid-rev.mp3", launch: "/wrapped/lights-out.mp3" };
+// Lights-out start: each light turns on with its tone in start-lights.mp3 (measured onsets
+// in ms), then holds in silence for LIGHTS_HOLD_MS plus up to LIGHTS_HOLD_JITTER_MS after
+// the fifth light (past the 4.61 s clip's end), like a real start.
+const LIGHTS_AT_MS = [10, 1011, 2012, 3013, 4015];
+const LIGHTS_HOLD_MS = 700;
+const LIGHTS_HOLD_JITTER_MS = 700;
+// Broadcast start-lights tones; see app/CREDITS.md.
+const START_LIGHTS_SOUND = "/wrapped/start-lights.mp3";
 const RACE_VOLUME = 0.5;
-// The music comes back up this long after the launch starts.
-const LAUNCH_DUCK_MS = 1500;
-// A launch sound not playing this long after lights out is dropped.
-const LAUNCH_LATE_MS = 500;
+// Maximum wait for audio decode and resume before running the lights silently.
+const AUDIO_WAIT_MS = 500;
+// AudioContext clock stall threshold before stopping audio and continuing silently.
+const AUDIO_STALL_MS = 250;
 
 (() => {
   const tg = window.Telegram?.WebApp ?? null;
@@ -1166,7 +1165,7 @@ const LAUNCH_LATE_MS = 500;
 
     // A slide replays its entrance when reached again after leaving its neighbours.
     const paint = () => {
-      if (idx !== 0) endLights(false);
+      if (idx !== 0) endLights();
       segs.forEach((e, i) => e.classList.toggle("on", i <= idx));
       wrap.style.setProperty("--seg-ink", slides[idx].color ? inkOn(slides[idx].color) : "#fff");
       secs.forEach((el, j) => {
@@ -1189,19 +1188,17 @@ const LAUNCH_LATE_MS = 500;
       music("start");
     };
 
-    // Lights-out start: the first tap on the cover lights the gantry one light per second,
-    // holds, then puts the lights out and starts the story, with the grid revving under it
-    // and the launch at lights out. Tapping again, a key or a swipe skips it. Reduced motion
-    // goes straight to the story.
+    // Lights-out start: the first tap on the cover lights the gantry in time with the
+    // broadcast start-lights clip, holds in silence, then puts the lights out and starts
+    // the story. Tapping again, a key or a swipe skips it. Reduced motion goes straight
+    // to the story.
     const lights = [...secs[0].querySelectorAll(".gantry i")];
-    const sounds = raceSoundFiles();
+    const soundFile = startLightsSound();
     let raced = false;
     let lightsRun = null;
-    const endLights = (launch) => {
+    const endLights = () => {
       if (!lightsRun) return;
-      lightsRun.timers.forEach(clearTimeout);
-      lights.forEach((el) => el.classList.remove("on"));
-      lightsRun.sound.finish(launch);
+      lightsRun.cancel();
       lightsRun = null;
     };
     const startLights = () => {
@@ -1210,30 +1207,22 @@ const LAUNCH_LATE_MS = 500;
         go(1);
         return;
       }
-      const hold = LIGHTS_HOLD_MS + Math.random() * LIGHTS_HOLD_JITTER_MS;
-      const timers = lights.map((el, i) =>
-        setTimeout(() => el.classList.add("on"), LIGHTS_FIRST_MS + i * LIGHTS_STEP_MS),
-      );
-      const out = LIGHTS_FIRST_MS + (lights.length - 1) * LIGHTS_STEP_MS + hold;
-      timers.push(
-        setTimeout(() => {
-          endLights(true);
-          go(1);
-        }, out),
-      );
-      lightsRun = { timers, sound: raceSound(sounds) };
+      lightsRun = runLights(lights, soundFile, () => {
+        lightsRun = null;
+        go(1);
+      });
     };
     // Next from the cover: start the lights, or skip them while they run.
     const leaveCover = () => {
       if (lightsRun) {
-        endLights(false);
+        endLights();
         go(1);
       } else if (!raced) startLights();
       else go(1);
     };
 
     const openSheet = () => {
-      endLights(false);
+      endLights();
       inSheet = true;
       wrap.hidden = true;
       sheet.hidden = false;
@@ -1332,90 +1321,179 @@ const LAUNCH_LATE_MS = 500;
     paint();
   }
 
-  /** The race sounds' encoded bytes by name, fetched early so the tap plays them at once. */
-  function raceSoundFiles() {
-    if (reduced()) return {};
-    return Object.fromEntries(
-      Object.entries(RACE_SOUNDS).map(([name, url]) => [
-        name,
-        fetch(url)
-          .then((response) => (response.ok ? response.arrayBuffer() : null))
-          .catch(() => null),
-      ]),
-    );
+  /** The start-lights clip's encoded bytes, fetched early so the tap plays it at once. */
+  function startLightsSound() {
+    if (reduced()) return null;
+    return fetch(START_LIGHTS_SOUND)
+      .then((response) => (response.ok ? response.arrayBuffer() : null))
+      .catch(() => null);
   }
 
   /**
-   * Plays the grid revving from `files` now, inside the tap, with the music ducked under it.
-   * `finish(launch)` stops the revving and, when `launch`, plays the launch. Silent when the
-   * listener turned the music off or audio is unavailable; the lights run either way.
+   * Runs the gantry lights in time with `soundFile`, ducking the music until lights out or
+   * cancellation. Drives the lights from the AudioContext clock once playback starts, and
+   * falls back to the wall clock when music is off, audio is unavailable, or startup stalls.
    */
-  function raceSound(files) {
-    const silent = { finish() {} };
-    if (attempt(() => window.Music?.state) === "off") return silent;
-    const Context = window.AudioContext ?? window.webkitAudioContext;
-    const context = Context ? attempt(() => new Context()) : null;
-    if (!context) return silent;
-    void context.resume().catch(() => {});
-    const out = context.createGain();
-    out.gain.value = RACE_VOLUME;
-    out.connect(context.destination);
-    let rev = null;
-    let phase = "rev";
+  function runLights(lights, soundFile, onDone) {
+    const cues = LIGHTS_AT_MS.slice(0, lights.length);
+    const outMs = (cues.at(-1) ?? 0) + LIGHTS_HOLD_MS + Math.random() * LIGHTS_HOLD_JITTER_MS;
     let stopped = false;
-    // A sound still loading when its phase ends never starts.
-    const play = async (name) => {
-      const bytes = await files[name];
-      if (!bytes || stopped || phase !== name) return null;
-      const buffer = await context.decodeAudioData(bytes);
-      if (stopped || phase !== name) return null;
-      const source = context.createBufferSource();
-      source.buffer = buffer;
-      source.connect(out);
-      source.start();
-      return source;
+    let started = false;
+    let ducked = false;
+    let audio = null;
+    let wallStart = 0;
+    let wallOffset = 0;
+    let lit = 0;
+    let raf = 0;
+    let fallbackTimer = 0;
+    let outTimer = 0;
+
+    const elapsedMs = () => {
+      if (audio?.startAt != null) {
+        const currentTime = audio.context.currentTime;
+        const now = performance.now();
+        if (currentTime > audio.lastTime) {
+          audio.lastTime = currentTime;
+          audio.lastWall = now;
+        } else if (now - audio.lastWall > AUDIO_STALL_MS) {
+          // Stop audio so a stalled device cannot play delayed tones out of sync later.
+          stopAudio();
+          return wallOffset;
+        }
+        return Math.max(0, (currentTime - audio.startAt) * 1000);
+      }
+      return wallOffset + (performance.now() - wallStart);
     };
-    const stop = () => {
+
+    const stopAudio = () => {
+      window.removeEventListener("wrapped-music", onMusic);
+      if (ducked) {
+        ducked = false;
+        music("duck", false);
+      }
+      if (!audio) return;
+      const current = audio;
+      audio = null;
+      if (started && current.startAt != null) {
+        wallOffset = Math.max(0, (current.context.currentTime - current.startAt) * 1000);
+        wallStart = performance.now();
+      }
+      attempt(() => current.source?.stop());
+      setTimeout(() => void current.context.close().catch(() => {}), 200);
+    };
+
+    const cancel = () => {
       if (stopped) return;
       stopped = true;
-      window.removeEventListener("wrapped-music", onMusic);
-      music("duck", false);
-      setTimeout(() => void context.close().catch(() => {}), 200);
+      cancelAnimationFrame(raf);
+      clearTimeout(fallbackTimer);
+      clearTimeout(outTimer);
+      lights.forEach((el) => el.classList.remove("on"));
+      stopAudio();
     };
-    // Turning the music off mutes the race sounds too.
+
+    const finish = () => {
+      if (stopped) return;
+      cancel();
+      onDone();
+    };
+
+    const step = () => {
+      if (stopped) return false;
+      const elapsed = elapsedMs();
+      while (lit < cues.length && elapsed >= cues[lit]) {
+        lights[lit].classList.add("on");
+        lit += 1;
+      }
+      if (elapsed >= outMs) {
+        finish();
+        return true;
+      }
+      return false;
+    };
+
+    const tick = () => {
+      if (!step() && !stopped) raf = requestAnimationFrame(tick);
+    };
+
+    const scheduleOut = (delay) => {
+      clearTimeout(outTimer);
+      outTimer = setTimeout(() => {
+        if (!step() && !stopped) scheduleOut(Math.max(50, outMs - elapsedMs() + 50));
+      }, delay);
+    };
+
+    const beginClock = () => {
+      if (stopped || started) return;
+      started = true;
+      wallStart = performance.now();
+      // Backup check completes the sequence even if a backgrounded webview throttles rAF.
+      scheduleOut(outMs + 100);
+      tick();
+    };
+
+    // Turning the music off mutes the start lights too, while the lights finish silently.
     const onMusic = (e) => {
-      if (e.detail?.state === "off") stop();
+      if (e.detail?.state !== "off") return;
+      stopAudio();
+      if (!stopped && !started) {
+        clearTimeout(fallbackTimer);
+        beginClock();
+      }
     };
-    window.addEventListener("wrapped-music", onMusic);
-    music("duck", true);
-    void play("rev")
-      .then((source) => (rev = source))
-      .catch(() => {});
-    return {
-      finish(launch) {
-        if (stopped) return;
-        phase = "launch";
-        attempt(() => rev?.stop());
-        if (!launch) {
-          stop();
-          return;
+
+    const startAudio = () => {
+      if (attempt(() => window.Music?.state) === "off" || !soundFile) return false;
+      const Context = window.AudioContext ?? window.webkitAudioContext;
+      const context = Context ? attempt(() => new Context()) : null;
+      if (!context) return false;
+      const resumed = context.resume();
+      const out = context.createGain();
+      out.gain.value = RACE_VOLUME;
+      out.connect(context.destination);
+      audio = { context, source: null, startAt: null, lastTime: 0, lastWall: 0 };
+      window.addEventListener("wrapped-music", onMusic);
+      ducked = true;
+      music("duck", true);
+      fallbackTimer = setTimeout(() => {
+        if (!stopped && !started) {
+          stopAudio();
+          beginClock();
         }
-        const late = setTimeout(stop, LAUNCH_LATE_MS);
-        void play("launch")
-          .then((source) => {
-            if (!source) {
-              stop();
-              return;
-            }
-            clearTimeout(late);
-            source.onended = stop;
-            setTimeout(() => {
-              if (!stopped) music("duck", false);
-            }, LAUNCH_DUCK_MS);
-          })
-          .catch(stop);
-      },
+      }, AUDIO_WAIT_MS);
+      const fail = () => {
+        if (stopped || started) return;
+        clearTimeout(fallbackTimer);
+        stopAudio();
+        beginClock();
+      };
+      const decoded = Promise.resolve(soundFile).then((bytes) =>
+        bytes && !stopped && !started && audio ? context.decodeAudioData(bytes) : null,
+      );
+      Promise.all([decoded, resumed])
+        .then(([buffer]) => {
+          if (stopped || started || !buffer || !audio || context.state !== "running") {
+            fail();
+            return;
+          }
+          clearTimeout(fallbackTimer);
+          const source = context.createBufferSource();
+          source.buffer = buffer;
+          source.connect(out);
+          const startAt = context.currentTime;
+          source.start(startAt);
+          audio.source = source;
+          audio.startAt = startAt;
+          audio.lastTime = startAt;
+          audio.lastWall = performance.now();
+          beginClock();
+        })
+        .catch(fail);
+      return true;
     };
+
+    if (!startAudio()) beginClock();
+    return { cancel };
   }
 
   /**

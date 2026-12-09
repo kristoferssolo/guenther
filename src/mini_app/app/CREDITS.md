@@ -3,17 +3,15 @@
 Third-party media bundled with the Mini App. Check the licence of any file
 before adding it here.
 
-## Race-start sounds
+## Start-lights sound
 
-Both recordings are dedicated to the public domain under
-[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The bundled
-files are mono 64 kbit/s MP3 excerpts of each sound's Freesound preview, with
-fades and loudness normalisation.
+This clip has no stated reuse licence on YouTube. The bundled file is a mono
+64 kbit/s MP3 excerpt trimmed to the five start-light tones, with a short
+fade-out.
 
-| File             | Source                                                                                                                                            | Author     | Excerpt     |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | ----------- |
-| `grid-rev.mp3`   | [Ignition Starting and Engine Rev on a Vintage Race Car](https://freesound.org/people/timothyd4y/sounds/472610/) (Freesound 472610)               | timothyd4y | 26.0-32.5 s |
-| `lights-out.mp3` | [Goodwood Trackday starts 1.wav](https://freesound.org/people/richwise/sounds/444878/) (Freesound 444878), "cars pulling away to start their lap" | richwise   | 5.7-9.7 s   |
+| File               | Source                                                  | Uploader   | Excerpt     |
+| ------------------ | ------------------------------------------------------- | ---------- | ----------- |
+| `start-lights.mp3` | [F1 Starting light sound](https://youtu.be/UodRjBu36FI) | Daniel2134 | 0.64-5.25 s |
 
 ## Deezer logo
 
