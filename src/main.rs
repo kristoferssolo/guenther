@@ -135,7 +135,7 @@ async fn main() -> color_eyre::Result<()> {
         StoredMedia::new(&config.wrapped_media_dir),
         wrapped.clone(),
         f1.clone(),
-    );
+    )?;
     #[cfg(feature = "llm-captions")]
     let mini_app = mini_app.with_verdicts(verdicts);
     start_mini_app(config.http_addr, mini_app).await?;

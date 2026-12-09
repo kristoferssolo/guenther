@@ -625,6 +625,11 @@ Guenther serves Wrapped as a Telegram Mini App from an HTTP server on
 - `GET /api/wrapped/media/{id}[?season=YYYY]`: with the same `Authorization`,
   the caller's own top sticker or GIF, fetched through the bot or read from
   the files an [import](#importing-chat-history) stored
+- `GET /api/wrapped/music?tracks=<id>,<id>`: with the same `Authorization`,
+  the title, artist, link and signed 30-second preview URL of each Deezer
+  track that has a preview. Lookups are cached until shortly before the
+  preview URLs expire; the app plays the previews quietly through Web Audio,
+  straight from Deezer's CDN
 - `GET /api/wrapped/cover/{user_id}/{season}/{expires}/{signature}`: the cover
   as a JPEG for Telegram to fetch, on the host the app was loaded from. The
   link is signed with a key derived from the bot token and works for 24 hours

@@ -135,7 +135,8 @@ pub async fn caller_report(
     Ok((report, user))
 }
 
-fn authenticate(
+/// The user signed into the `Authorization: tma <initData>` header
+pub fn authenticate(
     app: &MiniApp,
     headers: &HeaderMap,
     now: DateTime<Utc>,

@@ -37,8 +37,8 @@ const COPY = {
     "Weekend position by messages. Inverted cell is a weekend win. Colour is each member's livery: their most-mentioned team.",
   music_on: "Music on",
   music_off: "Music off",
-  music_unavailable: "Spotify stalled on the grid, so the debrief runs in silence.",
-  music_preview_note: "Without a Spotify login, tracks play 30-second previews.",
+  music_unavailable: "No music",
+  music_unavailable_note: "Music stalled on the grid. The debrief runs silent.",
   error_unauthorized: "Open this from the bot in Telegram, not out here.",
   error_not_member: "You missed the entry list by staying silent or opting out.",
   error_no_season: "No messages logged for this season yet, so check back later.",
@@ -852,6 +852,7 @@ const CARBON = "#15151e";
 
     let out = `<div class="band anim">
       <div class="mast">${title}<span>${esc(COPY.sheet_title)}</span></div>
+      <div class="music-slot"></div>
       <div class="head rvc"><div class="whobox"><p class="xl who" style="${fit(name, 128).replace("100cqi", "(100cqi - 26px)")}">${esc(name)}</p></div>
       <div class="kf" style="--kf:${figures.length}">${figures.map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join("")}</div></div>
     </div>`;
@@ -1093,6 +1094,8 @@ const CARBON = "#15151e";
     let idx = 0;
     let started = false;
     let inSheet = false;
+    const toggle = musicToggle();
+    if (toggle) document.body.append(toggle);
 
     // A slide replays its entrance when reached again after leaving its neighbours.
     const paint = () => {
@@ -1124,6 +1127,7 @@ const CARBON = "#15151e";
       sheet.hidden = false;
       document.body.className = "sheet-mode";
       window.scrollTo(0, 0);
+      if (toggle) sheet.querySelector(".music-slot")?.append(toggle);
       music("setGroup", "finale");
       if (backButton) attempt(() => backButton.show());
     };
@@ -1132,6 +1136,7 @@ const CARBON = "#15151e";
       sheet.hidden = true;
       wrap.hidden = false;
       document.body.className = "story-mode";
+      if (toggle) document.body.append(toggle);
       deck.scrollTo({ top: idx * deck.clientHeight, behavior: "instant" });
       if (backButton) attempt(() => backButton.hide());
       paint();
@@ -1210,30 +1215,44 @@ const CARBON = "#15151e";
     sheet.querySelectorAll(".anim").forEach((el) => (io ? io.observe(el) : el.classList.add("in")));
 
     mountMedia(app, ctx.season);
-    mountMusicToggle();
     deck.focus({ preventScroll: true });
     paint();
   }
 
-  function mountMusicToggle() {
-    const api = window.Music;
-    if (!api) return;
+  /**
+   * The music control: a fixed-size toggle and the playing track. Its size never changes
+   * with the music state, so toggling never moves anything. Returns `null` without music.js.
+   */
+  function musicToggle() {
+    if (!window.Music) return null;
     const box = document.createElement("div");
     box.className = "music";
-    box.innerHTML = `<button type="button" aria-pressed="false"></button><small>${esc(COPY.music_preview_note)}</small>`;
+    box.innerHTML = `<button type="button" aria-pressed="false"></button><p class="tune"><a target="_blank" rel="noopener"></a><small><span></span><img src="/wrapped/deezer.svg" alt="Deezer" width="58" height="16"></small></p>`;
     const button = box.querySelector("button");
-    const note = box.querySelector("small");
-    const show = (state) => {
+    const title = box.querySelector("a");
+    const byline = box.querySelector("small");
+    const artist = byline.querySelector("span");
+    const show = ({ state, track }) => {
       button.textContent =
         state === "on" ? COPY.music_on : state === "unavailable" ? COPY.music_unavailable : COPY.music_off;
       button.setAttribute("aria-pressed", String(state === "on"));
       button.disabled = state === "unavailable";
-      note.hidden = state === "unavailable";
+      const shown = state !== "unavailable" && track;
+      title.textContent = shown ? track.title : state === "unavailable" ? COPY.music_unavailable_note : "";
+      artist.textContent = shown ? track.artist : "";
+      byline.hidden = !shown;
+      if (shown && track.link) title.href = track.link;
+      else title.removeAttribute("href");
     };
     button.addEventListener("click", () => music("toggle"));
-    window.addEventListener("wrapped-music", (e) => show(e.detail));
-    show(attempt(() => api.state) ?? "off");
-    document.body.append(box);
+    title.addEventListener("click", (e) => {
+      if (!title.href || !tg?.openLink) return;
+      e.preventDefault();
+      attempt(() => tg.openLink(title.href));
+    });
+    window.addEventListener("wrapped-music", (e) => attempt(() => show(e.detail)));
+    show({ state: attempt(() => window.Music.state) ?? "off", track: attempt(() => window.Music.track) ?? null });
     document.documentElement.classList.add("has-music");
+    return box;
   }
 })();

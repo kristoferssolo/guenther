@@ -34,14 +34,11 @@
     max(env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px)) +
       var(--tg-content-safe-area-inset-left, 0px)
   );
-  /* Bottom space kept clear of the music toggle and, while it shows, the player strip. */
+  /* Bottom space of each story slide kept clear of the music control. */
   --dock: 0px;
 }
 html.has-music {
   --dock: 72px;
-}
-html.has-music.music-strip {
-  --dock: 160px;
 }
 
 * {
@@ -735,7 +732,7 @@ body.sheet-mode {
   overflow-x: clip;
 }
 .sheet {
-  padding-bottom: calc(var(--ib) + 48px + var(--dock));
+  padding-bottom: calc(var(--ib) + 48px);
 }
 .band {
   max-width: 1240px;
@@ -894,34 +891,35 @@ svg text {
   }
 }
 
-/* Music toggle and Spotify player strip. The strip stays rendered offscreen until playback starts. */
+/* Music control. Fixed size in every state: on the story it sits in the reserved --dock
+   space below each slide; on the sheet it is in the flow of the header, so it covers nothing. */
 .music {
   position: fixed;
   z-index: 5;
   left: max(calc(var(--il) + 16px), calc(50vw - 224px));
   right: max(calc(var(--ir) + 16px), calc(50vw - 224px));
   bottom: calc(var(--ib) + 12px);
+  height: 44px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   background: #15151e;
   color: #fff;
 }
-.sheet-mode .music {
-  left: calc(var(--il) + 16px);
-}
-html.music-strip .music {
-  bottom: calc(var(--ib) + 100px);
+.sheet .music {
+  position: static;
+  max-width: 448px;
+  margin-top: 12px;
 }
 .music button {
-  flex-shrink: 0;
-  white-space: nowrap;
-  min-height: 44px;
-  min-width: 44px;
-  padding: 0 14px;
+  flex: none;
+  width: 12ch;
+  height: 44px;
+  padding: 0;
   background: #15151e;
   color: #fff;
   border: 1px solid #fff;
+  font: inherit;
   font-weight: 700;
   cursor: pointer;
 }
@@ -930,47 +928,48 @@ html.music-strip .music {
   color: #15151e;
 }
 .music button:disabled {
-  flex-shrink: 1;
-  white-space: normal;
-  text-align: left;
-  padding: 6px 14px;
   border-color: #6e6e80;
   color: #9b9bab;
   cursor: default;
 }
-.music small {
+.tune {
+  flex: 1;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
   font-size: 12px;
+  line-height: 18px;
+}
+.tune a,
+.tune span {
+  font-size: inherit;
   color: #fff;
-  padding-right: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.player {
-  position: fixed;
-  z-index: 4;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  max-width: 480px;
-  margin: 0 auto;
-  padding: 0 max(16px, var(--ir)) calc(var(--ib) + 8px) max(16px, var(--il));
-  transform: translateY(calc(100% + 24px));
+.tune small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: inherit;
 }
-html.music-strip .player {
-  transform: none;
-}
-/* A light embed inside a dark page gets an opaque backdrop unless the schemes match. */
-.player iframe {
+.tune img {
+  flex: none;
   display: block;
-  width: 100%;
-  height: 80px;
-  border: 0;
-  border-radius: 12px;
-  color-scheme: normal;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .player {
-    transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-  .music {
-    transition: bottom 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
+/* The unavailable note has no byline and may take both lines. */
+.tune a:not([href]) {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.tune a {
+  font-weight: 700;
+  text-decoration: none;
+}
+.tune a[href] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
