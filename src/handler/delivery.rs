@@ -1,10 +1,10 @@
 use crate::handler::{HandlerError, Result};
-use crate::{
-    cache::CachedMedia,
+use guenther_core::{
     comments::TELEGRAM_CAPTION_LIMIT,
     config::Platform,
     utils::{MediaKind, truncate_with_ellipsis},
 };
+use guenther_media::cache::CachedMedia;
 use std::path::PathBuf;
 use teloxide::{
     Bot,

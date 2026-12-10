@@ -1,0 +1,22 @@
+[package]
+name = "guenther-web-page"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+encoding_rs.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+scraper.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+claims.workspace = true
+rstest.workspace = true
+
+[lints]
+workspace = true

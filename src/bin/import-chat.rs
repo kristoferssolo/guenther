@@ -1,10 +1,7 @@
 use color_eyre::eyre::{Result, bail, eyre};
 use dotenvy::dotenv;
-use guenther::{
-    chat_messages::{ChatMessages, DEFAULT_STORED_MEDIA_DIR, StoredMedia, import_chat_export_file},
-    db,
-    telemetry::setup_logger,
-};
+use guenther_chat_messages::{ChatMessages, StoredMedia, import_chat_export_file};
+use guenther_core::{config::DEFAULT_STORED_MEDIA_DIR, db, telemetry::setup_logger};
 use std::{env, ffi::OsString, path::PathBuf};
 
 const USAGE: &str = "Usage: import-chat [--bot-user-id <id>]... <path-to-result.json>";

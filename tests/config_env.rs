@@ -1,7 +1,7 @@
-use guenther::{
+use guenther::handler::UploadLimits;
+use guenther_core::{
     config::{Config, Platform},
     db::DEFAULT_DATABASE_URL,
-    handler::UploadLimits,
 };
 use rstest::rstest;
 use std::path::Path;

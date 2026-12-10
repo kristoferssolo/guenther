@@ -1,25 +1,26 @@
 use color_eyre::eyre::WrapErr;
 use dotenvy::dotenv;
 use guenther::{
-    cache::MediaCache,
-    chat_messages::{ChatMessages, StoredMedia},
     commands::{AdminContext, CommandContext, RouteAction, answer, route_message},
+    handler::{HandlerError, MediaFitter, MediaHandlers, UploadLimits},
+    status::BotStatus,
+};
+use guenther_chat_messages::{ChatMessages, StoredMedia};
+use guenther_core::{
     comments::{Comments, failure_comment},
     config::Config,
     db,
-    download::platform::Downloader,
-    f1::F1,
     ffmpeg::Ffmpeg,
-    handler::{HandlerError, MediaFitter, MediaHandlers, MediaLink, UploadLimits},
-    inline::answer_inline_query,
-    media_posts::MediaPosts,
-    mini_app::{self, MediaFiles, MiniApp},
-    status::BotStatus,
     telemetry::{ErrorChain, setup_logger},
     utils::{NO_LINK_PREVIEW, text_or_caption},
-    voice_lines::VoiceLines,
-    wrapped::{FinalePost, VerdictStore, Wrapped},
 };
+use guenther_f1::F1;
+use guenther_media::{
+    cache::MediaCache, download::platform::Downloader, link::MediaLink, media_posts::MediaPosts,
+};
+use guenther_mini_app::{MediaFiles, MiniApp};
+use guenther_voice_lines::{VoiceLines, inline::answer_inline_query};
+use guenther_wrapped::{FinalePost, VerdictStore, Wrapped};
 use std::{net::SocketAddr, sync::Arc, time::Instant};
 use teloxide::{
     dispatching::{UpdateFilterExt, UpdateHandler},
@@ -30,19 +31,22 @@ use teloxide::{
 use tokio::net::TcpListener;
 use tracing::{Instrument, Span, debug, error, error_span, info, warn};
 
-use guenther::telegram_file::TelegramFiles;
 #[cfg(feature = "llm-captions")]
-use guenther::{
-    handler::ReplyResponder, llm::Captioner, mini_app::Verdicts, prompt_store::PromptStore,
-    reply_threads::ReplyThreads, web_page::PageFetcher,
-};
+use guenther::handler::ReplyResponder;
+use guenther_core::telegram_file::TelegramFiles;
+#[cfg(feature = "llm-captions")]
+use guenther_llm::{Captioner, prompt_store::PromptStore, reply_threads::ReplyThreads};
+#[cfg(feature = "llm-captions")]
+use guenther_mini_app::Verdicts;
+#[cfg(feature = "llm-captions")]
+use guenther_web_page::PageFetcher;
 #[cfg(feature = "llm-captions")]
 use sqlx::SqlitePool;
 #[cfg(feature = "llm-captions")]
 use teloxide::types::Me;
 
 #[cfg(feature = "bingo")]
-use guenther::bingo::{AdminCache, BingoStore, answer_callback, observe_message_users};
+use guenther_bingo::{AdminCache, BingoStore, answer_callback, observe_message_users};
 
 #[derive(Clone)]
 struct AppState {
@@ -206,7 +210,7 @@ async fn start_mini_app(addr: SocketAddr, mini_app: MiniApp) -> color_eyre::Resu
         .wrap_err_with(|| format!("Failed to bind the Mini App server to {addr}"))?;
     info!(%addr, "Mini App server listening");
     tokio::spawn(async move {
-        if let Err(err) = mini_app::serve(listener, mini_app).await {
+        if let Err(err) = guenther_mini_app::serve(listener, mini_app).await {
             error!(error = %ErrorChain(&err), "Mini App server stopped");
         }
     });
@@ -514,7 +518,9 @@ mod tests {
     use super::*;
     use claims::assert_ok;
     use futures::stream::{self, Empty};
-    use guenther::config::{CobaltConfig, F1Config, FfmpegConfig, PlatformConfig, TelegramConfig};
+    use guenther_core::config::{
+        CobaltConfig, F1Config, FfmpegConfig, PlatformConfig, TelegramConfig,
+    };
     use std::{convert::Infallible, sync::Mutex};
     use teloxide::{
         dptree::di::DependencyMap,
@@ -566,7 +572,7 @@ mod tests {
         let wrapped_media = MediaFiles::new(
             Bot::new("1:token"),
             TelegramFiles::default(),
-            StoredMedia::new(guenther::chat_messages::DEFAULT_STORED_MEDIA_DIR),
+            StoredMedia::new(guenther_core::config::DEFAULT_STORED_MEDIA_DIR),
             Ffmpeg::new(&FfmpegConfig::default()),
         );
         let wrapped = assert_ok!(Wrapped::new(pool, jiff::tz::TimeZone::UTC));

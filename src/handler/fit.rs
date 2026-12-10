@@ -1,4 +1,4 @@
-use crate::{
+use guenther_core::{
     config::TelegramConfig,
     ffmpeg::{Ffmpeg, FfmpegError},
     telemetry::ErrorChain,

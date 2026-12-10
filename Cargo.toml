@@ -1,31 +1,88 @@
 [package]
 name = "guenther"
-version = "0.1.0"
-authors = ["Kristofers Solo <dev@kristofers.xyz>"]
-edition = "2024"
-license = "MIT OR Apache-2.0"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
 default-run = "guenther"
 
 [features]
 default = []
-bingo = []
-voice-line-capture = []
-llm-captions = ["dep:base64", "dep:encoding_rs", "dep:scraper"]
+bingo = ["dep:guenther-bingo"]
+voice-line-capture = ["guenther-voice-lines/capture"]
+llm-captions = ["dep:guenther-llm", "dep:guenther-web-page", "guenther-core/openrouter", "guenther-mini-app/verdicts"]
 
 [dependencies]
+axum.workspace = true
+chrono.workspace = true
+color-eyre.workspace = true
+dotenvy.workspace = true
+guenther-bingo = { workspace = true, optional = true }
+guenther-chat-messages.workspace = true
+guenther-core.workspace = true
+guenther-f1.workspace = true
+guenther-llm = { workspace = true, optional = true }
+guenther-media.workspace = true
+guenther-mini-app.workspace = true
+guenther-voice-lines.workspace = true
+guenther-web-page = { workspace = true, optional = true }
+guenther-wrapped.workspace = true
+regex.workspace = true
+sqlx.workspace = true
+strum.workspace = true
+teloxide.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+claims.workspace = true
+futures.workspace = true
+jiff.workspace = true
+rstest.workspace = true
+serde_json.workspace = true
+temp-env.workspace = true
+
+[lints]
+workspace = true
+
+[workspace]
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+authors = ["Kristofers Solo <dev@kristofers.xyz>"]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+guenther-bingo = { path = "crates/bingo" }
+guenther-chat-messages = { path = "crates/chat-messages" }
+guenther-core = { path = "crates/core" }
+guenther-f1 = { path = "crates/f1" }
+guenther-llm = { path = "crates/llm" }
+guenther-media = { path = "crates/media" }
+guenther-mini-app = { path = "crates/mini-app" }
+guenther-raster = { path = "crates/raster" }
+guenther-voice-lines = { path = "crates/voice-lines" }
+guenther-web-page = { path = "crates/web-page" }
+guenther-wrapped = { path = "crates/wrapped" }
+
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
-base64 = { version = "0.23", optional = true }
+base64 = "0.23"
 chrono = { version = "0.4", features = ["serde"] }
 color-eyre = "0.6"
 dotenvy = "0.15"
-encoding_rs = { version = "0.8", optional = true }
+encoding_rs = "0.8"
 futures = "0.3"
 hex = "0.4"
 hmac = "0.13"
 infer = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # The runtime image has no system tz database, so bundle one as a fallback.
-jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
+jiff = { version = "1.1", features = ["tzdb-bundle-always"] }
 noto-sans-mono-bitmap = { version = "0.4", default-features = false, features = [
   "bold",
   "regular",
@@ -38,9 +95,9 @@ noto-sans-mono-bitmap = { version = "0.4", default-features = false, features = 
   "unicode-specials",
 ] }
 rand = "0.10"
-regex = "1.12"
+regex = "1.13"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
-scraper = { version = "0.29", default-features = false, optional = true }
+scraper = { version = "0.29", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -50,17 +107,15 @@ teloxide = { version = "0.17", default-features = false, features = ["ctrlc_hand
 tempfile = "3"
 thiserror = "2.0"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
-toml = "1.1"
+toml = "1.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["registry", "env-filter"] }
 url = "2.5"
-
-[dev-dependencies]
 claims = "0.8"
-rstest = "0.28"
+rstest = "0.29"
 temp-env = "0.3"
 
-[lints.clippy]
+[workspace.lints.clippy]
 pedantic = { level = "deny", priority = -1 }
 nursery = { level = "deny", priority = -1 }
 must_use_candidate = "allow"

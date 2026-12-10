@@ -1,13 +1,11 @@
 use chrono::DateTime;
 use claims::{assert_err, assert_ok, assert_some};
-use guenther::{
-    chat_messages::{
-        ChatMessages, ImportError, ImportSummary, StoredMedia, content_hash, import_chat_export,
-        import_chat_export_file,
-    },
-    db,
-    wrapped::{Seat, Wrapped},
+use guenther_chat_messages::{
+    ChatMessages, ImportError, ImportSummary, StoredMedia, content_hash, import_chat_export,
+    import_chat_export_file,
 };
+use guenther_core::db;
+use guenther_wrapped::{Seat, Wrapped};
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;

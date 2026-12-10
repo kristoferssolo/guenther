@@ -1,15 +1,17 @@
-use crate::{
-    cache::CachedMedia,
-    handler::{caption::fetch_cached, delivery::extract_cached_media},
-    llm::{Captioner, Conversation, LinkedPage, LlmError, ReplyRequest, Speaker, ThreadMessage},
-    prompt_store::PromptStore,
-    reply_threads::{BotMessage, Exchange, Parent, ReplyThreads, Thread},
+use crate::handler::{caption::fetch_cached, delivery::extract_cached_media};
+use chrono::Utc;
+use guenther_core::{
     telegram_file::TelegramFiles,
     telemetry::ErrorChain,
     utils::{MediaKind, replied_to, text_or_caption},
-    web_page::PageFetcher,
 };
-use chrono::Utc;
+use guenther_llm::{
+    Captioner, Conversation, LinkedPage, LlmError, ReplyRequest, Speaker, ThreadMessage,
+    prompt_store::PromptStore,
+    reply_threads::{BotMessage, Exchange, Parent, ReplyThreads, Thread},
+};
+use guenther_media::cache::CachedMedia;
+use guenther_web_page::PageFetcher;
 use std::{
     collections::{HashMap, hash_map::Entry},
     io,
