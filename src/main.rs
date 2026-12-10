@@ -10,8 +10,9 @@ use guenther::{
     download::platform::Downloader,
     f1::F1,
     ffmpeg::Ffmpeg,
-    handler::{HandlerError, MediaFitter, MediaHandlers, MediaLink, UploadLimits},
+    handler::{HandlerError, MediaFitter, MediaHandlers, UploadLimits},
     inline::answer_inline_query,
+    link::MediaLink,
     media_posts::MediaPosts,
     mini_app::{self, MediaFiles, MiniApp},
     status::BotStatus,
@@ -566,7 +567,7 @@ mod tests {
         let wrapped_media = MediaFiles::new(
             Bot::new("1:token"),
             TelegramFiles::default(),
-            StoredMedia::new(guenther::chat_messages::DEFAULT_STORED_MEDIA_DIR),
+            StoredMedia::new(guenther::config::DEFAULT_STORED_MEDIA_DIR),
             Ffmpeg::new(&FfmpegConfig::default()),
         );
         let wrapped = assert_ok!(Wrapped::new(pool, jiff::tz::TimeZone::UTC));

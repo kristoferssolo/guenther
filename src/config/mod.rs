@@ -6,7 +6,6 @@ mod openrouter;
 mod platform;
 mod telegram;
 
-use crate::chat_messages::DEFAULT_STORED_MEDIA_DIR;
 use jiff::tz::TimeZone;
 use std::{
     env,
@@ -30,6 +29,10 @@ const DEFAULT_HTTP_ADDR: SocketAddr =
 /// The Mini App short name set in `BotFather` unless `MINI_APP_SHORT_NAME`
 /// says otherwise.
 const DEFAULT_MINI_APP_SHORT_NAME: &str = "wrapped";
+
+/// Where chat imports store sticker and GIF files unless `WRAPPED_MEDIA_DIR`
+/// says otherwise; next to the default database, on the bot's data volume
+pub const DEFAULT_STORED_MEDIA_DIR: &str = "data/wrapped-media";
 
 #[derive(Debug, Clone)]
 pub struct Config {

@@ -2,7 +2,6 @@
 mod caption;
 mod delivery;
 mod fit;
-mod link;
 #[cfg(feature = "llm-captions")]
 mod reply;
 
@@ -11,15 +10,13 @@ use crate::{
     comments::Comments,
     config::{Platform, PlatformConfig},
     download::{DownloadError, platform::Downloader},
-    handler::{
-        delivery::{
-            Delivery, DeliveryFailure, compose_caption, send_media, should_include_source_text,
-            too_large_notice,
-        },
-        link::is_instagram_video_url,
+    handler::delivery::{
+        Delivery, DeliveryFailure, compose_caption, send_media, should_include_source_text,
+        too_large_notice,
     },
+    link::{LinkExtractor, MediaLink, is_instagram_video_url},
     media_posts::MediaPosts,
-    status::{MediaStats, ReelOutcome},
+    media_stats::{MediaStats, ReelOutcome},
     telemetry::ErrorChain,
 };
 #[cfg(feature = "llm-captions")]
@@ -39,12 +36,9 @@ use teloxide::{
 use thiserror::Error;
 use tracing::{info, warn};
 
+pub use crate::handler::fit::{MediaFitter, UploadLimits};
 #[cfg(feature = "llm-captions")]
 pub use crate::handler::reply::{BotReply, ReplyResponder};
-pub use crate::handler::{
-    fit::{MediaFitter, UploadLimits},
-    link::{LinkExtractor, MediaLink},
-};
 
 #[derive(Debug, Error)]
 pub enum HandlerError {

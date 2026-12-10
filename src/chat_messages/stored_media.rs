@@ -8,10 +8,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Where files are stored unless `WRAPPED_MEDIA_DIR` says otherwise; next to
-/// the default database, on the bot's data volume
-pub const DEFAULT_STORED_MEDIA_DIR: &str = "data/wrapped-media";
-
 /// Larger files are hashed but not stored. Stickers are at most 512 KB, and
 /// the Mini App shows no file above this size.
 const MAX_STORED_MEDIA_BYTES: usize = 8 * 1024 * 1024;

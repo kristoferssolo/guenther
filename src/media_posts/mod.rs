@@ -8,7 +8,7 @@ pub use crate::media_posts::{
 
 use crate::{
     db,
-    handler::MediaLink,
+    link::MediaLink,
     utils::{MessageSender, UserIdOutOfRange},
 };
 use chrono::{DateTime, Utc};

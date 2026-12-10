@@ -9,7 +9,7 @@ pub use crate::chat_messages::{
     },
     kind::{ChatMessageKind, MessageSource},
     reactions::MessageReactionSet,
-    stored_media::{DEFAULT_STORED_MEDIA_DIR, StoredMedia, content_hash},
+    stored_media::{StoredMedia, content_hash},
 };
 
 use crate::{

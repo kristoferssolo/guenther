@@ -1,4 +1,4 @@
-use crate::{config::PlatformConfig, handler::LinkExtractor};
+use crate::{config::PlatformConfig, link::LinkExtractor};
 use regex::{Error as RegexError, Regex};
 use std::collections::HashSet;
 use url::Url;

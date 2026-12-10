@@ -1,13 +1,10 @@
 //! Health report for the admin `/status` command.
 
-mod stats;
-
-pub use crate::status::stats::{LastReel, MediaStats, ReelOutcome};
-
 use crate::{
     cache::{CacheCount, MediaCache},
     config::Platform,
     handler::MediaHandlers,
+    media_stats::ReelOutcome,
     telemetry::ErrorChain,
 };
 use std::{

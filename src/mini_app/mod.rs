@@ -182,8 +182,7 @@ pub async fn serve(listener: TcpListener, app: MiniApp) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::{
-        chat_messages::DEFAULT_STORED_MEDIA_DIR,
-        config::{F1Config, FfmpegConfig},
+        config::{DEFAULT_STORED_MEDIA_DIR, F1Config, FfmpegConfig},
         db,
     };
     use axum::http::{Method, StatusCode};

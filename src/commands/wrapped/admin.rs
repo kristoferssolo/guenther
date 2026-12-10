@@ -243,8 +243,8 @@ async fn wrapped_chat(
 mod tests {
     use super::*;
     use crate::{
-        chat_messages::{DEFAULT_STORED_MEDIA_DIR, StoredMedia},
-        config::{F1Config, FfmpegConfig},
+        chat_messages::StoredMedia,
+        config::{DEFAULT_STORED_MEDIA_DIR, F1Config, FfmpegConfig},
         db,
         ffmpeg::Ffmpeg,
         telegram_file::TelegramFiles,

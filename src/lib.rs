@@ -11,9 +11,11 @@ pub mod f1;
 pub mod ffmpeg;
 pub mod handler;
 pub mod inline;
+pub mod link;
 #[cfg(feature = "llm-captions")]
 pub mod llm;
 pub mod media_posts;
+pub mod media_stats;
 pub mod mini_app;
 #[cfg(feature = "llm-captions")]
 pub mod prompt_store;

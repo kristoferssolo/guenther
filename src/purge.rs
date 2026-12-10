@@ -1,7 +1,7 @@
 use crate::{
     cache::{CacheError, MediaCache},
     config::Platform,
-    handler::LinkExtractor,
+    link::LinkExtractor,
     telemetry::ErrorChain,
 };
 use std::fmt::{self, Display, Formatter};
