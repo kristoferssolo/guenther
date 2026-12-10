@@ -1,6 +1,7 @@
 //! Stickers and GIFs fetched through the bot for the Mini App, so the client
-//! never sees the bot token or a Bot API file URL. Imported files without a
-//! Telegram file id come from the files the import stored.
+//! never sees the bot token or a Bot API file URL, and for the stills on the
+//! Wrapped album. Imported files without a Telegram file id come from the
+//! files the import stored.
 
 use crate::{
     chat_messages::StoredMedia,
@@ -40,13 +41,13 @@ pub enum MediaError {
     #[error("Failed to read the stored file: {0}")]
     Stored(#[source] io::Error),
 
-    #[error("Failed to convert the GIF to WebM: {0}")]
+    #[error("Failed to convert the file: {0}")]
     Convert(#[from] FfmpegError),
 
-    #[error("Failed to pass the GIF to ffmpeg: {0}")]
+    #[error("Failed to pass the file to ffmpeg: {0}")]
     ConvertFile(#[source] io::Error),
 
-    #[error("Converting the GIF to WebM took longer than {CONVERT_TIMEOUT:?}")]
+    #[error("Converting the file took longer than {CONVERT_TIMEOUT:?}")]
     ConvertTimeout,
 
     /// Too large, or a format the page cannot show, such as an animated
@@ -108,7 +109,8 @@ pub enum Videos {
 
 /// Fetches stickers and GIFs by `file_id`, or from `stored` without one, and
 /// caches them by [`TopFile::id`], including files that cannot be shown.
-/// GIFs converted to `WebM` are cached separately.
+///
+/// GIFs converted to `WebM` and first-frame stills are cached separately.
 #[derive(Debug, Clone)]
 pub struct MediaFiles {
     bot: Bot,
@@ -117,7 +119,7 @@ pub struct MediaFiles {
     ffmpeg: Ffmpeg,
     cache: Arc<Mutex<Cache>>,
     /// Held while converting, so one ffmpeg runs at a time and concurrent
-    /// requests for a GIF convert it once
+    /// requests for a file convert it once
     converting: Arc<AsyncMutex<()>>,
 }
 
@@ -149,6 +151,22 @@ impl MediaFiles {
         self.cached(&key, || self.to_webm(&media)).await
     }
 
+    /// The first frame of `file` as a PNG, for drawing on the Wrapped album.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file cannot be fetched or converted, or is
+    /// not shown, such as an animated (TGS) sticker.
+    pub async fn still(&self, file: &TopFile) -> Result<Media, MediaError> {
+        let media = self.cached(&file.id, || self.fetch(file)).await?;
+        if media.media_type == MediaType::Png {
+            return Ok(media);
+        }
+        let key = format!("{}.png", file.id);
+        let _converting = self.converting.lock().await;
+        self.cached(&key, || self.to_png(&media)).await
+    }
+
     /// The file cached under `key`, or the result of `load`, cached when it
     /// succeeds
     async fn cached<F>(&self, key: &str, load: impl FnOnce() -> F) -> Result<Media, MediaError>
@@ -172,40 +190,76 @@ impl MediaFiles {
     /// `mp4` as silent VP9 `WebM`. Realtime encoding is fast and good enough
     /// for a GIF shown once.
     async fn to_webm(&self, mp4: &Media) -> Result<CachedFile, MediaError> {
+        let output = [
+            "-an",
+            "-c:v",
+            "libvpx-vp9",
+            "-pix_fmt",
+            "yuv420p",
+            "-b:v",
+            "0",
+            "-crf",
+            "34",
+            "-deadline",
+            "realtime",
+            "-cpu-used",
+            "8",
+            "-row-mt",
+            "1",
+        ];
+        let bytes = self.convert(mp4, &[], &output, "out.webm").await?;
+        Ok(CachedFile::Shown(Media {
+            media_type: MediaType::Webm,
+            bytes,
+        }))
+    }
+
+    /// The first frame of `media` as a PNG.
+    async fn to_png(&self, media: &Media) -> Result<CachedFile, MediaError> {
+        // ffmpeg's built-in VP9 decoder drops the alpha channel of video
+        // stickers; libvpx keeps it.
+        let input: &[&str] = if media.media_type == MediaType::Webm {
+            &["-c:v", "libvpx-vp9"]
+        } else {
+            &[]
+        };
+        let bytes = self
+            .convert(media, input, &["-frames:v", "1"], "out.png")
+            .await?;
+        Ok(CachedFile::Shown(Media {
+            media_type: MediaType::Png,
+            bytes,
+        }))
+    }
+
+    /// `media` run through ffmpeg with `input` options before the input file
+    /// and `output` options after it, written to a file named `output_name`.
+    async fn convert(
+        &self,
+        media: &Media,
+        input: &[&str],
+        output: &[&str],
+        output_name: &str,
+    ) -> Result<Bytes, MediaError> {
         let dir = tempfile::tempdir().map_err(MediaError::ConvertFile)?;
-        let input = dir.path().join("gif.mp4");
-        let output = dir.path().join("gif.webm");
-        fs::write(&input, &mp4.bytes)
+        let input_path = dir.path().join("input");
+        let output_path = dir.path().join(output_name);
+        fs::write(&input_path, &media.bytes)
             .await
             .map_err(MediaError::ConvertFile)?;
-        let args = [
-            OsStr::new("-i"),
-            input.as_os_str(),
-            OsStr::new("-an"),
-            OsStr::new("-c:v"),
-            OsStr::new("libvpx-vp9"),
-            OsStr::new("-pix_fmt"),
-            OsStr::new("yuv420p"),
-            OsStr::new("-b:v"),
-            OsStr::new("0"),
-            OsStr::new("-crf"),
-            OsStr::new("34"),
-            OsStr::new("-deadline"),
-            OsStr::new("realtime"),
-            OsStr::new("-cpu-used"),
-            OsStr::new("8"),
-            OsStr::new("-row-mt"),
-            OsStr::new("1"),
-            output.as_os_str(),
-        ];
+        let args = input
+            .iter()
+            .map(OsStr::new)
+            .chain([OsStr::new("-i"), input_path.as_os_str()])
+            .chain(output.iter().map(OsStr::new))
+            .chain([output_path.as_os_str()]);
         timeout(CONVERT_TIMEOUT, self.ffmpeg.run(args))
             .await
             .map_err(|_| MediaError::ConvertTimeout)??;
-        let bytes = fs::read(&output).await.map_err(MediaError::ConvertFile)?;
-        Ok(CachedFile::Shown(Media {
-            media_type: MediaType::Webm,
-            bytes: bytes.into(),
-        }))
+        let bytes = fs::read(&output_path)
+            .await
+            .map_err(MediaError::ConvertFile)?;
+        Ok(bytes.into())
     }
 
     async fn fetch(&self, file: &TopFile) -> Result<CachedFile, MediaError> {
@@ -491,6 +545,48 @@ mod tests {
         assert_eq!(MediaType::sniff(&webm.bytes), Some(MediaType::Webm));
         let mp4 = assert_ok!(media.get(&gif, Videos::Any).await);
         assert_eq!(mp4.bytes, H264_GIF);
+    }
+
+    #[tokio::test]
+    async fn png_stickers_are_their_own_still() {
+        let (bot, _) = fake_bot_api(TGS).await;
+        let dir = assert_ok!(tempfile::tempdir());
+        let sticker = stored_file(dir.path(), PNG).await;
+        // Without ffmpeg, any conversion would fail
+        let media = media_files_with(bot, dir.path(), Path::new("/nonexistent/ffmpeg"));
+
+        let still = assert_ok!(media.still(&sticker).await);
+        assert_eq!(still.media_type, MediaType::Png);
+        assert_eq!(still.bytes, PNG);
+    }
+
+    /// Needs ffmpeg on `PATH`
+    #[tokio::test]
+    #[ignore = "requires ffmpeg"]
+    async fn gif_stills_are_their_first_frame_as_png() {
+        let (bot, _) = fake_bot_api(TGS).await;
+        let dir = assert_ok!(tempfile::tempdir());
+        let gif = stored_file(dir.path(), H264_GIF).await;
+        let media = media_files(bot, dir.path());
+
+        let still = assert_ok!(media.still(&gif).await);
+        assert_eq!(still.media_type, MediaType::Png);
+        let frame = assert_ok!(image::load_from_memory_with_format(
+            &still.bytes,
+            image::ImageFormat::Png
+        ))
+        .into_rgba8();
+        assert_eq!(frame.dimensions(), (64, 48));
+        // This pixel is about (68, 54, 69) in the first frame and about
+        // (40, 25, 25) in the four after it.
+        let [red, green, blue, _] = frame.get_pixel(58, 34).0;
+        for (channel, expected) in [(red, 68), (green, 54), (blue, 69)] {
+            assert!(
+                channel.abs_diff(expected) <= 8,
+                "{:?}",
+                frame.get_pixel(58, 34)
+            );
+        }
     }
 
     #[test]

@@ -8,7 +8,10 @@ use crate::{
     raster::{Font, Rect, Size, Weight, draw_line, fill_rect, wrap_text},
     wrapped::album::theme::{Color, Theme},
 };
-use image::{Rgba, RgbaImage};
+use image::{
+    Rgba, RgbaImage,
+    imageops::{self, FilterType},
+};
 
 pub const WIDTH: u32 = 1_080;
 pub const HEIGHT: u32 = 1_350;
@@ -28,6 +31,11 @@ pub const SMALL_BOLD: Font = Font::new(Size::Small, Weight::Bold);
 pub const HEADING: Font = Font::new(Size::Large, Weight::Bold);
 /// Body rows step by this much.
 const ROW: u32 = 44;
+/// The box a sticker or GIF still is scaled to fit.
+const STILL_WIDTH: u32 = 420;
+const STILL_HEIGHT: u32 = 300;
+/// Between a still and the text beside it.
+const STILL_GAP: u32 = 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
@@ -159,6 +167,56 @@ impl Slide {
         self.gap(font.height().saturating_add(16));
     }
 
+    /// `still` scaled to fit a box at the left, with a large `figure` and a
+    /// dim `note` to the right of the box, centred on the still. The still
+    /// shrinks to the space left above the footer.
+    pub fn still(&mut self, still: &RgbaImage, figure: &str, note: Option<&str>) {
+        let (width, height) = fit(
+            still.dimensions(),
+            (STILL_WIDTH, STILL_HEIGHT.min(BOTTOM.saturating_sub(self.y))),
+        );
+        if width == 0 || height == 0 {
+            return;
+        }
+        let top = self.y;
+        let scaled = imageops::resize(still, width, height, FilterType::CatmullRom);
+        imageops::overlay(&mut self.image, &scaled, MARGIN.into(), top.into());
+
+        // A fixed column keeps the figures of stills of any width aligned.
+        let left = MARGIN.saturating_add(STILL_WIDTH).saturating_add(STILL_GAP);
+        let text_width = RIGHT.saturating_sub(left);
+        let font = fitted(figure, HEADING, 2, text_width);
+        let note_gap = 16;
+        let mut text_height = font.height();
+        if note.is_some() {
+            text_height = text_height
+                .saturating_add(note_gap)
+                .saturating_add(BODY.height());
+        }
+        self.y = top.saturating_add(height.saturating_sub(text_height) / 2);
+        let ink = self.theme.ink;
+        self.text(
+            &ellipsize(figure, font, text_width),
+            left,
+            font,
+            ink,
+            Align::Left,
+        );
+        if let Some(note) = note {
+            self.gap(font.height().saturating_add(note_gap));
+            let dim = self.theme.dim;
+            self.text(
+                &ellipsize(note, BODY, text_width),
+                left,
+                BODY,
+                dim,
+                Align::Left,
+            );
+        }
+        self.y = top.saturating_add(height.max(text_height));
+        self.gap(24);
+    }
+
     /// Body text, wrapped to the content width.
     pub fn paragraph(&mut self, text: &str, font: Font, color: Color) {
         let columns =
@@ -284,6 +342,31 @@ fn fitted(text: &str, font: Font, max_scale: u32, width: u32) -> Font {
     font.scaled(div(width, unscaled).clamp(1, max_scale.max(1)))
 }
 
+/// The size of `(width, height)` scaled up or down to fit `bounds`, keeping
+/// its aspect ratio and at least a pixel thin; `(0, 0)` for an empty size.
+fn fit((width, height): (u32, u32), (max_width, max_height): (u32, u32)) -> (u32, u32) {
+    if width == 0 || height == 0 {
+        return (0, 0);
+    }
+    // Products of two `u32`s fit in a `u64`.
+    let product = |left: u32, right: u32| u64::from(left).saturating_mul(u64::from(right));
+    let scale = |length: u32, max: u32, by: u32| {
+        let scaled = product(length, max).checked_div(u64::from(by)).unwrap_or(0);
+        u32::try_from(scaled).unwrap_or(u32::MAX)
+    };
+    if product(width, max_height) > product(height, max_width) {
+        (
+            max_width,
+            scale(height, max_width, width).max(1).min(max_height),
+        )
+    } else {
+        (
+            scale(width, max_height, height).max(1).min(max_width),
+            max_height,
+        )
+    }
+}
+
 /// `text` cut with `...` to fit `width` in `font`.
 pub fn ellipsize(text: &str, font: Font, width: u32) -> String {
     if font.text_width(text) <= width {
@@ -327,6 +410,16 @@ mod tests {
     #[case(1_234_567, "1,234,567")]
     fn groups_thousands(#[case] value: u32, #[case] expected: &str) {
         assert_eq!(thousands(value), expected);
+    }
+
+    #[rstest]
+    #[case::square_sticker((512, 512), (300, 300))]
+    #[case::wide_gif((480, 270), (420, 236))]
+    #[case::small_gif_scales_up((64, 48), (400, 300))]
+    #[case::thin_sticker((512, 1), (420, 1))]
+    #[case::empty((0, 10), (0, 0))]
+    fn stills_fit_their_box(#[case] size: (u32, u32), #[case] expected: (u32, u32)) {
+        assert_eq!(fit(size, (420, 300)), expected);
     }
 
     #[test]
