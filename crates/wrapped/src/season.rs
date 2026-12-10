@@ -2,7 +2,7 @@ use crate::{Result, WrappedError};
 use chrono::{DateTime, Utc};
 use guenther_f1::ScheduledRace;
 use jiff::{
-    Timestamp, ToSpan, Zoned,
+    Timestamp, ToSpan, ZonedDateTime,
     civil::{Date, Weekday},
     tz::TimeZone,
 };
@@ -19,7 +19,9 @@ pub struct Weekend {
 
 impl Weekend {
     fn of(race: &ScheduledRace, time_zone: &TimeZone) -> Result<Self> {
-        let race_day = to_jiff(race.start)?.to_zoned(time_zone.clone()).date();
+        let race_day = to_jiff(race.start)?
+            .to_zoned_datetime(time_zone.clone())
+            .date();
         let since_friday = race_day.weekday().since(Weekday::Friday);
         let friday = race_day.checked_sub(i64::from(since_friday).days())?;
         let monday = friday.checked_add(3.days())?;
@@ -108,7 +110,7 @@ impl Season {
 ///
 /// Returns an error when `now` is out of range.
 pub fn current_year(time_zone: &TimeZone, now: DateTime<Utc>) -> Result<u32> {
-    let year = to_jiff(now)?.to_zoned(time_zone.clone()).year();
+    let year = to_jiff(now)?.to_zoned_datetime(time_zone.clone()).year();
     u32::try_from(year).map_err(|_| WrappedError::TimeOutOfRange)
 }
 
@@ -117,12 +119,12 @@ pub fn current_year(time_zone: &TimeZone, now: DateTime<Utc>) -> Result<u32> {
 /// # Errors
 ///
 /// Returns an error when `time` is out of range.
-pub fn zoned(time: DateTime<Utc>, time_zone: &TimeZone) -> Result<Zoned> {
-    Ok(to_jiff(time)?.to_zoned(time_zone.clone()))
+pub fn zoned(time: DateTime<Utc>, time_zone: &TimeZone) -> Result<ZonedDateTime> {
+    Ok(to_jiff(time)?.to_zoned_datetime(time_zone.clone()))
 }
 
 fn start_of(date: Date, time_zone: &TimeZone) -> Result<DateTime<Utc>> {
-    to_chrono(date.to_zoned(time_zone.clone())?.timestamp())
+    to_chrono(date.to_zoned_datetime(time_zone.clone())?.timestamp())
 }
 
 fn to_jiff(time: DateTime<Utc>) -> Result<Timestamp> {
