@@ -4,10 +4,12 @@ use crate::{
     chat_messages::{ChatMessages, is_recorded_chat},
     commands::{CommandContext, is_admin_chat, wrapped::admin::WrappedAdminCommand},
     f1::{F1, ScheduledRace},
+    mini_app::MediaFiles,
     telemetry::ErrorChain,
     utils::split_first_word,
-    wrapped::{Wrapped, WrappedReport, album},
+    wrapped::{Seat, TopFile, Wrapped, WrappedReport, album},
 };
+use axum::body::Bytes;
 use chrono::{DateTime, Utc};
 use strum::EnumString;
 use teloxide::{
@@ -159,12 +161,28 @@ async fn wrapped_album(
             "Wrapped albums are sent in the Wrapped chat or in a private chat with me.".to_owned(),
         );
     }
+    let (sticker, gif) = match report
+        .people
+        .iter()
+        .find(|person| person.user_id == user_id)
+        .map(|person| &person.seat)
+    {
+        Some(Seat::Race(stats)) => {
+            let media = context.wrapped_media;
+            tokio::join!(
+                still(media, stats.top_sticker.as_ref()),
+                still(media, stats.top_gif.as_ref()),
+            )
+        }
+        _ => (None, None),
+    };
     let rendered = tokio::task::spawn_blocking(move || {
         let person = report
             .people
             .iter()
             .find(|person| person.user_id == user_id)?;
-        Some(album::render(&report, person))
+        let pit_wall = album::PitWall::decode(sticker.as_deref(), gif.as_deref());
+        Some(album::render(&report, person, &pit_wall))
     })
     .await;
     match rendered {
@@ -181,6 +199,18 @@ async fn wrapped_album(
             Err("Failed to render your Wrapped album.".to_owned())
         }
     }
+}
+
+/// The PNG still of `file` for the album's Pit wall, or `None` when it has
+/// none, such as an animated (TGS) sticker.
+async fn still(media: &MediaFiles, file: Option<&TopFile>) -> Option<Bytes> {
+    let file = file?;
+    media
+        .still(file)
+        .await
+        .inspect_err(|err| warn!(error = %ErrorChain(err), id = file.id, "No Pit wall still"))
+        .ok()
+        .map(|still| still.bytes)
 }
 
 /// `/wrapped` arguments that change whether the sender is recorded.

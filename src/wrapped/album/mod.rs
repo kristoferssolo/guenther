@@ -14,6 +14,7 @@ use crate::wrapped::{
 };
 use image::{DynamicImage, ImageError, ImageFormat, RgbaImage, codecs::jpeg::JpegEncoder};
 use std::io::Cursor;
+use tracing::warn;
 
 pub use crate::wrapped::album::canvas::{HEIGHT, WIDTH};
 
@@ -28,10 +29,38 @@ pub struct Album {
     pub slides: Vec<Vec<u8>>,
 }
 
+/// Stills of a person's favourite sticker and GIF, drawn beside their counts
+/// on the Pit wall. Without one, the count shows alone.
+#[derive(Debug, Clone, Default)]
+pub struct PitWall {
+    pub sticker: Option<RgbaImage>,
+    pub gif: Option<RgbaImage>,
+}
+
+impl PitWall {
+    /// Decode the PNG stills `sticker` and `gif`, leaving out any that fail.
+    pub fn decode(sticker: Option<&[u8]>, gif: Option<&[u8]>) -> Self {
+        let decode = |png: &[u8]| {
+            image::load_from_memory_with_format(png, ImageFormat::Png)
+                .inspect_err(|err| warn!(error = %err, "Failed to decode a Pit wall still"))
+                .ok()
+                .map(DynamicImage::into_rgba8)
+        };
+        Self {
+            sticker: sticker.and_then(decode),
+            gif: gif.and_then(decode),
+        }
+    }
+}
+
 /// The slide images of `person` in `report`.
-fn slide_images(report: &WrappedReport, person: &PersonReport) -> Vec<RgbaImage> {
+fn slide_images(
+    report: &WrappedReport,
+    person: &PersonReport,
+    pit_wall: &PitWall,
+) -> Vec<RgbaImage> {
     match &person.seat {
-        Seat::Race(stats) => slides::full_album(report, person, stats),
+        Seat::Race(stats) => slides::full_album(report, person, stats, pit_wall),
         Seat::Reserve => vec![slides::reserve(report, person)],
     }
     .into_iter()
@@ -47,13 +76,17 @@ pub fn caption(report: &WrappedReport, person: &PersonReport) -> String {
     }
 }
 
-/// Render `person`'s album from `report`.
+/// Render `person`'s album from `report`, with `pit_wall` stills.
 ///
 /// # Errors
 ///
 /// Returns an error when a slide fails to encode.
-pub fn render(report: &WrappedReport, person: &PersonReport) -> Result<Album, ImageError> {
-    let slides = slide_images(report, person)
+pub fn render(
+    report: &WrappedReport,
+    person: &PersonReport,
+    pit_wall: &PitWall,
+) -> Result<Album, ImageError> {
+    let slides = slide_images(report, person, pit_wall)
         .into_iter()
         .map(|image| encode(image, ImageFormat::Png))
         .collect::<Result<_, _>>()?;
@@ -345,7 +378,7 @@ mod tests {
     #[test]
     fn full_album_on_a_light_livery_uses_black_ink() {
         let report = report(Some(team("mclaren", "McLaren", 141)));
-        let album = assert_ok!(render(&report, find(&report, EDGARS)));
+        let album = assert_ok!(render(&report, find(&report, EDGARS), &PitWall::default()));
 
         assert_eq!(album.caption, "Edgars, your 2026.");
         let slides: Vec<_> = album.slides.iter().map(|png| decode(png)).collect();
@@ -367,7 +400,7 @@ mod tests {
     #[test]
     fn full_album_without_a_livery_is_grey_with_white_ink() {
         let report = report(None);
-        let album = assert_ok!(render(&report, find(&report, EDGARS)));
+        let album = assert_ok!(render(&report, find(&report, EDGARS), &PitWall::default()));
 
         let identity = decode(assert_some!(album.slides.first()));
         assert_eq!(background(&identity), NO_TEAM);
@@ -380,7 +413,7 @@ mod tests {
     #[case::no_livery(None, NO_TEAM)]
     fn reserves_get_a_one_slide_summary(#[case] team: Option<Mention>, #[case] livery: Color) {
         let report = report(team);
-        let album = assert_ok!(render(&report, find(&report, MARCIS)));
+        let album = assert_ok!(render(&report, find(&report, MARCIS), &PitWall::default()));
 
         assert_eq!(album.caption, "Mārcis, your 2026: Reserve Driver.");
         assert_eq!(album.slides.len(), 1);
@@ -392,10 +425,15 @@ mod tests {
     #[test]
     fn slide_numbers_come_from_the_report() {
         let report = report(Some(team("mclaren", "McLaren", 141)));
-        let texts: Vec<Vec<String>> = slides::full_album(&report, find(&report, EDGARS), &stats())
-            .into_iter()
-            .map(|slide| slide.texts)
-            .collect();
+        let texts: Vec<Vec<String>> = slides::full_album(
+            &report,
+            find(&report, EDGARS),
+            &stats(),
+            &PitWall::default(),
+        )
+        .into_iter()
+        .map(|slide| slide.texts)
+        .collect();
         let on = |index: usize, expected: &[&str]| {
             let texts = assert_some!(texts.get(index));
             for text in expected {
@@ -466,7 +504,8 @@ mod tests {
     fn pit_wall_counts_stickers_and_gifs_without_a_favourite() {
         let report = report(None);
         let pit_wall = |stats: &DriverStats| {
-            let slides = slides::full_album(&report, find(&report, EDGARS), stats);
+            let slides =
+                slides::full_album(&report, find(&report, EDGARS), stats, &PitWall::default());
             assert_some!(slides.into_iter().nth(2)).texts
         };
         let mut stats = DriverStats {
@@ -488,6 +527,50 @@ mod tests {
             texts.iter().any(|text| text.starts_with("No stickers")),
             "{texts:?}"
         );
+    }
+
+    /// A square sticker and a wide GIF still, each a gradient so scaling
+    /// shows in previews.
+    fn pit_wall() -> PitWall {
+        let gradient = |width, height| {
+            RgbaImage::from_fn(width, height, |x, y| {
+                let shade = |value: u32| u8::try_from(value / 2).unwrap_or(u8::MAX);
+                Rgba([shade(x), shade(y), 0x80, 255])
+            })
+        };
+        PitWall {
+            sticker: Some(gradient(512, 512)),
+            gif: Some(gradient(480, 270)),
+        }
+    }
+
+    #[test]
+    fn pit_wall_draws_stills_beside_their_counts() {
+        const STICKER: Rgba<u8> = Rgba([0x12, 0x34, 0x56, 255]);
+        const GIF: Rgba<u8> = Rgba([0x65, 0x43, 0x21, 255]);
+        let report = report(None);
+        let pit_wall = PitWall {
+            sticker: Some(RgbaImage::from_pixel(512, 512, STICKER)),
+            gif: Some(RgbaImage::from_pixel(64, 48, GIF)),
+        };
+        let slides = slides::full_album(&report, find(&report, EDGARS), &stats(), &pit_wall);
+        let slide = assert_some!(slides.into_iter().nth(2));
+        let texts = slide.texts.clone();
+        let image = slide.finish();
+
+        assert!(has_pixel(&image, STICKER));
+        assert!(has_pixel(&image, GIF));
+        for text in ["x142 STICKER", "From CryingCats", "x37 GIF"] {
+            assert!(texts.iter().any(|drawn| drawn == text), "{texts:?}");
+        }
+    }
+
+    #[test]
+    fn pit_wall_skips_stills_that_fail_to_decode() {
+        let pit_wall = PitWall::decode(Some(b"not a png"), None);
+
+        assert!(pit_wall.sticker.is_none());
+        assert!(pit_wall.gif.is_none());
     }
 
     #[test]
@@ -512,7 +595,7 @@ mod tests {
         ] {
             let report = report(team);
             for (who, user_id) in [("full", EDGARS), ("reserve", MARCIS)] {
-                let album = assert_ok!(render(&report, find(&report, user_id)));
+                let album = assert_ok!(render(&report, find(&report, user_id), &pit_wall()));
                 for (index, png) in album.slides.iter().enumerate() {
                     let path = format!(
                         "target/wrapped-album-{label}-{who}-{}.png",
