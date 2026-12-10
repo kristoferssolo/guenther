@@ -1,18 +1,18 @@
 //! `/wrapped` commands that only work in the admin chat: `preview`, `post`,
 //! and `refresh`.
 
-use crate::{
-    commands::{
-        CommandContext, is_admin_chat,
-        wrapped::{busiest_chat_report, no_messages, season_races, wrapped_season},
-    },
-    f1::F1,
-    mini_app::MediaFiles,
-    telemetry::ErrorChain,
-    utils::{NO_LINK_PREVIEW, split_message},
-    wrapped::{FinalePost, VerdictStore, Wrapped},
+use crate::commands::{
+    CommandContext, is_admin_chat,
+    wrapped::{busiest_chat_report, no_messages, season_races, wrapped_season},
 };
 use chrono::{DateTime, Utc};
+use guenther_core::{
+    telemetry::ErrorChain,
+    utils::{NO_LINK_PREVIEW, split_message},
+};
+use guenther_f1::F1;
+use guenther_mini_app::MediaFiles;
+use guenther_wrapped::{FinalePost, VerdictStore, Wrapped};
 use teloxide::prelude::*;
 use tracing::{debug, info, warn};
 use url::Url;
@@ -242,15 +242,15 @@ async fn wrapped_chat(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        chat_messages::StoredMedia,
+    use claims::{assert_ok, assert_some};
+    use guenther_chat_messages::StoredMedia;
+    use guenther_core::{
         config::{DEFAULT_STORED_MEDIA_DIR, F1Config, FfmpegConfig},
         db,
         ffmpeg::Ffmpeg,
         telegram_file::TelegramFiles,
-        wrapped::VerdictKey,
     };
-    use claims::{assert_ok, assert_some};
+    use guenther_wrapped::VerdictKey;
     use jiff::tz::TimeZone;
     use tokio::net::TcpListener;
 

@@ -1,11 +1,10 @@
 //! Health report for the admin `/status` command.
 
-use crate::{
+use crate::handler::MediaHandlers;
+use guenther_core::{config::Platform, telemetry::ErrorChain};
+use guenther_media::{
     cache::{CacheCount, MediaCache},
-    config::Platform,
-    handler::MediaHandlers,
-    media_stats::ReelOutcome,
-    telemetry::ErrorChain,
+    stats::ReelOutcome,
 };
 use std::{
     error::Error,
@@ -186,15 +185,15 @@ fn root_cause(err: &(dyn Error + 'static)) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
+    use crate::handler::{MediaFitter, UploadLimits};
+    use claims::assert_ok;
+    use guenther_core::{
         comments::Comments,
         config::{CobaltConfig, FfmpegConfig, PlatformConfig},
         db,
-        download::platform::Downloader,
         ffmpeg::Ffmpeg,
-        handler::{MediaFitter, UploadLimits},
     };
-    use claims::assert_ok;
+    use guenther_media::download::platform::Downloader;
     use rstest::rstest;
     use std::sync::Arc;
     use tokio::net::TcpListener;

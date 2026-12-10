@@ -988,27 +988,25 @@ name = "guenther"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.23.1",
  "chrono",
  "claims",
  "color-eyre",
  "dotenvy",
- "encoding_rs",
  "futures",
- "hex",
- "hmac",
- "image",
- "infer",
+ "guenther-bingo",
+ "guenther-chat-messages",
+ "guenther-core",
+ "guenther-f1",
+ "guenther-llm",
+ "guenther-media",
+ "guenther-mini-app",
+ "guenther-voice-lines",
+ "guenther-web-page",
+ "guenther-wrapped",
  "jiff",
- "noto-sans-mono-bitmap",
- "rand",
  "regex",
- "reqwest 0.13.5",
  "rstest",
- "scraper",
- "serde",
  "serde_json",
- "sha2 0.11.1",
  "sqlx",
  "strum",
  "teloxide",
@@ -1016,9 +1014,232 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
- "toml",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "guenther-bingo"
+version = "0.1.0"
+dependencies = [
+ "claims",
+ "guenther-core",
+ "guenther-raster",
+ "image",
+ "rand",
+ "rstest",
+ "serde_json",
+ "sqlx",
+ "strum",
+ "teloxide",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "guenther-chat-messages"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "claims",
+ "guenther-core",
+ "hex",
+ "rstest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sqlx",
+ "strum",
+ "teloxide",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "guenther-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "claims",
+ "infer",
+ "jiff",
+ "rand",
+ "rstest",
+ "sqlx",
+ "strum",
+ "teloxide",
+ "tempfile",
+ "thiserror",
+ "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
+]
+
+[[package]]
+name = "guenther-f1"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "claims",
+ "guenther-core",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "teloxide",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "guenther-llm"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "claims",
+ "futures",
+ "guenther-core",
+ "guenther-media",
+ "guenther-web-page",
+ "guenther-wrapped",
+ "infer",
+ "reqwest 0.13.5",
+ "rstest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "strum",
+ "teloxide",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "guenther-media"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "claims",
+ "futures",
+ "guenther-core",
+ "regex",
+ "reqwest 0.13.5",
+ "rstest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "strum",
+ "teloxide",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "guenther-mini-app"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "claims",
+ "futures",
+ "guenther-chat-messages",
+ "guenther-core",
+ "guenther-f1",
+ "guenther-llm",
+ "guenther-wrapped",
+ "hex",
+ "hmac",
+ "image",
+ "infer",
+ "jiff",
+ "reqwest 0.13.5",
+ "rstest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sqlx",
+ "teloxide",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "guenther-raster"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "noto-sans-mono-bitmap",
+]
+
+[[package]]
+name = "guenther-voice-lines"
+version = "0.1.0"
+dependencies = [
+ "claims",
+ "guenther-core",
+ "serde",
+ "teloxide",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tracing",
+]
+
+[[package]]
+name = "guenther-web-page"
+version = "0.1.0"
+dependencies = [
+ "claims",
+ "encoding_rs",
+ "regex",
+ "reqwest 0.13.5",
+ "rstest",
+ "scraper",
+ "thiserror",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "guenther-wrapped"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "claims",
+ "futures",
+ "guenther-chat-messages",
+ "guenther-core",
+ "guenther-f1",
+ "guenther-media",
+ "guenther-raster",
+ "image",
+ "jiff",
+ "regex",
+ "rstest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "teloxide",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tracing",
  "url",
 ]
 

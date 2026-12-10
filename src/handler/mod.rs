@@ -5,26 +5,27 @@ mod fit;
 #[cfg(feature = "llm-captions")]
 mod reply;
 
-use crate::{
-    cache::MediaCache,
+#[cfg(feature = "llm-captions")]
+use crate::handler::caption::{CaptionJob, InitialCaption, JobMedia};
+use crate::handler::delivery::{
+    Delivery, DeliveryFailure, compose_caption, send_media, should_include_source_text,
+    too_large_notice,
+};
+use guenther_core::{
     comments::Comments,
     config::{Platform, PlatformConfig},
-    download::{DownloadError, platform::Downloader},
-    handler::delivery::{
-        Delivery, DeliveryFailure, compose_caption, send_media, should_include_source_text,
-        too_large_notice,
-    },
-    link::{LinkExtractor, MediaLink, is_instagram_video_url},
-    media_posts::MediaPosts,
-    media_stats::{MediaStats, ReelOutcome},
     telemetry::ErrorChain,
 };
 #[cfg(feature = "llm-captions")]
-use crate::{
-    handler::caption::{CaptionJob, InitialCaption, JobMedia},
-    llm::Captioner,
-    telegram_file::TelegramFiles,
-    utils::text_or_caption,
+use guenther_core::{telegram_file::TelegramFiles, utils::text_or_caption};
+#[cfg(feature = "llm-captions")]
+use guenther_llm::Captioner;
+use guenther_media::{
+    cache::MediaCache,
+    download::{DownloadError, platform::Downloader},
+    link::{LinkExtractor, MediaLink, is_instagram_video_url},
+    media_posts::MediaPosts,
+    stats::{MediaStats, ReelOutcome},
 };
 use regex::Error as RegexError;
 use std::{result::Result as StdResult, sync::Arc, time::Instant};

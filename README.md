@@ -434,7 +434,7 @@ The reply reports how many rows were deleted, one per cached media item.
   link gets it, and later posts of it are reposts. People with
   fewer than 100 messages or 3 race weekends get the short Reserve Driver
   summary. Driver and team aliases for the "Your driver" stat live in
-  `src/wrapped/aliases.toml`
+  `crates/wrapped/src/aliases.toml`
 - `/wrapped post`: send the season finale post with the **Open Wrapped**
   button to the admin chat, for trying the button before the finale. It is
   not recorded, so the group still gets its own post after the finale

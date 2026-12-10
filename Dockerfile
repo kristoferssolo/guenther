@@ -20,6 +20,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY .sqlx ./.sqlx
 COPY migrations ./migrations
 COPY src ./src
+COPY crates ./crates
 
 # The target directory preserves incremental state and compiled dependencies,
 # while the Cargo mounts preserve downloaded dependencies. Nothing here survives

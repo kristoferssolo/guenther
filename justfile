@@ -25,7 +25,7 @@ build-release:
 
 [group("build")]
 build-all:
-    cargo build --release --all-features
+    cargo build --workspace --release --all-features
 
 # Run all checks with every feature enabled
 [group("dev")]
@@ -42,7 +42,7 @@ run-capture:
     cargo run --no-default-features --features voice-line-capture --release
 
 # sleek reads stdin when invoked without arguments
-sqlx_fmt := 'sqrub --quiet --min-hashes 1 --formatter sleek src tests'
+sqlx_fmt := 'sqrub --quiet --min-hashes 1 --formatter sleek src crates tests'
 
 # The second SQL pass restores indentation after rustfmt.
 # Format Rust, inline SQL, and web and config files; if SQL changes, run `just prepare` and commit .sqlx
@@ -68,25 +68,25 @@ lint:
 # Run clippy
 [group("dev")]
 clippy:
-    cargo clippy --all-targets --all-features -- -D warnings
+    cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 # Build documentation
 [group("dev")]
 docs:
-    RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 
 [group("dev")]
 docs-default:
-    RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
 # Run tests with nextest
 [group("dev")]
 test:
-    cargo nextest run --all-features
+    cargo nextest run --workspace --all-features
 
 [group("dev")]
 test-default:
-    cargo nextest run
+    cargo nextest run --workspace
 
 
 # Run the full pre-commit workflow
@@ -107,12 +107,12 @@ setup:
 
 [group("dev")]
 bingo-card-preview:
-    cargo nextest run --features bingo bingo_card_preview --run-ignored only --no-capture
+    cargo nextest run -p guenther-bingo bingo_card_preview --run-ignored only --no-capture
     @echo "Wrote target/bingo-card-preview.png"
 
 [group("dev")]
 wrapped-album-preview:
-    cargo nextest run wrapped_album_preview --run-ignored only --no-capture
+    cargo nextest run -p guenther-wrapped wrapped_album_preview --run-ignored only --no-capture
     @echo "Wrote target/wrapped-album-*.png"
 
 [group("services")]
