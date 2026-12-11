@@ -1,6 +1,6 @@
 use guenther::handler::UploadLimits;
 use guenther_core::{
-    config::{Config, Platform},
+    config::{Config, Platform, StickerConfig},
     db::DEFAULT_DATABASE_URL,
 };
 use rstest::rstest;
@@ -32,6 +32,8 @@ fn with_clean_config_env<T>(f: impl FnOnce() -> T) -> T {
             ("TELEGRAM_API_URL", None),
             ("TELEGRAM_API_LOCAL", None),
             ("TELEGRAM_API_DIR", None),
+            ("STICKER_SET", None),
+            ("STICKER_CHANCE", None),
         ],
         f,
     )
@@ -130,6 +132,27 @@ fn http_addr(#[case] raw: Option<&str>, #[case] expected: &str) {
 fn mini_app_short_name(#[case] raw: Option<&str>, #[case] expected: &str) {
     let config = config_with(&[("MINI_APP_SHORT_NAME", raw)]);
     assert_eq!(config.mini_app_short_name, expected);
+}
+
+#[rstest]
+#[case::unset(None, Some("0.5"), None)]
+#[case::blank(Some(" "), None, None)]
+#[case::default_chance(Some(" Guenther_Steiner "), None, Some(("Guenther_Steiner", 0.1)))]
+#[case::chance(Some("Guenther_Steiner"), Some("0.25"), Some(("Guenther_Steiner", 0.25)))]
+#[case::never(Some("Guenther_Steiner"), Some("0"), Some(("Guenther_Steiner", 0.0)))]
+#[case::out_of_range(Some("Guenther_Steiner"), Some("1.5"), Some(("Guenther_Steiner", 0.1)))]
+#[case::invalid(Some("Guenther_Steiner"), Some("often"), Some(("Guenther_Steiner", 0.1)))]
+fn stickers(
+    #[case] set: Option<&str>,
+    #[case] chance: Option<&str>,
+    #[case] expected: Option<(&str, f64)>,
+) {
+    let stickers = config_with(&[("STICKER_SET", set), ("STICKER_CHANCE", chance)]).stickers;
+    let expected = expected.map(|(set_name, media_chance)| StickerConfig {
+        set_name: set_name.to_owned(),
+        media_chance,
+    });
+    assert_eq!(stickers, expected);
 }
 
 #[rstest]

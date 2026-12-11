@@ -162,6 +162,12 @@ pub fn truncate_with_ellipsis(text: &str, max_chars: usize) -> String {
     format!("{truncated}...")
 }
 
+/// `emoji` without surrounding whitespace and the emoji variation selector,
+/// which Telegram and LLMs add or leave out inconsistently, as in `❤` and `❤️`.
+pub fn normalize_emoji(emoji: &str) -> String {
+    emoji.trim().chars().filter(|&c| c != '\u{FE0F}').collect()
+}
+
 /// Telegram allows 4096 UTF-16 code units per message; leave conservative headroom
 pub const TELEGRAM_MESSAGE_BUDGET: usize = 3_800;
 

@@ -23,6 +23,7 @@ It currently supports:
 - Uses random caption lines from `comments.txt`
 - Can optionally replace those captions with LLM-written ones that react to the media and the sender's message
 - Can optionally answer in character when someone replies to one of its messages
+- Can send stickers from a configured sticker set: now and then after delivered media, and with in-character replies
 - Extracts post text from image-only X/Twitter posts when available
 - Uses a private Cobalt instance for media from every supported platform
 - Reads Cobalt account cookies from `cobalt-cookies.json`, which Instagram now requires for reel video
@@ -62,6 +63,8 @@ Optional:
 - `MINI_APP_SHORT_NAME`: the Wrapped Mini App's short name in BotFather, used in the `t.me/<bot>/<short name>` link of the season finale post; defaults to `wrapped`
 - `DATABASE_URL`: SQLx SQLite URL; defaults to `sqlite://data/bingo.sqlite3`; also stores the media `file_id` cache and link stats
 - `WRAPPED_MEDIA_DIR`: where `import-chat` stores sticker and GIF files from chat exports and the Wrapped Mini App reads them; defaults to `data/wrapped-media`
+- `STICKER_SET`: name of the sticker set Guenther sends stickers from, as in `t.me/addstickers/<name>`, for example `Guenther_Steiner`; no stickers when unset. The set is loaded at startup, and a set that cannot be loaded only disables stickers
+- `STICKER_CHANCE`: chance from `0` to `1` that delivered media is followed by a random sticker from the set; defaults to `0.1`, and `0` turns these stickers off
 - `VOICE_LINES_PATH`: override the path to `voice_lines.toml`
 - `FFMPEG_BIN`: override the `ffmpeg` executable
 - `FFPROBE_BIN`: override the `ffprobe` executable
@@ -87,6 +90,7 @@ ENABLED_PLATFORMS=instagram,reddit,tiktok,twitter,youtube
 F1_UTC_OFFSET=+3
 TIME_ZONE=Europe/Riga
 DATABASE_URL=sqlite://data/bingo.sqlite3
+STICKER_SET=Guenther_Steiner
 ```
 
 Supported platform names are `instagram`, `tiktok`, `twitter` (or `x`), and
@@ -158,6 +162,13 @@ exposes the message that was replied to, so the bot stores each exchange in
 the `reply_messages` table. A reply to one of its answers sends the model the
 last 12 messages of that thread and the media that started it. Stored messages
 are dropped after 14 days.
+
+An answer may also set an emoji reaction on the message it replies to, picked
+from a fixed list of Telegram's standard reactions; chats that do not allow the
+reaction just get the answer. With `STICKER_SET`, the model also gets the emoji
+the set's stickers are tagged with and may send the sticker for one of them
+after its answer, or as the whole answer. A sticker-only answer is remembered
+in the thread as `(sticker <emoji>)`.
 
 When the reply or mention contains a link, or a mention replies to someone
 else's message with one, the bot reads the first linked page: its title,

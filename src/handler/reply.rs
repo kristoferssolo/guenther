@@ -1,12 +1,16 @@
-use crate::handler::{caption::fetch_cached, delivery::extract_cached_media};
+use crate::{
+    handler::{caption::fetch_cached, delivery::extract_cached_media},
+    stickers::Stickers,
+};
 use chrono::Utc;
 use guenther_core::{
     telegram_file::TelegramFiles,
     telemetry::ErrorChain,
-    utils::{MediaKind, replied_to, text_or_caption},
+    utils::{MediaKind, normalize_emoji, replied_to, text_or_caption},
 };
 use guenther_llm::{
-    Captioner, Conversation, LinkedPage, LlmError, ReplyRequest, Speaker, ThreadMessage,
+    Captioner, Conversation, LinkedPage, LlmError, ReplyAnswer, ReplyRequest, Speaker,
+    ThreadMessage,
     prompt_store::PromptStore,
     reply_threads::{BotMessage, Exchange, Parent, ReplyThreads, Thread},
 };
@@ -21,7 +25,10 @@ use std::{
 use teloxide::{
     Bot, RequestError,
     prelude::*,
-    types::{ChatId, MessageEntityKind, MessageId, ReplyParameters, User, UserId},
+    types::{
+        ChatId, InputFile, MessageEntityKind, MessageId, ReactionType, ReplyParameters, User,
+        UserId,
+    },
 };
 use tempfile::tempdir;
 use thiserror::Error;
@@ -38,6 +45,9 @@ enum ReplyError {
 
     #[error("Telegram request failed: {0}")]
     Telegram(#[from] RequestError),
+
+    #[error("The answer is a sticker that the set does not have")]
+    MissingSticker,
 }
 
 /// A person's message addressed to the bot, by replying to one of its
@@ -102,7 +112,10 @@ impl BotReply {
         let target = match (bot_parent, replied_to) {
             (Some(parent), _) => ReplyTarget::Thread(BotMessage {
                 message_id: parent.id,
-                text: text_or_caption(parent).map(str::to_owned),
+                text: text_or_caption(parent).map(str::to_owned).or_else(|| {
+                    let emoji = parent.sticker()?.emoji.as_deref()?;
+                    Some(sticker_text(emoji))
+                }),
                 media: extract_cached_media(parent, MediaKind::Video)
                     .or_else(|| extract_cached_media(parent, MediaKind::Image)),
             }),
@@ -197,6 +210,7 @@ impl BotReply {
             member_text,
             answer_message_id: answer.id,
             answer_text: text,
+            follow_up: None,
             media,
             at: Utc::now(),
         }
@@ -289,6 +303,8 @@ pub struct ReplyResponder {
     bot_id: UserId,
     bot_name: Arc<str>,
     cooldown: ChatCooldown,
+    /// Stickers the answers may add.
+    stickers: Option<Stickers>,
 }
 
 impl ReplyResponder {
@@ -309,7 +325,15 @@ impl ReplyResponder {
             bot_id,
             bot_name,
             cooldown: ChatCooldown::new(cooldown),
+            stickers: None,
         }
+    }
+
+    /// Let the model add a sticker from `stickers` to its answers; `None`
+    /// offers no stickers.
+    #[must_use]
+    pub fn with_stickers(self, stickers: Option<Stickers>) -> Self {
+        Self { stickers, ..self }
     }
 
     /// The message in `msg` when it replies to one of this bot's messages or
@@ -364,14 +388,19 @@ impl ReplyResponder {
             replier_name: Some(reply.replier_name.clone()),
             reply_text: reply.reply_text.clone(),
             linked_page,
+            sticker_emoji: self.stickers.as_ref().map_or_default(Stickers::emoji),
         };
-        let line = self.captioner.reply(&request).await?;
-        let answer = bot
-            .send_message(reply.chat_id, &line)
-            .reply_parameters(ReplyParameters::new(reply.message_id))
-            .await?;
+        let answer = self.captioner.reply(&request).await?;
+        if let Some(reaction) = answer.reaction {
+            react(bot, &reply, reaction).await;
+        }
+        let sent = send(bot, self.stickers.as_ref(), &reply, answer).await?;
 
-        let exchange = reply.exchange(&answer, &line, media.as_ref());
+        let mut exchange = reply.exchange(&sent.message, &sent.text, media.as_ref());
+        exchange.follow_up = sent
+            .sticker
+            .as_ref()
+            .map(|(message_id, text)| (*message_id, text.as_str()));
         if let Err(err) = self.threads.record(&exchange).await {
             warn!(error = %ErrorChain(&err), "Failed to remember the reply thread");
         }
@@ -417,6 +446,89 @@ impl ReplyResponder {
     }
 }
 
+/// Guenther's messages for one answer, as remembered in its thread.
+#[derive(Debug)]
+struct SentAnswer {
+    message: Message,
+    text: String,
+    /// The sticker that followed a text answer, with its text.
+    sticker: Option<(MessageId, String)>,
+}
+
+/// How a sticker tagged with `emoji` is remembered in a thread.
+fn sticker_text(emoji: &str) -> String {
+    format!("(sticker {})", normalize_emoji(emoji))
+}
+
+/// Send `answer` as a reply to `reply`, with its sticker from `stickers`. A
+/// sticker after a text answer only follows it.
+async fn send(
+    bot: &Bot,
+    stickers: Option<&Stickers>,
+    reply: &BotReply,
+    answer: ReplyAnswer,
+) -> Result<SentAnswer, ReplyError> {
+    let sticker = answer.sticker.and_then(|emoji| {
+        let file_id = stickers?.for_emoji(&emoji);
+        if file_id.is_none() {
+            warn!(%emoji, "The answer's sticker is not in the set");
+        }
+        Some((emoji, file_id?))
+    });
+    let reply_to = ReplyParameters::new(reply.message_id);
+    match (answer.text, sticker) {
+        (Some(text), sticker) => {
+            let sent = bot
+                .send_message(reply.chat_id, &text)
+                .reply_parameters(reply_to)
+                .await?;
+            let sticker = match sticker {
+                Some((emoji, file_id)) => bot
+                    .send_sticker(reply.chat_id, InputFile::file_id(file_id))
+                    .await
+                    .inspect_err(|err| {
+                        warn!(error = %ErrorChain(err), "Failed to send the answer's sticker");
+                    })
+                    .ok()
+                    .map(|sticker| (sticker.id, sticker_text(&emoji))),
+                None => None,
+            };
+            Ok(SentAnswer {
+                message: sent,
+                text,
+                sticker,
+            })
+        }
+        (None, Some((emoji, file_id))) => {
+            let sent = bot
+                .send_sticker(reply.chat_id, InputFile::file_id(file_id))
+                .reply_parameters(reply_to)
+                .await?;
+            Ok(SentAnswer {
+                message: sent,
+                text: sticker_text(&emoji),
+                sticker: None,
+            })
+        }
+        (None, None) => Err(ReplyError::MissingSticker),
+    }
+}
+
+/// React to the message `reply` answers with `emoji`. Failures, such as a
+/// chat that does not allow the reaction, are only logged.
+async fn react(bot: &Bot, reply: &BotReply, emoji: &str) {
+    let reaction = ReactionType::Emoji {
+        emoji: emoji.to_owned(),
+    };
+    if let Err(err) = bot
+        .set_message_reaction(reply.chat_id, reply.message_id)
+        .reaction([reaction])
+        .await
+    {
+        info!(error = %ErrorChain(&err), emoji, "Could not react to the message");
+    }
+}
+
 /// Allows one start per chat in every `interval`.
 #[derive(Debug, Clone)]
 struct ChatCooldown {
@@ -454,7 +566,7 @@ impl ChatCooldown {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use claims::{assert_none, assert_ok, assert_some, assert_some_eq};
+    use claims::{assert_matches, assert_none, assert_ok, assert_some, assert_some_eq};
     use rstest::rstest;
     use serde_json::{Value, json};
 
@@ -526,6 +638,33 @@ mod tests {
         assert_some_eq!(
             BotReply::detect(&msg, BOT_ID, BOT_NAME),
             expected_reply(Some("Box. Now."), None)
+        );
+    }
+
+    #[test]
+    fn detects_reply_to_bot_sticker_by_its_emoji() {
+        let msg = message(
+            &person(),
+            &json!({
+                "text": "why box now?",
+                "reply_to_message": bot_message(&json!({
+                    "sticker": {
+                        "file_id": "angry-sticker",
+                        "file_unique_id": "angry",
+                        "type": "regular",
+                        "width": 512,
+                        "height": 512,
+                        "is_animated": false,
+                        "is_video": false,
+                        "emoji": "😡\u{FE0F}",
+                    },
+                })),
+            }),
+        );
+
+        assert_some_eq!(
+            BotReply::detect(&msg, BOT_ID, BOT_NAME),
+            expected_reply(Some("(sticker 😡)"), None)
         );
     }
 
@@ -904,5 +1043,208 @@ mod tests {
 
         assert!(cooldown.try_start(CHAT_ID, now));
         assert!(cooldown.try_start(CHAT_ID, now));
+    }
+
+    /// One request the fake Bot API received.
+    #[derive(Debug)]
+    struct ApiCall {
+        method: String,
+        body: String,
+    }
+
+    /// A bot whose Bot API records every call and answers it with a
+    /// message numbered from 9 by call, or `true` for `setMessageReaction`.
+    async fn fake_bot_api() -> (Bot, Arc<Mutex<Vec<ApiCall>>>) {
+        let listener = assert_ok!(tokio::net::TcpListener::bind("127.0.0.1:0").await);
+        let addr = assert_ok!(listener.local_addr());
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&calls);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let call = read_call(&mut socket).await;
+                let result = if call.method.eq_ignore_ascii_case("setMessageReaction") {
+                    json!(true)
+                } else {
+                    let message_id = assert_ok!(recorded.lock()).len().saturating_add(9);
+                    let mut sent = bot_message(&json!({ "text": "sent" }));
+                    extend(&mut sent, &json!({ "message_id": message_id }));
+                    sent
+                };
+                assert_ok!(recorded.lock()).push(call);
+                let body = json!({ "ok": true, "result": result }).to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len(),
+                );
+                assert_ok!(
+                    tokio::io::AsyncWriteExt::write_all(&mut socket, response.as_bytes()).await
+                );
+            }
+        });
+        let api_url = assert_ok!(Url::parse(&format!("http://{addr}")));
+        (Bot::new("1:token").set_api_url(api_url), calls)
+    }
+
+    /// Read one HTTP request with a `Content-Length` or chunked body.
+    async fn read_call(socket: &mut tokio::net::TcpStream) -> ApiCall {
+        let mut request = Vec::new();
+        let mut buffer = [0u8; 4096];
+        loop {
+            let read = assert_ok!(tokio::io::AsyncReadExt::read(socket, &mut buffer).await);
+            request.extend(buffer.iter().take(read));
+            let text = String::from_utf8_lossy(&request).into_owned();
+            let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                continue;
+            };
+            let head = head.to_ascii_lowercase();
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .and_then(|length| length.trim().parse::<usize>().ok());
+            let complete = length.map_or_else(
+                || body.ends_with("0\r\n\r\n"),
+                |length| body.len() >= length,
+            );
+            if complete || read == 0 {
+                let path = head.split_whitespace().nth(1).unwrap_or_default();
+                return ApiCall {
+                    method: path.rsplit('/').next().unwrap_or_default().to_owned(),
+                    body: body.to_owned(),
+                };
+            }
+        }
+    }
+
+    fn calls(calls: &Mutex<Vec<ApiCall>>) -> Vec<(String, String)> {
+        assert_ok!(calls.lock())
+            .iter()
+            .map(|call| (call.method.to_ascii_lowercase(), call.body.clone()))
+            .collect()
+    }
+
+    fn mention() -> BotReply {
+        BotReply {
+            chat_id: CHAT_ID,
+            message_id: MessageId(2),
+            replier_id: UserId(7),
+            replier_name: "Kristofers".to_owned(),
+            reply_text: "@guenther_steiner_bot box?".to_owned(),
+            target: ReplyTarget::Mention,
+            link: None,
+        }
+    }
+
+    fn stickers() -> Stickers {
+        let set = assert_ok!(serde_json::from_value(json!({
+            "name": "Guenther_Steiner",
+            "title": "Guenther Steiner",
+            "sticker_type": "regular",
+            "stickers": [{
+                "file_id": "angry-sticker",
+                "file_unique_id": "angry",
+                "type": "regular",
+                "width": 512,
+                "height": 512,
+                "is_animated": false,
+                "is_video": false,
+                "emoji": "😡",
+            }],
+        })));
+        Stickers::new(set, 0.0)
+    }
+
+    fn answer(text: Option<&str>, sticker: Option<&str>) -> ReplyAnswer {
+        ReplyAnswer {
+            text: text.map(str::to_owned),
+            sticker: sticker.map(str::to_owned),
+            reaction: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn sticker_alone_replies_and_is_remembered_by_emoji() {
+        let (bot, api) = fake_bot_api().await;
+
+        let sent = assert_ok!(
+            send(
+                &bot,
+                Some(&stickers()),
+                &mention(),
+                answer(None, Some("😡"))
+            )
+            .await
+        );
+
+        assert_eq!(sent.message.id, MessageId(9));
+        assert_eq!(sent.text, "(sticker 😡)");
+        assert_none!(sent.sticker);
+        let calls = calls(&api);
+        let [(method, body)] = assert_ok!(<[_; 1]>::try_from(calls));
+        assert_eq!(method, "sendsticker");
+        assert!(body.contains("angry-sticker"), "{body}");
+        assert!(body.contains("reply_parameters"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn sticker_follows_a_text_answer_without_replying() {
+        let (bot, api) = fake_bot_api().await;
+
+        let sent = assert_ok!(
+            send(
+                &bot,
+                Some(&stickers()),
+                &mention(),
+                answer(Some("Box. Now."), Some("😡"))
+            )
+            .await
+        );
+
+        assert_eq!(sent.message.id, MessageId(9));
+        assert_eq!(sent.text, "Box. Now.");
+        assert_some_eq!(sent.sticker, (MessageId(10), "(sticker 😡)".to_owned()));
+        let calls = calls(&api);
+        let [(first, text_body), (second, sticker_body)] = assert_ok!(<[_; 2]>::try_from(calls));
+        assert_eq!(
+            (first.as_str(), second.as_str()),
+            ("sendmessage", "sendsticker")
+        );
+        assert!(text_body.contains("Box. Now."), "{text_body}");
+        assert!(text_body.contains("reply_parameters"), "{text_body}");
+        assert!(sticker_body.contains("angry-sticker"), "{sticker_body}");
+        assert!(!sticker_body.contains("reply_parameters"), "{sticker_body}");
+    }
+
+    #[tokio::test]
+    async fn sticker_outside_the_set_sends_only_the_text() {
+        let (bot, api) = fake_bot_api().await;
+
+        assert_ok!(send(&bot, None, &mention(), answer(Some("Box."), Some("😡"))).await);
+        assert_matches!(
+            send(&bot, None, &mention(), answer(None, Some("😡"))).await,
+            Err(ReplyError::MissingSticker)
+        );
+
+        let methods = calls(&api)
+            .into_iter()
+            .map(|(method, _)| method)
+            .collect::<Vec<_>>();
+        assert_eq!(methods, ["sendmessage"]);
+    }
+
+    #[tokio::test]
+    async fn react_sets_the_emoji_on_the_answered_message() {
+        let (bot, api) = fake_bot_api().await;
+
+        react(&bot, &mention(), "🤡").await;
+
+        let calls = calls(&api);
+        let [(method, body)] = assert_ok!(<[_; 1]>::try_from(calls));
+        assert_eq!(method, "setmessagereaction");
+        let body: Value = assert_ok!(serde_json::from_str(&body));
+        assert_some_eq!(body.get("message_id"), &json!(2));
+        assert_some_eq!(
+            body.get("reaction"),
+            &json!([{ "type": "emoji", "emoji": "🤡" }])
+        );
     }
 }

@@ -455,7 +455,8 @@ mod tests {
     use rstest::rstest;
     use std::assert_matches;
 
-    /// A store holding only the seeded versions 1 to 5.
+    /// A store holding only the migrated versions: the seeded 1 to 5, and the
+    /// emoji rules 6 and 7.
     async fn store() -> PromptStore {
         PromptStore::new(assert_ok!(db::connect("sqlite::memory:").await))
     }
@@ -519,6 +520,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_migrations_allow_an_emoji_in_the_seeded_rules() {
+        let prompts = assert_ok!(store().await.active_set().await);
+
+        for rules in [&prompts.caption_rules, &prompts.reply_rules] {
+            assert!(!rules.contains("emojis"), "{rules}");
+            assert!(rules.contains("An emoji is fine"), "{rules}");
+        }
+    }
+
+    const NO_EMOJI: &str =
+        "- No hashtags, emojis, links, @mentions, or surrounding quotation marks.";
+    const ONE_EMOJI: &str = "- No hashtags, links, @mentions, or surrounding quotation marks. An emoji is fine when it adds something, but never more than one.";
+
+    #[rstest]
+    #[case::first_line(format!("{NO_EMOJI}\n- Be calm."), format!("{ONE_EMOJI}\n- Be calm."))]
+    #[case::last_line(format!("- Be calm.\n{NO_EMOJI}"), format!("- Be calm.\n{ONE_EMOJI}"))]
+    #[case::extended_line(format!("{NO_EMOJI} Except in quotes."), format!("{NO_EMOJI} Except in quotes."))]
+    #[case::prefixed_line(format!("- Be calm. {NO_EMOJI}"), format!("- Be calm. {NO_EMOJI}"))]
+    #[tokio::test]
+    async fn the_emoji_migration_replaces_only_the_whole_seeded_line(
+        #[case] saved: String,
+        #[case] expected: String,
+    ) {
+        let store = store().await;
+        assert_ok!(store.save(PromptName::ReplyRules, &saved, at(10)).await);
+
+        assert_ok!(
+            sqlx::raw_sql(include_str!(
+                "../../../migrations/0013_prompt_rules_allow_emoji.sql"
+            ))
+            .execute(&store.pool)
+            .await
+        );
+
+        assert_ok_eq!(
+            store
+                .active(PromptName::ReplyRules)
+                .await
+                .map(|version| version.text),
+            expected
+        );
+    }
+
+    #[tokio::test]
     async fn set_activates_the_text_for_its_name_only() {
         let store = store().await;
         let seeded = assert_ok!(store.active_set().await);
@@ -527,7 +572,7 @@ mod tests {
 
         assert_eq!(
             reply,
-            "Saved version 6 of persona. It applies from the next message.\nUndo: /prompt persona revert 3"
+            "Saved version 8 of persona. It applies from the next message.\nUndo: /prompt persona revert 3"
         );
         let prompts = assert_ok!(store.active_set().await);
         assert_eq!(prompts.persona, "Calm Guenther");
@@ -550,7 +595,7 @@ mod tests {
 
         let reply = answer_prompt(&format!("persona revert {calm}"), &store, at(12)).await;
 
-        assert_eq!(reply, "Saved version 8 of persona as a copy of version 6.");
+        assert_eq!(reply, "Saved version 10 of persona as a copy of version 8.");
         assert_ok_eq!(
             store
                 .active(PromptName::Persona)
@@ -571,7 +616,7 @@ mod tests {
 
         assert_eq!(
             answer_prompt(&format!("persona revert {rules}"), &store, at(11)).await,
-            "Version 6 of `persona` does not exist."
+            "Version 8 of `persona` does not exist."
         );
         assert_eq!(
             answer_prompt("persona 99", &store, at(11)).await,
@@ -590,7 +635,7 @@ mod tests {
 
         assert_eq!(
             answer_prompt("persona", &store, at(11)).await,
-            "persona: active version 6, saved 2026-11-17 10:00:00 UTC\n<pre>He hates &lt;b&gt; &amp; &lt;/b&gt;</pre>"
+            "persona: active version 8, saved 2026-11-17 10:00:00 UTC\n<pre>He hates &lt;b&gt; &amp; &lt;/b&gt;</pre>"
         );
     }
 
@@ -618,8 +663,8 @@ mod tests {
         assert_eq!(
             history.lines().take(2).collect::<Vec<_>>(),
             [
-                "8 (active) · 2026-11-17 11:00:00 · Angry Guenther",
-                "6 · 2026-11-17 10:00:00 · Calm Guenther",
+                "10 (active) · 2026-11-17 11:00:00 · Angry Guenther",
+                "8 · 2026-11-17 10:00:00 · Calm Guenther",
             ]
         );
         assert_eq!(history.lines().count(), 3);
@@ -637,7 +682,7 @@ mod tests {
         let overview = answer_prompt("", &store, at(11)).await;
 
         assert!(
-            overview.contains("reply_rules · version 6 · 2026-11-17 10:00:00\n"),
+            overview.contains("reply_rules · version 8 · 2026-11-17 10:00:00\n"),
             "{overview}"
         );
         assert_eq!(overview.lines().count(), PromptName::VARIANTS.len() + 1);

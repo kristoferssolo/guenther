@@ -4,6 +4,7 @@ mod ffmpeg;
 #[cfg(feature = "openrouter")]
 mod openrouter;
 mod platform;
+mod stickers;
 mod telegram;
 
 use jiff::tz::TimeZone;
@@ -20,6 +21,7 @@ pub use crate::config::ffmpeg::FfmpegConfig;
 #[cfg(feature = "openrouter")]
 pub use crate::config::openrouter::OpenRouterConfig;
 pub use crate::config::platform::{ParsePlatformError, Platform, PlatformConfig};
+pub use crate::config::stickers::StickerConfig;
 pub use crate::config::telegram::TelegramConfig;
 
 /// Where the Mini App server listens unless `HTTP_ADDR` says otherwise.
@@ -53,6 +55,8 @@ pub struct Config {
     pub f1: F1Config,
     pub telegram: TelegramConfig,
     pub ffmpeg: FfmpegConfig,
+    /// The sticker set to send stickers from; `None` sends no stickers.
+    pub stickers: Option<StickerConfig>,
     /// LLM caption settings; `None` keeps the `comments.txt` captions.
     #[cfg(feature = "openrouter")]
     pub openrouter: Option<OpenRouterConfig>,
@@ -82,6 +86,7 @@ impl Config {
             f1: F1Config::from_env(),
             telegram: TelegramConfig::from_env(),
             ffmpeg: FfmpegConfig::from_env(),
+            stickers: StickerConfig::from_env(),
             #[cfg(feature = "openrouter")]
             openrouter: OpenRouterConfig::from_env(),
         }

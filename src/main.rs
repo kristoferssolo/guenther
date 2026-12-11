@@ -4,6 +4,7 @@ use guenther::{
     commands::{AdminContext, CommandContext, RouteAction, answer, route_message},
     handler::{HandlerError, MediaFitter, MediaHandlers, UploadLimits},
     status::BotStatus,
+    stickers::Stickers,
 };
 use guenther_chat_messages::{ChatMessages, StoredMedia};
 use guenther_core::{
@@ -117,7 +118,8 @@ async fn main() -> color_eyre::Result<()> {
         downloader,
         MediaFitter::new(Ffmpeg::new(&config.ffmpeg), upload_limits),
         comments.clone(),
-    )?;
+    )?
+    .with_stickers(load_stickers(&bot, &config).await);
     #[cfg(feature = "llm-captions")]
     let (handlers, replies, verdicts) =
         enable_llm(handlers, &config, &comments, &telegram_files, &pool, &me)?;
@@ -195,6 +197,32 @@ async fn load_comments() -> Arc<Comments> {
     Arc::new(comments)
 }
 
+/// The configured sticker set, or `None` when none is configured or it
+/// cannot be loaded, so a missing set never stops the bot.
+async fn load_stickers(bot: &Bot, config: &Config) -> Option<Stickers> {
+    let sticker_config = config.stickers.as_ref()?;
+    let set_name = &sticker_config.set_name;
+    match Stickers::load(bot, sticker_config).await {
+        Ok(stickers) if stickers.is_empty() => {
+            warn!(set_name, "Sticker set is empty; stickers disabled");
+            None
+        }
+        Ok(stickers) => {
+            info!(
+                set_name,
+                sticker_count = stickers.len(),
+                media_chance = sticker_config.media_chance,
+                "Stickers enabled"
+            );
+            Some(stickers)
+        }
+        Err(err) => {
+            warn!(error = %ErrorChain(&err), set_name, "Failed to load the sticker set; stickers disabled");
+            None
+        }
+    }
+}
+
 fn log_enabled_platforms(handlers: &MediaHandlers) {
     let enabled_platforms = handlers
         .enabled_platforms()
@@ -265,7 +293,8 @@ fn enable_llm(
         me.id,
         me.username().into(),
         openrouter.reply_cooldown,
-    );
+    )
+    .with_stickers(handlers.stickers().cloned());
     let verdicts = Verdicts::new(pool.clone(), captioner.clone());
     Ok((
         handlers.with_captioner(captioner, files.clone()),
