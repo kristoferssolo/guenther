@@ -95,6 +95,9 @@ pub struct Exchange<'a> {
     pub member_text: &'a str,
     pub answer_message_id: MessageId,
     pub answer_text: &'a str,
+    /// Guenther's message that followed the answer, such as a sticker, with
+    /// its text.
+    pub follow_up: Option<(MessageId, &'a str)>,
     /// Media of the thread, carried over to the answer.
     pub media: Option<&'a CachedMedia>,
     pub at: DateTime<Utc>,
@@ -282,6 +285,21 @@ impl ReplyThreads {
             },
         )
         .await?;
+        if let Some((follow_up_id, follow_up_text)) = exchange.follow_up {
+            insert(
+                &mut transaction,
+                Row {
+                    chat_id,
+                    message_id: i64::from(follow_up_id.0),
+                    parent_message_id: Some(i64::from(exchange.answer_message_id.0)),
+                    member_name: None,
+                    text: Some(follow_up_text),
+                    media: exchange.media,
+                    created_at: &created_at,
+                },
+            )
+            .await?;
+        }
 
         let cutoff = retention_cutoff(exchange.at);
         sqlx::query!(
@@ -437,6 +455,7 @@ mod tests {
                     member_text: text,
                     answer_message_id: MessageId(answer_id),
                     answer_text: answer,
+                    follow_up: None,
                     media: thread.media.as_ref(),
                     at: at(day),
                 })
@@ -496,6 +515,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_follow_up_continues_the_answer() {
+        let threads = threads().await;
+        let caption = bot_message(1, "Box. Now.", Some(video()));
+        assert_ok!(
+            threads
+                .record(&Exchange {
+                    chat_id: CHAT,
+                    parent: Some(Parent::from(&caption)),
+                    member_message_id: MessageId(2),
+                    member_name: "Kristofers",
+                    member_text: "why?",
+                    answer_message_id: MessageId(3),
+                    answer_text: "Tyres are foked.",
+                    follow_up: Some((MessageId(4), "(sticker 😡)")),
+                    media: Some(&video()),
+                    at: at(10),
+                })
+                .await
+        );
+        let sticker = bot_message(4, "(sticker 😡)", None);
+
+        assert_ok_eq!(
+            threads.thread(CHAT, &sticker, at(10)).await,
+            Thread {
+                messages: vec![
+                    guenther("Box. Now."),
+                    member("Kristofers", "why?"),
+                    guenther("Tyres are foked."),
+                    guenther("(sticker 😡)"),
+                ],
+                media: Some(video()),
+            }
+        );
+    }
+
+    #[tokio::test]
     async fn mention_starts_a_thread_with_the_member() {
         let threads = threads().await;
         let answer = exchange(&threads, None, (1, "Kristofers", "u here?"), (2, "No."), 10).await;
@@ -527,6 +582,7 @@ mod tests {
                     member_text: "/analysis which one?",
                     answer_message_id: MessageId(3),
                     answer_text: "Haas, obviously.",
+                    follow_up: None,
                     media: Some(&video()),
                     at: at(10),
                 })

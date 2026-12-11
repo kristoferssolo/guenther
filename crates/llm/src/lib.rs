@@ -15,13 +15,14 @@ mod verdict;
 pub use crate::{
     error::{LlmError, Result},
     media::LocalMedia,
+    prompt::ReplyAnswer,
 };
 
 use crate::{
     media::{LabeledPart, MediaTools},
     openrouter::{ContentPart, OpenRouterClient},
     prompt::{
-        PromptContext, ReplyContext, STYLE_EXAMPLE_COUNT, caption_system_prompt,
+        PromptContext, ReplyContext, STYLE_EXAMPLE_COUNT, caption_system_prompt, parse_reply,
         reply_system_prompt, sanitize_caption,
     },
     prompt_store::PromptStore,
@@ -101,6 +102,8 @@ pub struct ReplyRequest {
     pub reply_text: String,
     /// The page the chat member linked, if any.
     pub linked_page: Option<LinkedPage>,
+    /// Emoji of the stickers the answer may add; empty for no stickers.
+    pub sticker_emoji: Vec<String>,
 }
 
 /// Writes captions in Guenther's voice from post context and media.
@@ -191,7 +194,8 @@ impl Captioner {
         self.complete(&system, context.render(), visuals).await
     }
 
-    /// Ask the model for Guenther's one-line answer to a reply.
+    /// Ask the model for Guenther's one-line answer to a reply, with an
+    /// optional sticker and reaction.
     ///
     /// Media items that cannot be prepared are skipped; the request still
     /// goes out with the remaining context.
@@ -200,7 +204,7 @@ impl Captioner {
     ///
     /// Returns an error if the prompts cannot be loaded, the request fails,
     /// or the answer is not usable.
-    pub async fn reply(&self, request: &ReplyRequest) -> Result<String> {
+    pub async fn reply(&self, request: &ReplyRequest) -> Result<ReplyAnswer> {
         let work_dir = tempdir()?;
         let visuals = self.tools.prepare(&request.media, work_dir.path()).await;
         let style_examples = self.comments.sample(STYLE_EXAMPLE_COUNT);
@@ -213,8 +217,9 @@ impl Captioner {
             style_examples: &style_examples,
             visual_count: visuals.len(),
         };
-        let system = reply_system_prompt(&self.prompts.active_set().await?);
-        self.complete(&system, context.render(), visuals).await
+        let system = reply_system_prompt(&self.prompts.active_set().await?, &request.sticker_emoji);
+        let answer = self.request(&system, context.render(), visuals).await?;
+        parse_reply(&answer, &request.sticker_emoji).ok_or(LlmError::UnusableCaption(answer))
     }
 
     /// Ask the model for Guenther's verdict on `person`'s `season`, from
@@ -241,7 +246,19 @@ impl Captioner {
         Ok(verdict)
     }
 
+    /// Ask the model for one line of text.
     async fn complete(
+        &self,
+        system: &str,
+        context: String,
+        visuals: Vec<LabeledPart>,
+    ) -> Result<String> {
+        let reply = self.request(system, context, visuals).await?;
+        sanitize_caption(&reply).ok_or(LlmError::UnusableCaption(reply))
+    }
+
+    /// The model's raw output for `context` and `visuals`.
+    async fn request(
         &self,
         system: &str,
         context: String,
@@ -258,7 +275,6 @@ impl Captioner {
             part_count = parts.len(),
             "Requesting LLM completion"
         );
-        let reply = self.client.complete(system, parts).await?;
-        sanitize_caption(&reply).ok_or(LlmError::UnusableCaption(reply))
+        self.client.complete(system, parts).await
     }
 }

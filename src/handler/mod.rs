@@ -7,9 +7,12 @@ mod reply;
 
 #[cfg(feature = "llm-captions")]
 use crate::handler::caption::{CaptionJob, InitialCaption, JobMedia};
-use crate::handler::delivery::{
-    Delivery, DeliveryFailure, compose_caption, send_media, should_include_source_text,
-    too_large_notice,
+use crate::{
+    handler::delivery::{
+        Delivery, DeliveryFailure, compose_caption, send_media, should_include_source_text,
+        too_large_notice,
+    },
+    stickers::Stickers,
 };
 use guenther_core::{
     comments::Comments,
@@ -32,7 +35,7 @@ use std::{result::Result as StdResult, sync::Arc, time::Instant};
 use teloxide::{
     ApiError, Bot, RequestError,
     prelude::*,
-    types::{FileId, InputFile, Message},
+    types::{ChatId, FileId, InputFile, Message},
 };
 use thiserror::Error;
 use tracing::{info, warn};
@@ -60,6 +63,8 @@ pub struct MediaHandlers {
     fitter: MediaFitter,
     comments: Arc<Comments>,
     stats: MediaStats,
+    /// Stickers that sometimes follow delivered media.
+    stickers: Option<Stickers>,
     #[cfg(feature = "llm-captions")]
     captioner: Option<Captioner>,
     #[cfg(feature = "llm-captions")]
@@ -84,11 +89,19 @@ impl MediaHandlers {
             fitter,
             comments,
             stats: MediaStats::default(),
+            stickers: None,
             #[cfg(feature = "llm-captions")]
             captioner: None,
             #[cfg(feature = "llm-captions")]
             telegram_files: TelegramFiles::default(),
         })
+    }
+
+    /// Follow delivered media with a random sticker from `stickers`, at
+    /// their configured chance; `None` sends no stickers.
+    #[must_use]
+    pub fn with_stickers(self, stickers: Option<Stickers>) -> Self {
+        Self { stickers, ..self }
     }
 
     /// Caption media with LLM-written lines, waiting a bounded time before
@@ -102,6 +115,11 @@ impl MediaHandlers {
             telegram_files: files,
             ..self
         }
+    }
+
+    /// The stickers that follow delivered media, if any.
+    pub const fn stickers(&self) -> Option<&Stickers> {
+        self.stickers.as_ref()
     }
 
     pub fn enabled_platforms(&self) -> impl Iterator<Item = Platform> + '_ {
@@ -135,7 +153,8 @@ impl MediaHandlers {
     /// cached Telegram file ids, and record the delivery in `posts`.
     ///
     /// Media over the upload limit is shrunk to fit; what still does not fit
-    /// is replaced by a notice with the source link.
+    /// is replaced by a notice with the source link. Delivered media may be
+    /// followed by a sticker.
     ///
     /// # Errors
     ///
@@ -151,10 +170,22 @@ impl MediaHandlers {
         let Some(cache_hit) = self.deliver(bot, msg, link, cache).await? else {
             return Ok(());
         };
+        self.send_sticker_after_media(bot, msg.chat.id).await;
         if let Err(err) = posts.record_delivery(msg, link, cache_hit).await {
             warn!(error = %ErrorChain(&err), "Failed to record the media post");
         }
         Ok(())
+    }
+
+    /// Send a random sticker when the chance says so; failures are only
+    /// logged, since the media already reached the chat.
+    async fn send_sticker_after_media(&self, bot: &Bot, chat_id: ChatId) {
+        let Some(sticker) = self.stickers.as_ref().and_then(Stickers::after_media) else {
+            return;
+        };
+        if let Err(err) = bot.send_sticker(chat_id, InputFile::file_id(sticker)).await {
+            warn!(error = %ErrorChain(&err), "Failed to send the sticker after media");
+        }
     }
 
     /// Send the media behind `link`, returning whether it came from the cache,

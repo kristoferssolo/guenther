@@ -27,6 +27,7 @@ guenther-mini-app.workspace = true
 guenther-voice-lines.workspace = true
 guenther-web-page = { workspace = true, optional = true }
 guenther-wrapped.workspace = true
+rand.workspace = true
 regex.workspace = true
 sqlx.workspace = true
 strum.workspace = true
