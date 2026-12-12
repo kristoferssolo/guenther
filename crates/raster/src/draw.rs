@@ -33,13 +33,43 @@ impl Rect {
     }
 }
 
+/// Half-open bounds clipped to the image
+#[derive(Debug, Clone, Copy)]
+struct ClipBounds {
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+}
+
+impl ClipBounds {
+    fn of(image: &RgbaImage, clip: Rect) -> Option<Self> {
+        let x1 = clip.x.saturating_add(clip.width).min(image.width());
+        let y1 = clip.y.saturating_add(clip.height).min(image.height());
+        let x0 = clip.x;
+        let y0 = clip.y;
+        (x0 < x1 && y0 < y1).then_some(Self { x0, y0, x1, y1 })
+    }
+}
+
 /// Fill `bounds`, clipped to the image, with the opaque `color`.
 pub fn fill_rect(image: &mut RgbaImage, bounds: Rect, color: [u8; 4]) {
-    let end_x = bounds.x.saturating_add(bounds.width).min(image.width());
-    let end_y = bounds.y.saturating_add(bounds.height).min(image.height());
-    for y in bounds.y.min(end_y)..end_y {
-        for x in bounds.x.min(end_x)..end_x {
-            image.put_pixel(x, y, Rgba(color));
+    let Some(clip) = ClipBounds::of(image, bounds) else {
+        return;
+    };
+    let (Ok(width), Ok(x0), Ok(x1), Ok(y0), Ok(y1)) = (
+        usize::try_from(image.width()),
+        usize::try_from(clip.x0),
+        usize::try_from(clip.x1),
+        usize::try_from(clip.y0),
+        usize::try_from(clip.y1),
+    ) else {
+        return;
+    };
+    let (pixels, _) = image.as_chunks_mut::<4>();
+    for row in pixels.chunks_exact_mut(width).take(y1).skip(y0) {
+        if let Some(span) = row.get_mut(x0..x1) {
+            span.fill(color);
         }
     }
 }
@@ -55,19 +85,28 @@ pub fn draw_line(
     font: Font,
     color: [u8; 4],
 ) -> u32 {
+    let advance = font.character_width();
+    let clip_bounds = ClipBounds::of(image, clip);
     let mut cursor = x;
     for character in text.chars() {
-        draw_character(image, clip, cursor, y, character, font, color);
-        cursor = cursor.saturating_add(font.character_width());
+        if let Some(bounds) = clip_bounds
+            && cursor < bounds.x1
+            && y < bounds.y1
+            && font.scale > 0
+            && color[3] > 0
+        {
+            draw_character(image, bounds, cursor, y, character, font, color);
+        }
+        cursor = cursor.saturating_add(advance);
     }
     cursor.saturating_sub(x)
 }
 
 fn draw_character(
     image: &mut RgbaImage,
-    clip: Rect,
-    x: u32,
-    y: u32,
+    clip: ClipBounds,
+    origin_x: u32,
+    origin_y: u32,
     character: char,
     font: Font,
     color: [u8; 4],
@@ -77,31 +116,23 @@ fn draw_character(
     else {
         return;
     };
-    for (source_y, row) in raster.rows().enumerate() {
-        for (source_x, &coverage) in row.iter().enumerate() {
-            let Ok(source_x) = u32::try_from(source_x) else {
+    let scale = font.scale;
+    for (row_index, row) in (0_u32..).zip(raster.rows()) {
+        let y = origin_y.saturating_add(row_index.saturating_mul(scale));
+        let y0 = y.max(clip.y0);
+        let y1 = y.saturating_add(scale).min(clip.y1);
+        if y0 >= y1 {
+            continue;
+        }
+        for (column, &coverage) in (0_u32..).zip(row) {
+            if coverage == 0 {
                 continue;
-            };
-            let Ok(source_y) = u32::try_from(source_y) else {
-                continue;
-            };
-            for scale_y in 0..font.scale {
-                for scale_x in 0..font.scale {
-                    let target_x = x
-                        .saturating_add(source_x.saturating_mul(font.scale))
-                        .saturating_add(scale_x);
-                    let target_y = y
-                        .saturating_add(source_y.saturating_mul(font.scale))
-                        .saturating_add(scale_y);
-                    if target_x < clip.x
-                        || target_y < clip.y
-                        || target_x >= clip.x.saturating_add(clip.width)
-                        || target_y >= clip.y.saturating_add(clip.height)
-                        || target_x >= image.width()
-                        || target_y >= image.height()
-                    {
-                        continue;
-                    }
+            }
+            let x = origin_x.saturating_add(column.saturating_mul(scale));
+            let x0 = x.max(clip.x0);
+            let x1 = x.saturating_add(scale).min(clip.x1);
+            for target_y in y0..y1 {
+                for target_x in x0..x1 {
                     blend_pixel(image.get_pixel_mut(target_x, target_y), color, coverage);
                 }
             }
@@ -112,6 +143,10 @@ fn draw_character(
 fn blend_pixel(background: &mut Rgba<u8>, foreground: [u8; 4], coverage: u8) {
     let [red, green, blue, alpha] = foreground;
     let coverage = u16::from(coverage).saturating_mul(u16::from(alpha)) / 255;
+    if coverage == 255 {
+        background.0 = [red, green, blue, background.0[3]];
+        return;
+    }
     let inverse = 255_u16.saturating_sub(coverage);
     for (background, foreground) in background.0.iter_mut().take(3).zip([red, green, blue]) {
         let blended = u16::from(*background)
@@ -125,6 +160,7 @@ fn blend_pixel(background: &mut Rgba<u8>, foreground: [u8; 4], coverage: u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::font::{Size, Weight};
 
     #[test]
     fn blending_respects_foreground_alpha() {
@@ -135,5 +171,50 @@ mod tests {
         let mut opaque = Rgba([255, 255, 255, 255]);
         blend_pixel(&mut opaque, [0, 0, 0, 255], 255);
         assert_eq!(opaque, Rgba([0, 0, 0, 255]));
+    }
+
+    #[test]
+    fn clipped_scaled_text_keeps_its_width_and_background_alpha() {
+        let font = Font::new(Size::Medium, Weight::Bold);
+        let paper = Rgba([220, 210, 200, 91]);
+        let mut original = RgbaImage::from_pixel(80, 32, paper);
+        let mut scaled = RgbaImage::from_pixel(150, 64, paper);
+        let ink = [20, 40, 60, 180];
+        let width = draw_line(
+            &mut original,
+            Rect::new(0, 0, 80, 32),
+            (0, 0),
+            "VER ?",
+            font,
+            ink,
+        );
+        let actual = draw_line(
+            &mut scaled,
+            Rect::new(9, 7, 120, 35),
+            (0, 0),
+            "VER 🚀",
+            font.scaled(2),
+            ink,
+        );
+        assert_eq!(actual, width.saturating_mul(2));
+        for (x, y, pixel) in scaled.enumerate_pixels() {
+            let expected = if (9..129).contains(&x) && (7..42).contains(&y) {
+                original.get_pixel(x / 2, y / 2)
+            } else {
+                &paper
+            };
+            assert_eq!(pixel, expected, "at ({x}, {y})");
+            assert_eq!(pixel.0[3], 91);
+        }
+    }
+
+    #[test]
+    fn rectangle_fill_clips_overflowing_bounds_to_each_row() {
+        let mut image = RgbaImage::new(3, 3);
+        let color = [10, 20, 30, 40];
+        fill_rect(&mut image, Rect::new(1, 1, u32::MAX, u32::MAX), color);
+        for (x, y, pixel) in image.enumerate_pixels() {
+            assert_eq!(pixel.0, if x > 0 && y > 0 { color } else { [0; 4] });
+        }
     }
 }
