@@ -90,9 +90,10 @@ struct AnalysedMessage {
 }
 
 impl BotReply {
-    /// Detect a non-bot user's text reply to a message sent by `bot_id`, or
-    /// a text message that mentions `@bot_name`. A reply to the bot wins
-    /// over a mention in the same message.
+    /// Detect a non-bot user's text or sticker reply to a message sent by
+    /// `bot_id`, or a text message that mentions `@bot_name`. A reply to the
+    /// bot wins over a mention in the same message. A sticker reads as its
+    /// emoji.
     ///
     /// Only the immediate parent is available, since Telegram does not nest
     /// `reply_to_message`; [`ReplyThreads`] recovers the rest of the thread.
@@ -105,10 +106,15 @@ impl BotReply {
     /// on someone else's link reads that link.
     pub fn detect(msg: &Message, bot_id: UserId, bot_name: &str) -> Option<Self> {
         let sender = human_sender(msg)?;
-        let reply_text = msg.text().filter(|text| !text.trim().is_empty())?;
         let replied_to = replied_to(msg);
         let bot_parent =
             replied_to.filter(|parent| parent.from.as_ref().is_some_and(|user| user.id == bot_id));
+        let reply_text = if let Some(text) = msg.text().filter(|text| !text.trim().is_empty()) {
+            text.to_owned()
+        } else {
+            bot_parent?;
+            sticker_label(msg.sticker()?)
+        };
         let target = match (bot_parent, replied_to) {
             (Some(parent), _) => ReplyTarget::Thread(BotMessage {
                 message_id: parent.id,
@@ -123,7 +129,7 @@ impl BotReply {
             (None, Some(subject)) => ReplyTarget::Analysis {
                 subject: AnalysedMessage::new(subject, bot_id),
                 request_id: msg.id,
-                request_text: reply_text.to_owned(),
+                request_text: reply_text.clone(),
             },
             (None, None) => ReplyTarget::Mention,
         };
@@ -137,7 +143,7 @@ impl BotReply {
             message_id: msg.id,
             replier_id: sender.id,
             replier_name: sender.first_name.clone(),
-            reply_text: reply_text.to_owned(),
+            reply_text,
             target,
             link,
         })
@@ -236,14 +242,9 @@ impl AnalysedMessage {
             message_id: msg.id,
             message: ThreadMessage {
                 speaker,
-                text: text_or_caption(msg).map(str::to_owned).or_else(|| {
-                    msg.sticker().map(|sticker| {
-                        sticker
-                            .emoji
-                            .as_deref()
-                            .map_or_else(|| "(sticker)".to_owned(), sticker_text)
-                    })
-                }),
+                text: text_or_caption(msg)
+                    .map(str::to_owned)
+                    .or_else(|| msg.sticker().map(sticker_label)),
             },
             media: analysed_media(msg),
         }
@@ -483,6 +484,14 @@ fn sticker_text(emoji: &str) -> String {
     format!("(sticker {})", normalize_emoji(emoji))
 }
 
+/// How a member's `sticker` reads, by its emoji when it has one
+fn sticker_label(sticker: &Sticker) -> String {
+    sticker
+        .emoji
+        .as_deref()
+        .map_or_else(|| "(sticker)".to_owned(), sticker_text)
+}
+
 /// Send `answer` as a reply to `reply`, with its sticker from `stickers`. A
 /// sticker after a text answer only follows it.
 async fn send(
@@ -688,6 +697,33 @@ mod tests {
         assert_some_eq!(
             BotReply::detect(&msg, BOT_ID, BOT_NAME),
             expected_reply(Some("(sticker 😡)"), None)
+        );
+    }
+
+    fn member_sticker() -> Value {
+        json!({
+            "file_id": "scream-sticker", "file_unique_id": "scream", "type": "regular",
+            "width": 512, "height": 512, "is_animated": false, "is_video": false,
+            "emoji": "😱",
+        })
+    }
+
+    #[test]
+    fn detects_sticker_reply_to_bot_by_its_emoji() {
+        let msg = message(
+            &person(),
+            &json!({
+                "sticker": member_sticker(),
+                "reply_to_message": bot_message(&json!({ "text": "Box. Now." })),
+            }),
+        );
+
+        assert_some_eq!(
+            BotReply::detect(&msg, BOT_ID, BOT_NAME),
+            BotReply {
+                reply_text: "(sticker 😱)".to_owned(),
+                ..expected_reply(Some("Box. Now."), None)
+            }
         );
     }
 
@@ -925,6 +961,11 @@ mod tests {
         "caption": "why box now?",
         "photo": [{ "file_id": "p", "file_unique_id": "p", "file_size": 1, "width": 90, "height": 60 }],
         "reply_to_message": bot_message(&json!({ "text": "Box. Now." })),
+    }))]
+    #[case::sticker_not_a_reply(person(), json!({ "sticker": member_sticker() }))]
+    #[case::sticker_reply_to_another_user(person(), json!({
+        "sticker": member_sticker(),
+        "reply_to_message": bot_message(&json!({ "from": user(8, false), "text": "Box. Now." })),
     }))]
     fn ignores_messages_not_addressed_to_the_bot(#[case] from: Value, #[case] content: Value) {
         assert_none!(BotReply::detect(
