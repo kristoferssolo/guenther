@@ -383,8 +383,9 @@ async fn message_handler(
                 Err(err) => error!(error = %ErrorChain(&err), "Failed to answer command"),
             }
         }
-        RouteAction::HandleMessage => {
+        action @ (RouteAction::HandleMessage | RouteAction::Ignore) => {
             // Supported links take precedence over an in-character reply.
+            // Messages without text can still be sticker replies.
             #[cfg(feature = "llm-captions")]
             if let Some(replies) = &state.replies
                 && let Some(reply) = replies.detect(&msg)
@@ -392,6 +393,10 @@ async fn message_handler(
             {
                 span.record("route", "reply");
                 replies.answer(&bot, reply);
+                return Ok(());
+            }
+            if matches!(action, RouteAction::Ignore) {
+                span.record("route", "ignored");
                 return Ok(());
             }
             span.record("route", "message");
@@ -404,9 +409,6 @@ async fn message_handler(
                 state.admin_chat_id,
             )
             .await;
-        }
-        RouteAction::Ignore => {
-            span.record("route", "ignored");
         }
     }
 
