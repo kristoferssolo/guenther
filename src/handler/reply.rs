@@ -26,8 +26,8 @@ use teloxide::{
     Bot, RequestError,
     prelude::*,
     types::{
-        ChatId, InputFile, MessageEntityKind, MessageId, ReactionType, ReplyParameters, User,
-        UserId,
+        ChatId, InputFile, MessageEntityKind, MessageId, ReactionType, ReplyParameters, Sticker,
+        StickerFormat, User, UserId,
     },
 };
 use tempfile::tempdir;
@@ -219,7 +219,7 @@ impl BotReply {
 
 impl AnalysedMessage {
     /// `msg` with its text and media, attributed to Guenther when `bot_id`
-    /// sent it.
+    /// sent it. A sticker reads as its emoji.
     fn new(msg: &Message, bot_id: UserId) -> Self {
         let speaker = match &msg.from {
             Some(user) if user.id == bot_id => Speaker::Guenther,
@@ -236,7 +236,14 @@ impl AnalysedMessage {
             message_id: msg.id,
             message: ThreadMessage {
                 speaker,
-                text: text_or_caption(msg).map(str::to_owned),
+                text: text_or_caption(msg).map(str::to_owned).or_else(|| {
+                    msg.sticker().map(|sticker| {
+                        sticker
+                            .emoji
+                            .as_deref()
+                            .map_or_else(|| "(sticker)".to_owned(), sticker_text)
+                    })
+                }),
             },
             media: analysed_media(msg),
         }
@@ -248,7 +255,8 @@ fn human_sender(msg: &Message) -> Option<&User> {
     msg.from.as_ref().filter(|user| !user.is_bot)
 }
 
-/// The photo, video, or GIF of `msg`. Telegram sends GIFs as silent MP4s.
+/// The photo, video, GIF, or sticker of `msg`. Telegram sends GIFs as silent
+/// MP4s.
 fn analysed_media(msg: &Message) -> Option<CachedMedia> {
     extract_cached_media(msg, MediaKind::Video)
         .or_else(|| {
@@ -258,6 +266,21 @@ fn analysed_media(msg: &Message) -> Option<CachedMedia> {
             })
         })
         .or_else(|| extract_cached_media(msg, MediaKind::Image))
+        .or_else(|| msg.sticker().and_then(sticker_media))
+}
+
+/// The media the model sees for `sticker`: the sticker itself, or the
+/// thumbnail of an animated (Lottie) sticker, which the model cannot read
+fn sticker_media(sticker: &Sticker) -> Option<CachedMedia> {
+    let (kind, file) = match sticker.format() {
+        StickerFormat::Static => (MediaKind::Image, &sticker.file),
+        StickerFormat::Video => (MediaKind::Video, &sticker.file),
+        StickerFormat::Animated => (MediaKind::Image, &sticker.thumbnail.as_ref()?.file),
+    };
+    Some(CachedMedia {
+        kind,
+        file_id: file.id.0.clone(),
+    })
 }
 
 /// The first http(s) link in the text or caption of `msg`, including bare
@@ -954,6 +977,54 @@ mod tests {
                 },
                 request_id: MessageId(2),
                 request_text: "/analysis is he right?".to_owned(),
+            }
+        );
+    }
+
+    #[rstest]
+    #[case::static_sticker(false, false, MediaKind::Image, "sticker")]
+    #[case::video_sticker(false, true, MediaKind::Video, "sticker")]
+    #[case::animated_sticker_thumbnail(true, false, MediaKind::Image, "thumb")]
+    fn analysis_reads_another_members_sticker(
+        #[case] is_animated: bool,
+        #[case] is_video: bool,
+        #[case] kind: MediaKind,
+        #[case] file_id: &str,
+    ) {
+        let msg = analysis_command(&json!({
+            "reply_to_message": bot_message(&json!({
+                "from": user(8, false),
+                "sticker": {
+                    "file_id": "sticker", "file_unique_id": "s", "type": "regular",
+                    "width": 512, "height": 512,
+                    "is_animated": is_animated, "is_video": is_video,
+                    "thumbnail": {
+                        "file_id": "thumb", "file_unique_id": "t", "file_size": 1,
+                        "width": 128, "height": 128,
+                    },
+                    "emoji": "🚬",
+                },
+            })),
+        }));
+
+        let reply = assert_some!(BotReply::analysis(&msg, BOT_ID, ""));
+
+        assert_eq!(
+            reply.target,
+            ReplyTarget::Analysis {
+                subject: AnalysedMessage {
+                    message_id: MessageId(1),
+                    message: ThreadMessage {
+                        speaker: Speaker::Member("Kristofers".to_owned()),
+                        text: Some("(sticker 🚬)".to_owned()),
+                    },
+                    media: Some(CachedMedia {
+                        kind,
+                        file_id: file_id.to_owned(),
+                    }),
+                },
+                request_id: MessageId(2),
+                request_text: "/analysis".to_owned(),
             }
         );
     }
