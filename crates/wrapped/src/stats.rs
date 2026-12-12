@@ -14,7 +14,7 @@ use guenther_chat_messages::ChatMessageKind;
 use guenther_f1::StandingRow;
 use std::{
     cmp::{Ordering, Reverse},
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
     hash::Hash,
 };
 
@@ -103,8 +103,8 @@ struct PersonTally {
     /// Keyed by content hash when known, otherwise by `file_unique_id`
     stickers: HashMap<String, FileTally>,
     gifs: HashMap<String, FileTally>,
-    drivers: HashMap<usize, u32>,
-    teams: HashMap<usize, u32>,
+    drivers: Vec<u32>,
+    teams: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -147,11 +147,17 @@ impl<'a> Tally<'a> {
         let minute = message.created_at.timestamp().div_euclid(60);
         increment(&mut self.minutes, minute);
 
-        let person = self
-            .people
-            .entry(message.sender_id)
-            .or_insert_with(|| PersonTally {
-                name: message.sender_name.clone(),
+        let person = match self.people.entry(message.sender_id) {
+            Entry::Occupied(entry) => {
+                let person = entry.into_mut();
+                if message.created_at >= person.name_at {
+                    person.name_at = message.created_at;
+                    person.name = message.sender_name;
+                }
+                person
+            }
+            Entry::Vacant(entry) => entry.insert(PersonTally {
+                name: message.sender_name,
                 name_at: message.created_at,
                 messages: 0,
                 kinds: KindCounts::default(),
@@ -160,13 +166,10 @@ impl<'a> Tally<'a> {
                 replies_to: HashMap::new(),
                 stickers: HashMap::new(),
                 gifs: HashMap::new(),
-                drivers: HashMap::new(),
-                teams: HashMap::new(),
-            });
-        if message.created_at >= person.name_at {
-            person.name_at = message.created_at;
-            person.name.clone_from(&message.sender_name);
-        }
+                drivers: vec![0; self.aliases.drivers().len()],
+                teams: vec![0; self.aliases.teams().len()],
+            }),
+        };
         person.messages = person.messages.saturating_add(1);
         count_kind(&mut person.kinds, message.kind);
         if message.kind == ChatMessageKind::Voice {
@@ -206,10 +209,14 @@ impl<'a> Tally<'a> {
         if let Some(text) = message.text.as_deref() {
             let mentions = self.aliases.mentions(text);
             for driver in mentions.drivers {
-                increment(&mut person.drivers, driver);
+                if let Some(count) = person.drivers.get_mut(driver) {
+                    *count = count.saturating_add(1);
+                }
             }
             for team in mentions.teams {
-                increment(&mut person.teams, team);
+                if let Some(count) = person.teams.get_mut(team) {
+                    *count = count.saturating_add(1);
+                }
             }
         }
     }
@@ -358,7 +365,7 @@ impl<'a> Tally<'a> {
     }
 
     fn top_driver(&self, person: &PersonTally) -> Option<Mention> {
-        let (driver, messages) = top(&person.drivers)?;
+        let (driver, messages) = top_indexed(&person.drivers)?;
         let driver = self.aliases.drivers().get(driver)?;
         Some(Mention {
             id: driver.code.clone(),
@@ -368,7 +375,7 @@ impl<'a> Tally<'a> {
     }
 
     fn top_team(&self, person: &PersonTally) -> Option<Mention> {
-        let (team, messages) = top(&person.teams)?;
+        let (team, messages) = top_indexed(&person.teams)?;
         let team = self.aliases.teams().get(team)?;
         Some(Mention {
             id: team.id.clone(),
@@ -453,12 +460,10 @@ impl<'a> Tally<'a> {
     /// The person with the most replies, if they reach the threshold. Only
     /// people in the report count, which leaves out bots and opted-out users.
     fn top_partner(&self, partners: &HashMap<i64, u32>) -> Option<ReplyPartner> {
-        let known: HashMap<i64, u32> = partners
+        let (&user_id, &replies) = partners
             .iter()
             .filter(|(partner, _)| self.people.contains_key(partner))
-            .map(|(&partner, &replies)| (partner, replies))
-            .collect();
-        let (user_id, replies) = top(&known)?;
+            .max_by_key(|&(&partner, &replies)| (replies, Reverse(partner)))?;
         let person = self.people.get(&user_id)?;
         (replies >= self.thresholds.replies).then(|| ReplyPartner {
             user_id,
@@ -672,7 +677,11 @@ impl LinkTally {
             self.reposts = self.reposts.saturating_add(1);
         } else {
             self.links = self.links.saturating_add(1);
-            increment(&mut self.platforms, link.platform.clone());
+            if let Some(count) = self.platforms.get_mut(&link.platform) {
+                *count = count.saturating_add(1);
+            } else {
+                self.platforms.insert(link.platform.clone(), 1);
+            }
         }
     }
 
@@ -785,13 +794,15 @@ fn increment<K: Eq + Hash>(counts: &mut HashMap<K, u32>, key: K) {
     *count = count.saturating_add(1);
 }
 
-/// The key with the highest count; the lowest key on a tie, which for
-/// drivers and teams is the first in the alias file.
-fn top<K: Copy + Ord>(counts: &HashMap<K, u32>) -> Option<(K, u32)> {
+/// The index with the highest non-zero count; the lowest index on a tie, which
+/// for drivers and teams is the first in the alias file.
+fn top_indexed(counts: &[u32]) -> Option<(usize, u32)> {
     counts
         .iter()
-        .max_by_key(|&(&key, &count)| (count, Reverse(key)))
-        .map(|(&key, &count)| (key, count))
+        .enumerate()
+        .filter(|&(_, &count)| count > 0)
+        .max_by_key(|&(index, &count)| (count, Reverse(index)))
+        .map(|(index, &count)| (index, count))
 }
 
 fn count<T>(items: impl Iterator<Item = T>) -> u32 {

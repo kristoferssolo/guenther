@@ -1,5 +1,8 @@
 use serde::Deserialize;
-use std::collections::{BTreeSet, HashMap, hash_map::Entry};
+use std::{
+    borrow::Cow,
+    collections::{BTreeSet, HashMap, hash_map::Entry},
+};
 use thiserror::Error;
 
 /// The editable alias list for the current grid.
@@ -178,22 +181,25 @@ impl Aliases {
     /// The drivers and teams `text` mentions. A driver mention also
     /// mentions their team.
     pub fn mentions(&self, text: &str) -> Mentions {
-        let original: Vec<&str> = words(text).collect();
-        let lowercase: Vec<String> = original.iter().map(|word| word.to_lowercase()).collect();
         let mut mentions = Mentions::default();
-        for (position, word) in lowercase.iter().enumerate() {
-            let following = lowercase.get(position.saturating_add(1)..).unwrap_or(&[]);
+        let mut remaining = words(text);
+        while let Some(word) = remaining.next() {
+            let code_target = self.codes.get(word).copied().map(Target::Driver);
+            let lowercase = lowercase_word(word);
             let phrase_targets = self
                 .phrases
-                .get(word)
+                .get(lowercase.as_ref())
                 .into_iter()
                 .flatten()
-                .filter(|phrase| following.starts_with(&phrase.rest))
+                .filter(|phrase| {
+                    let mut following = remaining.clone();
+                    phrase.rest.iter().all(|expected| {
+                        following
+                            .next()
+                            .is_some_and(|next| lowercase_word(next) == *expected)
+                    })
+                })
                 .map(|phrase| phrase.target);
-            let code_target = original
-                .get(position)
-                .and_then(|word| self.codes.get(*word))
-                .map(|&driver| Target::Driver(driver));
             for target in phrase_targets.chain(code_target) {
                 match target {
                     Target::Driver(driver) => {
@@ -213,9 +219,17 @@ impl Aliases {
 }
 
 /// The words of `text`: runs of letters and digits.
-fn words(text: &str) -> impl Iterator<Item = &str> {
+fn words(text: &str) -> impl Iterator<Item = &str> + Clone {
     text.split(|character: char| !character.is_alphanumeric())
         .filter(|word| !word.is_empty())
+}
+
+fn lowercase_word(word: &str) -> Cow<'_, str> {
+    if word.is_ascii() && !word.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        Cow::Borrowed(word)
+    } else {
+        Cow::Owned(word.to_lowercase())
+    }
 }
 
 #[cfg(test)]
@@ -272,6 +286,9 @@ mod tests {
     #[case::two_words("Red Bull upgrade", &[], &["red_bull"])]
     #[case::hyphen("red-bull upgrade", &[], &["red_bull"])]
     #[case::several("NOR and Piastri, papaya rules", &["NOR", "PIA"], &["mclaren"])]
+    #[case::unicode_quotes("“Verstappen” / Pérez!", &["VER", "PER"], &["red_bull", "cadillac"])]
+    #[case::overlap("Red Bull Racing Bulls", &[], &["red_bull", "racing_bulls"])]
+    #[case::repeated_mentions("VER Verstappen max Red Bull", &["VER"], &["red_bull"])]
     fn matches_aliases(#[case] text: &str, #[case] drivers: &[&str], #[case] teams: &[&str]) {
         let (found_drivers, found_teams) = mentioned(text);
         assert_eq!(found_drivers, drivers);
