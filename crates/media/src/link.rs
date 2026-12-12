@@ -71,19 +71,36 @@ impl LinkExtractor {
         let mut source_offset = 0;
 
         for source in [text, caption].into_iter().flatten() {
-            links.extend(
-                self.patterns
-                    .iter()
-                    .flat_map(|pattern| pattern.find_all(source, source_offset)),
-            );
+            if source.contains("://") {
+                links.extend(
+                    self.patterns
+                        .iter()
+                        .filter(|pattern| may_contain_platform(source, pattern.platform))
+                        .flat_map(|pattern| pattern.find_all(source, source_offset)),
+                );
+            }
             source_offset = source_offset.saturating_add(source.len()).saturating_add(1);
         }
 
-        links.sort_unstable_by_key(|link| link.source_position);
-        let mut seen_cache_keys = HashSet::new();
-        links.retain(|link| seen_cache_keys.insert(link.cache_key.clone()));
+        if links.len() > 1 {
+            links.sort_unstable_by_key(|link| link.source_position);
+            let mut seen_cache_keys = HashSet::with_capacity(links.len());
+            links.retain(|link| seen_cache_keys.insert(link.cache_key.clone()));
+        }
         links
     }
+}
+
+/// Each case-sensitive pattern in `URL_PATTERNS` requires its platform's literal
+fn may_contain_platform(source: &str, platform: Platform) -> bool {
+    let needle = match platform {
+        Platform::Instagram => "instagr",
+        Platform::Youtube => "youtube.com/shorts/",
+        Platform::Twitter => "/status/",
+        Platform::Tiktok => "tiktok.com/",
+        Platform::Reddit => "redd",
+    };
+    source.contains(needle)
 }
 
 #[derive(Debug)]
@@ -353,6 +370,16 @@ mod tests {
         assert_eq!(
             links.first().map(|link| link.platform),
             Some(Platform::Twitter)
+        );
+    }
+
+    #[test]
+    fn caption_offsets_count_plain_text_in_bytes() {
+        let text = "🏁 No link";
+        let links = extractor().extract(Some(text), Some("🔗 https://instagr.am/p/ABC/"));
+        assert_eq!(
+            links.first().map(|link| link.source_position),
+            Some("🏁 No link 🔗 ".len())
         );
     }
 

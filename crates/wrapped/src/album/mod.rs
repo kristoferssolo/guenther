@@ -8,12 +8,12 @@ mod canvas;
 mod slides;
 mod theme;
 
-use crate::{
-    album::canvas::Slide,
-    report::{PersonReport, Seat, WrappedReport},
+use crate::report::{PersonReport, Seat, WrappedReport};
+use image::{
+    DynamicImage, ExtendedColorType, ImageEncoder, ImageError, ImageFormat, RgbaImage,
+    codecs::{jpeg::JpegEncoder, png::PngEncoder},
 };
-use image::{DynamicImage, ImageError, ImageFormat, RgbaImage, codecs::jpeg::JpegEncoder};
-use std::io::Cursor;
+use std::{num::NonZeroUsize, thread};
 use tracing::warn;
 
 pub use crate::album::canvas::{HEIGHT, WIDTH};
@@ -53,21 +53,6 @@ impl PitWall {
     }
 }
 
-/// The slide images of `person` in `report`.
-fn slide_images(
-    report: &WrappedReport,
-    person: &PersonReport,
-    pit_wall: &PitWall,
-) -> Vec<RgbaImage> {
-    match &person.seat {
-        Seat::Race(stats) => slides::full_album(report, person, stats, pit_wall),
-        Seat::Reserve => vec![slides::reserve(report, person)],
-    }
-    .into_iter()
-    .map(Slide::finish)
-    .collect()
-}
-
 /// The caption of `person`'s album.
 pub fn caption(report: &WrappedReport, person: &PersonReport) -> String {
     match person.seat {
@@ -86,10 +71,17 @@ pub fn render(
     person: &PersonReport,
     pit_wall: &PitWall,
 ) -> Result<Album, ImageError> {
-    let slides = slide_images(report, person, pit_wall)
-        .into_iter()
-        .map(|image| encode(image, ImageFormat::Png))
-        .collect::<Result<_, _>>()?;
+    let slides = match &person.seat {
+        Seat::Race(stats) => {
+            let workers = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+            slides::full_album(report, person, stats, pit_wall, workers, |slide| {
+                encode_png(&slide.finish())
+            })
+            .into_iter()
+            .collect::<Result<_, _>>()?
+        }
+        Seat::Reserve => vec![encode_png(&slides::reserve(report, person).finish())?],
+    };
     Ok(Album {
         caption: caption(report, person),
         slides,
@@ -111,22 +103,30 @@ pub fn render_cover_jpeg(
         Seat::Reserve => slides::reserve(report, person),
     };
     let rgb = DynamicImage::ImageRgba8(cover.finish()).into_rgb8();
-    let mut output = Vec::new();
+    let mut output = Vec::with_capacity(128 * 1024);
     JpegEncoder::new_with_quality(&mut output, JPEG_QUALITY).encode_image(&rgb)?;
     Ok(output)
 }
 
-fn encode(image: RgbaImage, format: ImageFormat) -> Result<Vec<u8>, ImageError> {
-    let mut output = Cursor::new(Vec::new());
-    DynamicImage::ImageRgba8(image).write_to(&mut output, format)?;
-    Ok(output.into_inner())
+fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, ImageError> {
+    let mut output = Vec::with_capacity(128 * 1024);
+    PngEncoder::new(&mut output).write_image(
+        image.as_raw(),
+        image.width(),
+        image.height(),
+        ExtendedColorType::Rgba8,
+    )?;
+    Ok(output)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        album::theme::{CARBON, Color, NO_TEAM},
+        album::{
+            canvas::Slide,
+            theme::{CARBON, Color, NO_TEAM},
+        },
         report::{
             Attendance, Championship, ChampionshipEntry, DriverStats, Finisher, GroupReport,
             KindCounts, LinkEconomy, Livery, Mention, PartsSupplier, PlatformCount,
@@ -138,6 +138,7 @@ mod tests {
     use claims::{assert_ok, assert_some};
     use image::{GenericImageView, Rgba};
     use rstest::rstest;
+    use std::{collections::HashSet, convert::identity};
 
     const EDGARS: i64 = 2;
     const MARCIS: i64 = 4;
@@ -430,6 +431,8 @@ mod tests {
             find(&report, EDGARS),
             &stats(),
             &PitWall::default(),
+            1,
+            identity,
         )
         .into_iter()
         .map(|slide| slide.texts)
@@ -504,8 +507,14 @@ mod tests {
     fn pit_wall_counts_stickers_and_gifs_without_a_favourite() {
         let report = report(None);
         let pit_wall = |stats: &DriverStats| {
-            let slides =
-                slides::full_album(&report, find(&report, EDGARS), stats, &PitWall::default());
+            let slides = slides::full_album(
+                &report,
+                find(&report, EDGARS),
+                stats,
+                &PitWall::default(),
+                1,
+                identity,
+            );
             assert_some!(slides.into_iter().nth(2)).texts
         };
         let mut stats = DriverStats {
@@ -553,7 +562,14 @@ mod tests {
             sticker: Some(RgbaImage::from_pixel(512, 512, STICKER)),
             gif: Some(RgbaImage::from_pixel(64, 48, GIF)),
         };
-        let slides = slides::full_album(&report, find(&report, EDGARS), &stats(), &pit_wall);
+        let slides = slides::full_album(
+            &report,
+            find(&report, EDGARS),
+            &stats(),
+            &pit_wall,
+            1,
+            identity,
+        );
         let slide = assert_some!(slides.into_iter().nth(2));
         let texts = slide.texts.clone();
         let image = slide.finish();
@@ -571,6 +587,37 @@ mod tests {
 
         assert!(pit_wall.sticker.is_none());
         assert!(pit_wall.gif.is_none());
+    }
+
+    #[test]
+    fn full_album_respects_a_two_worker_limit() {
+        let report = report(None);
+        let workers = slides::full_album(
+            &report,
+            find(&report, EDGARS),
+            &stats(),
+            &PitWall::default(),
+            2,
+            |_| thread::current().id(),
+        );
+
+        assert_eq!(workers.len(), slides::FULL_ALBUM);
+        assert!(workers.into_iter().collect::<HashSet<_>>().len() <= 2);
+    }
+
+    #[test]
+    fn render_matches_sequential_slides_pixel_for_pixel() {
+        let report = report(Some(team("mclaren", "McLaren", 141)));
+        let person = find(&report, EDGARS);
+        let pit_wall = pit_wall();
+        let album = assert_ok!(render(&report, person, &pit_wall));
+        let expected: Vec<RgbaImage> =
+            slides::full_album(&report, person, &stats(), &pit_wall, 1, Slide::finish);
+
+        assert_eq!(album.slides.len(), expected.len());
+        for (png, expected_image) in album.slides.iter().zip(&expected) {
+            assert_eq!(&decode(png), expected_image);
+        }
     }
 
     #[test]

@@ -13,7 +13,11 @@ use crate::{
         ChampionshipEntry, DriverStats, PersonReport, ReplyPartner, RoundSummary, WrappedReport,
     },
 };
-use std::cmp::Reverse;
+use std::{
+    cmp::Reverse,
+    sync::{Mutex, PoisonError},
+    thread,
+};
 
 /// Slides in a full album.
 pub const FULL_ALBUM: usize = 5;
@@ -103,21 +107,46 @@ impl<'a> Context<'a> {
     }
 }
 
-/// The full album of `person`, who has a race seat with `stats`.
-pub fn full_album(
+/// Draw and encode each slide independently, returning them in album order
+pub fn full_album<T: Send>(
     report: &WrappedReport,
     person: &PersonReport,
     stats: &DriverStats,
     pit_wall: &PitWall,
-) -> Vec<Slide> {
+    workers: usize,
+    encode: impl Fn(Slide) -> T + Sync,
+) -> Vec<T> {
     let context = Context::new(report, person, FULL_ALBUM);
-    vec![
-        identity(&context, stats),
-        grand_prix(&context, stats),
-        teammate(&context, stats, pit_wall),
-        links_and_driver(&context, stats),
-        championship::championship(&context),
-    ]
+    let slides: [&(dyn Fn() -> Slide + Sync); FULL_ALBUM] = [
+        &|| identity(&context, stats),
+        &|| grand_prix(&context, stats),
+        &|| teammate(&context, stats, pit_wall),
+        &|| links_and_driver(&context, stats),
+        &|| championship::championship(&context),
+    ];
+    if workers <= 1 {
+        return slides.into_iter().map(|draw| encode(draw())).collect();
+    }
+
+    let mut output = [const { None }; FULL_ALBUM];
+    let jobs = Mutex::new(slides.into_iter().zip(&mut output));
+    // Release the queue lock before drawing. Each worker owns its output slot
+    let next = || jobs.lock().unwrap_or_else(PoisonError::into_inner).next();
+    let work = || {
+        while let Some((draw, slot)) = next() {
+            *slot = Some(encode(draw()));
+        }
+    };
+    thread::scope(|scope| {
+        for _ in 1..workers.min(FULL_ALBUM) {
+            if thread::Builder::new().spawn_scoped(scope, work).is_err() {
+                break;
+            }
+        }
+        // The caller drains any work left if the OS refused a thread
+        work();
+    });
+    output.into_iter().flatten().collect()
 }
 
 /// The first slide of the full album.
