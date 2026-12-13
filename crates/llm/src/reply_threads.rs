@@ -242,63 +242,44 @@ impl ReplyThreads {
         let created_at = db::timestamp(exchange.at);
         let parent_id = exchange.parent.map(|parent| i64::from(parent.message_id.0));
         let member_id = i64::from(exchange.member_message_id.0);
-        let mut transaction = self.pool.begin().await?;
-
+        let answer_id = i64::from(exchange.answer_message_id.0);
+        let mut rows = Vec::with_capacity(4);
         if let Some(parent) = exchange.parent {
-            insert(
-                &mut transaction,
-                Row {
-                    chat_id,
-                    message_id: i64::from(parent.message_id.0),
-                    parent_message_id: None,
-                    member_name: parent.member_name,
-                    text: parent.text,
-                    media: parent.media,
-                    created_at: &created_at,
-                },
-            )
-            .await?;
+            rows.push(Row {
+                message_id: i64::from(parent.message_id.0),
+                parent_message_id: None,
+                member_name: parent.member_name,
+                text: parent.text,
+                media: parent.media,
+            });
         }
-        insert(
-            &mut transaction,
-            Row {
-                chat_id,
-                message_id: member_id,
-                parent_message_id: parent_id,
-                member_name: Some(exchange.member_name),
-                text: Some(exchange.member_text),
-                media: None,
-                created_at: &created_at,
-            },
-        )
-        .await?;
-        insert(
-            &mut transaction,
-            Row {
-                chat_id,
-                message_id: i64::from(exchange.answer_message_id.0),
-                parent_message_id: Some(member_id),
-                member_name: None,
-                text: Some(exchange.answer_text),
-                media: exchange.media,
-                created_at: &created_at,
-            },
-        )
-        .await?;
+        rows.push(Row {
+            message_id: member_id,
+            parent_message_id: parent_id,
+            member_name: Some(exchange.member_name),
+            text: Some(exchange.member_text),
+            media: None,
+        });
+        rows.push(Row {
+            message_id: answer_id,
+            parent_message_id: Some(member_id),
+            member_name: None,
+            text: Some(exchange.answer_text),
+            media: exchange.media,
+        });
         if let Some((follow_up_id, follow_up_text)) = exchange.follow_up {
-            insert(
-                &mut transaction,
-                Row {
-                    chat_id,
-                    message_id: i64::from(follow_up_id.0),
-                    parent_message_id: Some(i64::from(exchange.answer_message_id.0)),
-                    member_name: None,
-                    text: Some(follow_up_text),
-                    media: exchange.media,
-                    created_at: &created_at,
-                },
-            )
-            .await?;
+            rows.push(Row {
+                message_id: i64::from(follow_up_id.0),
+                parent_message_id: Some(answer_id),
+                member_name: None,
+                text: Some(follow_up_text),
+                media: exchange.media,
+            });
+        }
+
+        let mut transaction = self.pool.begin().await?;
+        for row in rows {
+            insert(&mut transaction, chat_id, &created_at, row).await?;
         }
 
         let cutoff = retention_cutoff(exchange.at);
@@ -321,19 +302,22 @@ impl ReplyThreads {
 
 #[derive(Debug, Clone, Copy)]
 struct Row<'a> {
-    chat_id: i64,
     message_id: i64,
     parent_message_id: Option<i64>,
     member_name: Option<&'a str>,
     text: Option<&'a str>,
     media: Option<&'a CachedMedia>,
-    created_at: &'a str,
 }
 
 /// Insert `row`. When its message is already stored, as when a second
 /// member replies to the same message of Guenther's, only its text is
 /// updated, keeping its place in the thread and its media.
-async fn insert(connection: &mut SqliteConnection, row: Row<'_>) -> Result<()> {
+async fn insert(
+    connection: &mut SqliteConnection,
+    chat_id: i64,
+    created_at: &str,
+    row: Row<'_>,
+) -> Result<()> {
     let media_kind = row.media.map(|media| <&str>::from(media.kind));
     let media_file_id = row.media.map(|media| media.file_id.as_str());
     sqlx::query!(
@@ -355,14 +339,14 @@ async fn insert(connection: &mut SqliteConnection, row: Row<'_>) -> Result<()> {
         SET
             text = excluded.text
         "#,
-        row.chat_id,
+        chat_id,
         row.message_id,
         row.parent_message_id,
         row.member_name,
         row.text,
         media_kind,
         media_file_id,
-        row.created_at,
+        created_at,
     )
     .execute(connection)
     .await?;
@@ -394,10 +378,6 @@ mod tests {
     use claims::{assert_ok, assert_ok_eq, assert_some};
 
     const CHAT: ChatId = ChatId(-100);
-
-    async fn threads() -> ReplyThreads {
-        ReplyThreads::new(assert_ok!(db::connect("sqlite::memory:").await))
-    }
 
     fn at(day: u32) -> DateTime<Utc> {
         assert_some!(Utc.with_ymd_and_hms(2026, 11, day, 12, 0, 0).single())
@@ -432,319 +412,299 @@ mod tests {
         }
     }
 
-    /// Record `name` replying `text` to `parent`, answered by message
-    /// `answer_id` saying `answer`.
-    async fn exchange(
-        threads: &ReplyThreads,
-        parent: Option<&BotMessage>,
-        (member_id, name, text): (i32, &str, &str),
-        (answer_id, answer): (i32, &str),
-        day: u32,
-    ) -> BotMessage {
-        let thread = match parent {
-            Some(parent) => assert_ok!(threads.thread(CHAT, parent, at(day)).await),
-            None => Thread::default(),
-        };
-        assert_ok!(
-            threads
-                .record(&Exchange {
-                    chat_id: CHAT,
-                    parent: parent.map(Parent::from),
-                    member_message_id: MessageId(member_id),
-                    member_name: name,
-                    member_text: text,
-                    answer_message_id: MessageId(answer_id),
-                    answer_text: answer,
-                    follow_up: None,
-                    media: thread.media.as_ref(),
-                    at: at(day),
-                })
-                .await
-        );
-        bot_message(answer_id, answer, None)
+    struct TestThreads(ReplyThreads);
+
+    impl TestThreads {
+        async fn new() -> Self {
+            Self(ReplyThreads::new(assert_ok!(
+                db::connect("sqlite::memory:").await
+            )))
+        }
+
+        async fn reply(
+            &self,
+            parent: Option<&BotMessage>,
+            (member_id, name, text): (i32, &str, &str),
+            (answer_id, answer): (i32, &str),
+            day: u32,
+        ) -> BotMessage {
+            let thread = match parent {
+                Some(parent) => assert_ok!(self.0.thread(CHAT, parent, at(day)).await),
+                None => Thread::default(),
+            };
+            self.record_raw(
+                parent.map(Parent::from),
+                (member_id, name, text),
+                (answer_id, answer),
+                None,
+                thread.media.as_ref(),
+                day,
+            )
+            .await
+        }
+
+        async fn record_raw(
+            &self,
+            parent: Option<Parent<'_>>,
+            (member_id, name, text): (i32, &str, &str),
+            (answer_id, answer): (i32, &str),
+            follow_up: Option<(i32, &str)>,
+            media: Option<&CachedMedia>,
+            day: u32,
+        ) -> BotMessage {
+            assert_ok!(
+                self.0
+                    .record(&Exchange {
+                        chat_id: CHAT,
+                        parent,
+                        member_message_id: MessageId(member_id),
+                        member_name: name,
+                        member_text: text,
+                        answer_message_id: MessageId(answer_id),
+                        answer_text: answer,
+                        follow_up: follow_up.map(|(id, text)| (MessageId(id), text)),
+                        media,
+                        at: at(day),
+                    })
+                    .await
+            );
+            bot_message(answer_id, answer, None)
+        }
+
+        async fn assert_thread(
+            &self,
+            parent: &BotMessage,
+            day: u32,
+            messages: Vec<ThreadMessage>,
+            media: Option<CachedMedia>,
+        ) {
+            assert_ok_eq!(
+                self.0.thread(CHAT, parent, at(day)).await,
+                Thread { messages, media }
+            );
+        }
     }
 
     #[tokio::test]
     async fn unknown_parent_opens_a_thread() {
-        let threads = threads().await;
+        let t = TestThreads::new().await;
         let parent = bot_message(1, "Box. Now.", Some(video()));
-
-        assert_ok_eq!(
-            threads.thread(CHAT, &parent, at(10)).await,
-            Thread {
-                messages: vec![guenther("Box. Now.")],
-                media: Some(video()),
-            }
-        );
+        t.assert_thread(&parent, 10, vec![guenther("Box. Now.")], Some(video()))
+            .await;
     }
 
     #[tokio::test]
     async fn follows_the_thread_back_to_its_opening_media() {
-        let threads = threads().await;
+        let t = TestThreads::new().await;
         let caption = bot_message(1, "Box. Now.", Some(video()));
-        let answer = exchange(
-            &threads,
-            Some(&caption),
-            (2, "Kristofers", "why?"),
-            (3, "Tyres are foked."),
-            10,
-        )
-        .await;
-        let answer = exchange(
-            &threads,
-            Some(&answer),
-            (4, "Kristofers", "they look fine"),
-            (5, "You look fine."),
-            10,
-        )
-        .await;
+        let a = t
+            .reply(
+                Some(&caption),
+                (2, "Kristofers", "why?"),
+                (3, "Tyres are foked."),
+                10,
+            )
+            .await;
+        let a = t
+            .reply(
+                Some(&a),
+                (4, "Kristofers", "they look fine"),
+                (5, "You look fine."),
+                10,
+            )
+            .await;
 
-        assert_ok_eq!(
-            threads.thread(CHAT, &answer, at(10)).await,
-            Thread {
-                messages: vec![
-                    guenther("Box. Now."),
-                    member("Kristofers", "why?"),
-                    guenther("Tyres are foked."),
-                    member("Kristofers", "they look fine"),
-                    guenther("You look fine."),
-                ],
-                media: Some(video()),
-            }
-        );
+        t.assert_thread(
+            &a,
+            10,
+            vec![
+                guenther("Box. Now."),
+                member("Kristofers", "why?"),
+                guenther("Tyres are foked."),
+                member("Kristofers", "they look fine"),
+                guenther("You look fine."),
+            ],
+            Some(video()),
+        )
+        .await;
     }
 
     #[tokio::test]
     async fn a_follow_up_continues_the_answer() {
-        let threads = threads().await;
+        let t = TestThreads::new().await;
         let caption = bot_message(1, "Box. Now.", Some(video()));
-        assert_ok!(
-            threads
-                .record(&Exchange {
-                    chat_id: CHAT,
-                    parent: Some(Parent::from(&caption)),
-                    member_message_id: MessageId(2),
-                    member_name: "Kristofers",
-                    member_text: "why?",
-                    answer_message_id: MessageId(3),
-                    answer_text: "Tyres are foked.",
-                    follow_up: Some((MessageId(4), "(sticker 😡)")),
-                    media: Some(&video()),
-                    at: at(10),
-                })
-                .await
-        );
+        let media = video();
+        t.record_raw(
+            Some(Parent::from(&caption)),
+            (2, "Kristofers", "why?"),
+            (3, "Tyres are foked."),
+            Some((4, "(sticker 😡)")),
+            Some(&media),
+            10,
+        )
+        .await;
         let sticker = bot_message(4, "(sticker 😡)", None);
 
-        assert_ok_eq!(
-            threads.thread(CHAT, &sticker, at(10)).await,
-            Thread {
-                messages: vec![
-                    guenther("Box. Now."),
-                    member("Kristofers", "why?"),
-                    guenther("Tyres are foked."),
-                    guenther("(sticker 😡)"),
-                ],
-                media: Some(video()),
-            }
-        );
+        t.assert_thread(
+            &sticker,
+            10,
+            vec![
+                guenther("Box. Now."),
+                member("Kristofers", "why?"),
+                guenther("Tyres are foked."),
+                guenther("(sticker 😡)"),
+            ],
+            Some(video()),
+        )
+        .await;
     }
 
     #[tokio::test]
     async fn mention_starts_a_thread_with_the_member() {
-        let threads = threads().await;
-        let answer = exchange(&threads, None, (1, "Kristofers", "u here?"), (2, "No."), 10).await;
-
-        assert_ok_eq!(
-            threads.thread(CHAT, &answer, at(10)).await,
-            Thread {
-                messages: vec![member("Kristofers", "u here?"), guenther("No.")],
-                media: None,
-            }
-        );
+        let t = TestThreads::new().await;
+        let answer = t
+            .reply(None, (1, "Kristofers", "u here?"), (2, "No."), 10)
+            .await;
+        t.assert_thread(
+            &answer,
+            10,
+            vec![member("Kristofers", "u here?"), guenther("No.")],
+            None,
+        )
+        .await;
     }
 
     #[tokio::test]
     async fn analysis_keeps_the_analysed_message_and_the_question() {
-        let threads = threads().await;
-        assert_ok!(
-            threads
-                .record(&Exchange {
-                    chat_id: CHAT,
-                    parent: Some(Parent {
-                        message_id: MessageId(1),
-                        member_name: Some("Yorens"),
-                        text: Some("Ferrari or Haas?"),
-                        media: Some(&video()),
-                    }),
-                    member_message_id: MessageId(2),
-                    member_name: "Kristofers",
-                    member_text: "/analysis which one?",
-                    answer_message_id: MessageId(3),
-                    answer_text: "Haas, obviously.",
-                    follow_up: None,
-                    media: Some(&video()),
-                    at: at(10),
-                })
-                .await
-        );
-        let answer = bot_message(3, "Haas, obviously.", None);
+        let t = TestThreads::new().await;
+        let media = video();
+        let parent = Parent {
+            message_id: MessageId(1),
+            member_name: Some("Yorens"),
+            text: Some("Ferrari or Haas?"),
+            media: Some(&media),
+        };
+        let answer = t
+            .record_raw(
+                Some(parent),
+                (2, "Kristofers", "/analysis which one?"),
+                (3, "Haas, obviously."),
+                None,
+                Some(&media),
+                10,
+            )
+            .await;
 
-        assert_ok_eq!(
-            threads.thread(CHAT, &answer, at(10)).await,
-            Thread {
-                messages: vec![
-                    member("Yorens", "Ferrari or Haas?"),
-                    member("Kristofers", "/analysis which one?"),
-                    guenther("Haas, obviously."),
-                ],
-                media: Some(video()),
-            }
-        );
+        t.assert_thread(
+            &answer,
+            10,
+            vec![
+                member("Yorens", "Ferrari or Haas?"),
+                member("Kristofers", "/analysis which one?"),
+                guenther("Haas, obviously."),
+            ],
+            Some(video()),
+        )
+        .await;
     }
 
     #[tokio::test]
     async fn branches_keep_their_own_history() {
-        let threads = threads().await;
+        let t = TestThreads::new().await;
         let caption = bot_message(1, "Box. Now.", None);
-        exchange(
-            &threads,
-            Some(&caption),
-            (2, "Anna", "why?"),
-            (3, "Tyres."),
-            10,
-        )
-        .await;
-        let other = exchange(
-            &threads,
-            Some(&caption),
-            (4, "Ben", "lol"),
-            (5, "Fok off."),
-            10,
-        )
-        .await;
+        t.reply(Some(&caption), (2, "Anna", "why?"), (3, "Tyres."), 10)
+            .await;
+        let other = t
+            .reply(Some(&caption), (4, "Ben", "lol"), (5, "Fok off."), 10)
+            .await;
 
-        assert_ok_eq!(
-            threads.thread(CHAT, &other, at(10)).await,
-            Thread {
-                messages: vec![
-                    guenther("Box. Now."),
-                    member("Ben", "lol"),
-                    guenther("Fok off."),
-                ],
-                media: None,
-            }
-        );
+        t.assert_thread(
+            &other,
+            10,
+            vec![
+                guenther("Box. Now."),
+                member("Ben", "lol"),
+                guenther("Fok off."),
+            ],
+            None,
+        )
+        .await;
     }
 
     #[tokio::test]
     async fn keeps_only_the_latest_messages() {
-        let threads = threads().await;
+        let t = TestThreads::new().await;
         let mut parent = bot_message(1, "0", None);
-        let ids = (2..).step_by(2).zip((3..).step_by(2));
-        for (turn, (member_id, answer_id)) in (1..=10).zip(ids) {
-            parent = exchange(
-                &threads,
-                Some(&parent),
-                (member_id, "Kristofers", "again"),
-                (answer_id, &format!("{turn}")),
-                10,
-            )
-            .await;
+        for (turn, (member_id, answer_id)) in (1..=10).zip((2..).step_by(2).zip((3..).step_by(2))) {
+            parent = t
+                .reply(
+                    Some(&parent),
+                    (member_id, "Kristofers", "again"),
+                    (answer_id, &turn.to_string()),
+                    10,
+                )
+                .await;
         }
 
-        let thread = assert_ok!(threads.thread(CHAT, &parent, at(10)).await);
+        let thread = assert_ok!(t.0.thread(CHAT, &parent, at(10)).await);
         assert_ok_eq!(i64::try_from(thread.messages.len()), MAX_THREAD_MESSAGES);
         assert_eq!(thread.messages.last(), Some(&guenther("10")));
     }
 
     #[tokio::test]
-    async fn prunes_expired_messages() {
-        let threads = threads().await;
-        let old = exchange(&threads, None, (1, "Kristofers", "u here?"), (2, "No."), 1).await;
-        exchange(
-            &threads,
-            None,
-            (3, "Kristofers", "now?"),
-            (4, "Still no."),
-            16,
-        )
-        .await;
+    async fn prunes_and_ignores_expired_messages() {
+        let t = TestThreads::new().await;
+        let old = t
+            .reply(None, (1, "Kristofers", "u here?"), (2, "No."), 1)
+            .await;
+        t.reply(None, (3, "Kristofers", "now?"), (4, "Still no."), 16)
+            .await;
+        assert_ok_eq!(t.0.thread(CHAT, &old, at(1)).await, Thread::opening(&old));
 
+        let caption = bot_message(10, "Box. Now.", None);
+        let unpruned = t
+            .reply(Some(&caption), (11, "Anna", "why?"), (12, "Tyres."), 1)
+            .await;
         assert_ok_eq!(
-            threads.thread(CHAT, &old, at(1)).await,
-            Thread::opening(&old)
-        );
-    }
-
-    #[tokio::test]
-    async fn leaves_out_expired_messages_before_pruning() {
-        let threads = threads().await;
-        let caption = bot_message(1, "Box. Now.", None);
-        let old = exchange(
-            &threads,
-            Some(&caption),
-            (2, "Anna", "why?"),
-            (3, "Tyres."),
-            1,
-        )
-        .await;
-
-        assert_ok_eq!(
-            threads.thread(CHAT, &old, at(16)).await,
-            Thread::opening(&old)
+            t.0.thread(CHAT, &unpruned, at(16)).await,
+            Thread::opening(&unpruned)
         );
     }
 
     #[tokio::test]
     async fn uses_the_current_text_of_an_edited_caption() {
-        let threads = threads().await;
+        let t = TestThreads::new().await;
         let caption = bot_message(1, "Static caption.", Some(video()));
-        let answer = exchange(
-            &threads,
-            Some(&caption),
-            (2, "Anna", "why?"),
-            (3, "Tyres."),
-            10,
-        )
-        .await;
+        let answer = t
+            .reply(Some(&caption), (2, "Anna", "why?"), (3, "Tyres."), 10)
+            .await;
         let edited = bot_message(1, "LLM caption.", Some(video()));
 
-        assert_ok_eq!(
-            threads.thread(CHAT, &edited, at(10)).await,
-            Thread {
-                messages: vec![guenther("LLM caption.")],
-                media: Some(video()),
-            }
-        );
-        exchange(
-            &threads,
-            Some(&edited),
-            (4, "Ben", "lol"),
-            (5, "Fok off."),
+        t.assert_thread(&edited, 10, vec![guenther("LLM caption.")], Some(video()))
+            .await;
+        t.reply(Some(&edited), (4, "Ben", "lol"), (5, "Fok off."), 10)
+            .await;
+        t.assert_thread(
+            &answer,
             10,
+            vec![
+                guenther("LLM caption."),
+                member("Anna", "why?"),
+                guenther("Tyres."),
+            ],
+            Some(video()),
         )
         .await;
-        assert_ok_eq!(
-            threads.thread(CHAT, &answer, at(10)).await,
-            Thread {
-                messages: vec![
-                    guenther("LLM caption."),
-                    member("Anna", "why?"),
-                    guenther("Tyres."),
-                ],
-                media: Some(video()),
-            }
-        );
     }
 
     #[tokio::test]
     async fn threads_are_kept_per_chat() {
-        let threads = threads().await;
-        let answer = exchange(&threads, None, (1, "Kristofers", "u here?"), (2, "No."), 10).await;
-
+        let t = TestThreads::new().await;
+        let answer = t
+            .reply(None, (1, "Kristofers", "u here?"), (2, "No."), 10)
+            .await;
         assert_ok_eq!(
-            threads.thread(ChatId(-200), &answer, at(10)).await,
+            t.0.thread(ChatId(-200), &answer, at(10)).await,
             Thread::opening(&answer)
         );
     }
