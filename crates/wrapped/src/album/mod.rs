@@ -226,19 +226,14 @@ mod tests {
             },
             top_sticker: Some(TopFile {
                 id: "sticker".to_owned(),
-                file_id: None,
-                stored: false,
-                sticker_emoji: None,
                 sticker_set_name: Some("CryingCats".to_owned()),
                 uses: 142,
+                ..TopFile::default()
             }),
             top_gif: Some(TopFile {
                 id: "gif".to_owned(),
-                file_id: None,
-                stored: false,
-                sticker_emoji: None,
-                sticker_set_name: None,
                 uses: 37,
+                ..TopFile::default()
             }),
             parts_supplier: PartsSupplier {
                 links: 96,
@@ -264,7 +259,7 @@ mod tests {
                 exact_hits: 3,
                 scored_races: 3,
             }),
-            most_reacted: None,
+            ..DriverStats::default()
         }
     }
 
@@ -303,9 +298,6 @@ mod tests {
             chat_id: -100,
             season: 2026,
             time_zone: "Europe/Riga".to_owned(),
-            start: DateTime::UNIX_EPOCH,
-            end: DateTime::UNIX_EPOCH,
-            generated_at: DateTime::UNIX_EPOCH,
             rounds: vec![
                 round(1, "Australian Grand Prix", true, 342),
                 round(2, "Chinese Grand Prix", true, 104),
@@ -339,26 +331,27 @@ mod tests {
                         result(3, &[(EDGARS, 212), (1, 140), (3, 100)]),
                     ],
                 },
-                busiest_round: None,
-                quietest_round: None,
-                loudest_minute: None,
                 links: LinkEconomy {
                     links: 612,
-                    platforms: Vec::new(),
                     reposts: 40,
-                    most_reshared: None,
+                    ..LinkEconomy::default()
                 },
+                ..GroupReport::default()
             },
+            ..WrappedReport::default()
         }
     }
 
     fn find(report: &WrappedReport, user_id: i64) -> &PersonReport {
-        assert_some!(
-            report
-                .people
-                .iter()
-                .find(|person| person.user_id == user_id)
-        )
+        assert_some!(report.person(user_id))
+    }
+
+    fn render_slides(
+        report: &WrappedReport,
+        stats: &DriverStats,
+        pit_wall: &PitWall,
+    ) -> Vec<Slide> {
+        slides::full_album(report, find(report, EDGARS), stats, pit_wall, 1, identity)
     }
 
     /// Decode `png` and check its size.
@@ -426,17 +419,10 @@ mod tests {
     #[test]
     fn slide_numbers_come_from_the_report() {
         let report = report(Some(team("mclaren", "McLaren", 141)));
-        let texts: Vec<Vec<String>> = slides::full_album(
-            &report,
-            find(&report, EDGARS),
-            &stats(),
-            &PitWall::default(),
-            1,
-            identity,
-        )
-        .into_iter()
-        .map(|slide| slide.texts)
-        .collect();
+        let texts: Vec<Vec<String>> = render_slides(&report, &stats(), &PitWall::default())
+            .into_iter()
+            .map(|slide| slide.texts)
+            .collect();
         let on = |index: usize, expected: &[&str]| {
             let texts = assert_some!(texts.get(index));
             for text in expected {
@@ -507,14 +493,7 @@ mod tests {
     fn pit_wall_counts_stickers_and_gifs_without_a_favourite() {
         let report = report(None);
         let pit_wall = |stats: &DriverStats| {
-            let slides = slides::full_album(
-                &report,
-                find(&report, EDGARS),
-                stats,
-                &PitWall::default(),
-                1,
-                identity,
-            );
+            let slides = render_slides(&report, stats, &PitWall::default());
             assert_some!(slides.into_iter().nth(2)).texts
         };
         let mut stats = DriverStats {
@@ -562,14 +541,7 @@ mod tests {
             sticker: Some(RgbaImage::from_pixel(512, 512, STICKER)),
             gif: Some(RgbaImage::from_pixel(64, 48, GIF)),
         };
-        let slides = slides::full_album(
-            &report,
-            find(&report, EDGARS),
-            &stats(),
-            &pit_wall,
-            1,
-            identity,
-        );
+        let slides = render_slides(&report, &stats(), &pit_wall);
         let slide = assert_some!(slides.into_iter().nth(2));
         let texts = slide.texts.clone();
         let image = slide.finish();

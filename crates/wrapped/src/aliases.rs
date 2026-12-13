@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use std::{
     borrow::Cow,
-    collections::{BTreeSet, HashMap, hash_map::Entry},
+    collections::{BTreeSet, HashMap},
 };
 use thiserror::Error;
 
@@ -85,7 +85,7 @@ pub struct Mentions {
 }
 
 /// Driver and team aliases, matched against message text.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Aliases {
     teams: Vec<Team>,
     drivers: Vec<Driver>,
@@ -107,12 +107,7 @@ impl Aliases {
 
     fn parse(source: &str) -> Result<Self, AliasError> {
         let file: AliasFile = toml::from_str(source)?;
-        let mut aliases = Self {
-            teams: Vec::new(),
-            drivers: Vec::new(),
-            phrases: HashMap::new(),
-            codes: HashMap::new(),
-        };
+        let mut aliases = Self::default();
         let mut team_ids = HashMap::new();
         for (index, team) in file.teams.into_iter().enumerate() {
             team_ids.insert(team.id.clone(), index);
@@ -154,10 +149,7 @@ impl Aliases {
             });
         };
         let rest: Vec<String> = words.collect();
-        let phrases = match self.phrases.entry(first) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(Vec::new()),
-        };
+        let phrases = self.phrases.entry(first).or_default();
         if let Some(existing) = phrases.iter().find(|phrase| phrase.rest == rest) {
             if existing.target == target {
                 return Ok(());

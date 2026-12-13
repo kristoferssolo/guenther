@@ -151,13 +151,18 @@ mod tests {
         user_id: 7,
     };
 
-    async fn pool() -> SqlitePool {
-        assert_ok!(db::connect("sqlite::memory:").await)
+    async fn setup() -> (VerdictStore, ChatMessages) {
+        let pool = assert_ok!(db::connect("sqlite::memory:").await);
+        (VerdictStore::new(pool.clone()), ChatMessages::new(pool))
+    }
+
+    fn ts(seconds: i64) -> DateTime<Utc> {
+        assert_some!(DateTime::from_timestamp(seconds, 0))
     }
 
     #[tokio::test]
     async fn the_first_stored_verdict_wins() {
-        let store = VerdictStore::new(pool().await);
+        let (store, _) = setup().await;
         assert_none!(assert_ok!(store.get(KEY).await));
 
         let first = assert_ok!(store.insert(KEY, "Box. Now.", Utc::now(), Utc::now()).await);
@@ -170,7 +175,7 @@ mod tests {
 
     #[tokio::test]
     async fn deleting_a_season_keeps_other_chats_and_seasons() {
-        let store = VerdictStore::new(pool().await);
+        let (store, _) = setup().await;
         let other_chat = VerdictKey {
             chat_id: -200,
             ..KEY
@@ -197,8 +202,7 @@ mod tests {
 
     #[tokio::test]
     async fn opting_out_deletes_the_verdict() {
-        let pool = pool().await;
-        let store = VerdictStore::new(pool.clone());
+        let (store, messages) = setup().await;
         let other_season = VerdictKey {
             season: 2025,
             ..KEY
@@ -211,7 +215,7 @@ mod tests {
         );
 
         assert_ok!(
-            ChatMessages::new(pool)
+            messages
                 .opt_out(ChatId(KEY.chat_id), UserId(7), MessageId(1))
                 .await
         );
@@ -222,14 +226,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_verdict_from_before_an_opt_out_is_not_stored() {
-        let pool = pool().await;
-        let store = VerdictStore::new(pool.clone());
-        let messages = ChatMessages::new(pool);
-        let as_of = assert_some!(DateTime::from_timestamp(1_000, 0));
-        let opted_in = assert_some!(DateTime::from_timestamp(2_000, 0));
-        let later = assert_some!(DateTime::from_timestamp(3_000, 0));
-        let user = UserId(7);
-        let chat = ChatId(KEY.chat_id);
+        let (store, messages) = setup().await;
+        let (as_of, opted_in, later) = (ts(1_000), ts(2_000), ts(3_000));
+        let (chat, user) = (ChatId(KEY.chat_id), UserId(7));
 
         assert_ok!(messages.opt_out(chat, user, MessageId(1)).await);
         assert_none!(assert_ok!(
@@ -250,12 +249,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_opt_in_in_the_second_of_the_stats_still_counts() {
-        let pool = pool().await;
-        let store = VerdictStore::new(pool.clone());
-        let messages = ChatMessages::new(pool);
-        let as_of = assert_some!(DateTime::from_timestamp(1_000, 0));
-        let user = UserId(7);
-        let chat = ChatId(KEY.chat_id);
+        let (store, messages) = setup().await;
+        let as_of = ts(1_000);
+        let (chat, user) = (ChatId(KEY.chat_id), UserId(7));
 
         assert_ok!(messages.opt_out(chat, user, MessageId(1)).await);
         assert_ok!(messages.opt_in(chat, user, as_of, MessageId(2)).await);

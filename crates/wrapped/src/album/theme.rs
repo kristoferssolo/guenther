@@ -70,19 +70,9 @@ fn luminance([red, green, blue, _]: Color) -> f64 {
 
 /// `foreground` laid over `background` at `alpha` out of 255, as an opaque
 /// colour.
-pub fn mix(background: Color, foreground: Color, alpha: u8) -> Color {
-    let alpha = u16::from(alpha);
-    let inverse = 255_u16.saturating_sub(alpha);
-    let channel = |index: usize| {
-        let back = u16::from(background.get(index).copied().unwrap_or_default());
-        let fore = u16::from(foreground.get(index).copied().unwrap_or_default());
-        let blended = back
-            .saturating_mul(inverse)
-            .saturating_add(fore.saturating_mul(alpha))
-            / 255;
-        u8::try_from(blended).unwrap_or(u8::MAX)
-    };
-    rgb(channel(0), channel(1), channel(2))
+pub fn mix([br, bg, bb, _]: Color, [fr, fg, fb, _]: Color, alpha: u8) -> Color {
+    let [red, green, blue] = guenther_raster::blend_rgb([br, bg, bb], [fr, fg, fb], alpha);
+    rgb(red, green, blue)
 }
 
 /// The colours of one slide. Text is always solid: `dim` is a grey on carbon

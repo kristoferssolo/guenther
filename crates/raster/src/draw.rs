@@ -46,9 +46,12 @@ impl ClipBounds {
     fn of(image: &RgbaImage, clip: Rect) -> Option<Self> {
         let x1 = clip.x.saturating_add(clip.width).min(image.width());
         let y1 = clip.y.saturating_add(clip.height).min(image.height());
-        let x0 = clip.x;
-        let y0 = clip.y;
-        (x0 < x1 && y0 < y1).then_some(Self { x0, y0, x1, y1 })
+        (clip.x < x1 && clip.y < y1).then_some(Self {
+            x0: clip.x,
+            y0: clip.y,
+            x1,
+            y1,
+        })
     }
 }
 
@@ -86,14 +89,14 @@ pub fn draw_line(
     color: [u8; 4],
 ) -> u32 {
     let advance = font.character_width();
-    let clip_bounds = ClipBounds::of(image, clip);
+    let clip_bounds = (font.scale > 0 && color[3] > 0)
+        .then(|| ClipBounds::of(image, clip))
+        .flatten()
+        .filter(|bounds| y < bounds.y1);
     let mut cursor = x;
     for character in text.chars() {
         if let Some(bounds) = clip_bounds
             && cursor < bounds.x1
-            && y < bounds.y1
-            && font.scale > 0
-            && color[3] > 0
         {
             draw_character(image, bounds, cursor, y, character, font, color);
         }
@@ -140,21 +143,29 @@ fn draw_character(
     }
 }
 
-fn blend_pixel(background: &mut Rgba<u8>, foreground: [u8; 4], coverage: u8) {
-    let [red, green, blue, alpha] = foreground;
-    let coverage = u16::from(coverage).saturating_mul(u16::from(alpha)) / 255;
-    if coverage == 255 {
-        background.0 = [red, green, blue, background.0[3]];
-        return;
+/// Blend `foreground` over `background` at `alpha` out of 255.
+pub fn blend_rgb([br, bg, bb]: [u8; 3], [fr, fg, fb]: [u8; 3], alpha: u8) -> [u8; 3] {
+    if alpha == 255 {
+        return [fr, fg, fb];
     }
-    let inverse = 255_u16.saturating_sub(coverage);
-    for (background, foreground) in background.0.iter_mut().take(3).zip([red, green, blue]) {
-        let blended = u16::from(*background)
+    let alpha = u16::from(alpha);
+    let inverse = 255_u16.saturating_sub(alpha);
+    let channel = |back: u8, fore: u8| {
+        let blended = u16::from(back)
             .saturating_mul(inverse)
-            .saturating_add(u16::from(foreground).saturating_mul(coverage))
+            .saturating_add(u16::from(fore).saturating_mul(alpha))
             / 255;
-        *background = u8::try_from(blended).unwrap_or(u8::MAX);
-    }
+        u8::try_from(blended).unwrap_or(u8::MAX)
+    };
+    [channel(br, fr), channel(bg, fg), channel(bb, fb)]
+}
+
+fn blend_pixel(background: &mut Rgba<u8>, [fr, fg, fb, alpha]: [u8; 4], coverage: u8) {
+    let alpha =
+        u8::try_from(u16::from(coverage).saturating_mul(u16::from(alpha)) / 255).unwrap_or(u8::MAX);
+    let [br, bg, bb, ba] = background.0;
+    let [r, g, b] = blend_rgb([br, bg, bb], [fr, fg, fb], alpha);
+    background.0 = [r, g, b, ba];
 }
 
 #[cfg(test)]

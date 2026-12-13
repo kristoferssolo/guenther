@@ -207,9 +207,9 @@ fn finale_ended(season: &Season) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{race, utc};
     use claims::{assert_err, assert_ok, assert_some};
     use guenther_core::db;
-    use guenther_f1::ScheduledRace;
     use jiff::tz::TimeZone;
     use std::net::SocketAddr;
     use tokio::{
@@ -220,22 +220,13 @@ mod tests {
 
     const CHAT: ChatId = ChatId(-100);
 
-    fn utc(rfc3339: &str) -> DateTime<Utc> {
-        assert_ok!(DateTime::parse_from_rfc3339(rfc3339)).with_timezone(&Utc)
-    }
-
     /// The 2026 season as of `now`; its finale weekend ends at
     /// 2026-12-07T00:00:00Z.
     fn season_at(wrapped: &Wrapped, now: &str) -> Season {
-        let races =
-            [(1, "2026-03-08T04:00:00Z"), (2, "2026-12-06T13:00:00Z")].map(|(round, start)| {
-                ScheduledRace {
-                    season: 2026,
-                    round,
-                    name: format!("Round {round}"),
-                    start: utc(start),
-                }
-            });
+        let races = [
+            race(1, "Round 1", "2026-03-08T04:00:00Z"),
+            race(2, "Round 2", "2026-12-06T13:00:00Z"),
+        ];
         assert_ok!(wrapped.season(2026, &races, utc(now)))
     }
 
