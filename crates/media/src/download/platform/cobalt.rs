@@ -1,11 +1,8 @@
-use crate::download::{
-    DownloadResult,
-    error::{DownloadError, Result},
-};
+use crate::download::{DownloadError, DownloadResult, Result, platform::send_ok};
 use futures::{StreamExt, TryStreamExt, stream};
 use guenther_core::config::CobaltConfig;
 use reqwest::{
-    Client, RequestBuilder, Response,
+    Client, RequestBuilder,
     header::{ACCEPT, AUTHORIZATION},
 };
 use serde::{Deserialize, Serialize};
@@ -22,6 +19,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_mins(5);
 const INSTANCE_INFO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Caps parallel requests to Cobalt and the source site for large carousels.
 const PICKER_CONCURRENCY: usize = 4;
+const COBALT_ERR: &str = "Cobalt request failed";
 
 #[derive(Debug, Clone)]
 pub(super) struct CobaltClient {
@@ -72,35 +70,38 @@ impl CobaltClient {
 
     /// Return the instance version from the info `GET` on the API root.
     pub(super) async fn instance_version(&self) -> Result<String> {
-        let request = self
-            .http
-            .get(&self.config.api_url)
-            .header(ACCEPT, "application/json")
-            .timeout(INSTANCE_INFO_TIMEOUT);
-        let info = self
-            .authorize(request)
-            .send()
-            .await
-            .and_then(Response::error_for_status)
-            .map_err(DownloadError::CobaltRequest)?
+        let request = self.authorize(
+            self.http
+                .get(&self.config.api_url)
+                .header(ACCEPT, "application/json")
+                .timeout(INSTANCE_INFO_TIMEOUT),
+        );
+        let info = send_ok(request, COBALT_ERR)
+            .await?
             .json::<InstanceInfo>()
             .await
-            .map_err(DownloadError::CobaltRequest)?;
+            .map_err(|source| DownloadError::http(COBALT_ERR, source))?;
         Ok(info.cobalt.version)
     }
 
     async fn request_download(&self, source_url: &str) -> Result<CobaltResponse> {
-        let request = self
-            .http
-            .post(&self.config.api_url)
-            .header(ACCEPT, "application/json")
-            .json(&CobaltRequest::new(source_url));
-        let request = self.authorize(request);
+        let request = self.authorize(
+            self.http
+                .post(&self.config.api_url)
+                .header(ACCEPT, "application/json")
+                .json(&CobaltRequest::new(source_url)),
+        );
 
         debug!("Requesting Cobalt download");
-        let response = request.send().await.map_err(DownloadError::CobaltRequest)?;
+        let response = request
+            .send()
+            .await
+            .map_err(|source| DownloadError::http(COBALT_ERR, source))?;
         debug!(status = %response.status(), "Received Cobalt response");
-        response.json().await.map_err(DownloadError::CobaltRequest)
+        response
+            .json()
+            .await
+            .map_err(|source| DownloadError::http(COBALT_ERR, source))
     }
 
     /// Downloads picker items concurrently, returning paths in picker order.
@@ -127,23 +128,17 @@ impl CobaltClient {
         suggested_filename: &str,
         index: usize,
     ) -> Result<PathBuf> {
-        let filename = safe_filename(suggested_filename, index);
-        let path = tempdir.path().join(filename);
-        let response = self
-            .http
-            .get(media_url)
-            .send()
-            .await
-            .map_err(DownloadError::CobaltRequest)?;
-        let response = response
-            .error_for_status()
-            .map_err(DownloadError::CobaltRequest)?;
-        let mut stream = response.bytes_stream();
+        let path = tempdir
+            .path()
+            .join(safe_filename(suggested_filename, index));
+        let mut stream = send_ok(self.http.get(media_url), COBALT_ERR)
+            .await?
+            .bytes_stream();
         let mut file = File::create(&path).await?;
 
         let mut bytes = 0_usize;
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(DownloadError::CobaltRequest)?;
+            let chunk = chunk.map_err(|source| DownloadError::http(COBALT_ERR, source))?;
             bytes = bytes.saturating_add(chunk.len());
             file.write_all(&chunk).await?;
         }
@@ -257,71 +252,47 @@ mod tests {
         time::sleep,
     };
 
-    /// Serves each request path back as its body, delaying `/slow`.
-    async fn serve_paths(listener: TcpListener) {
-        while let Ok((socket, _)) = listener.accept().await {
-            tokio::spawn(respond_with_path(socket));
-        }
-    }
-
-    async fn respond_with_path(socket: TcpStream) {
-        let mut reader = BufReader::new(socket);
-        let mut request_line = String::new();
-        assert_ok!(reader.read_line(&mut request_line).await);
-        let (path, _) = assert_some!(
-            request_line
-                .strip_prefix("GET ")
-                .and_then(|rest| rest.split_once(' '))
-        );
-
-        let mut header = String::new();
-        loop {
-            header.clear();
-            let read = assert_ok!(reader.read_line(&mut header).await);
-            if read == 0 || header == "\r\n" {
-                break;
-            }
-        }
-
-        if path == "/slow" {
-            sleep(Duration::from_millis(200)).await;
-        }
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{path}",
-            path.len()
-        );
-        assert_ok!(reader.get_mut().write_all(response.as_bytes()).await);
-    }
-
-    /// Answers one request with `body` and returns its lowercased header lines.
-    async fn serve_instance_info(listener: TcpListener, body: &'static str) -> Vec<String> {
-        let (socket, _) = assert_ok!(listener.accept().await);
-        let mut reader = BufReader::new(socket);
-        let mut headers = Vec::new();
+    async fn read_request_lines(reader: &mut BufReader<TcpStream>) -> Vec<String> {
+        let mut lines = Vec::new();
         loop {
             let mut line = String::new();
             let read = assert_ok!(reader.read_line(&mut line).await);
             if read == 0 || line == "\r\n" {
                 break;
             }
-            headers.push(line.trim_end().to_ascii_lowercase());
+            lines.push(line.trim_end().to_owned());
         }
+        lines
+    }
+
+    async fn write_http_ok(socket: &mut TcpStream, content_type: &str, body: &str) {
         let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
-        assert_ok!(reader.get_mut().write_all(response.as_bytes()).await);
-        headers
+        assert_ok!(socket.write_all(response.as_bytes()).await);
     }
 
     #[tokio::test]
     async fn reads_instance_version_with_api_key() {
         let listener = assert_ok!(TcpListener::bind("127.0.0.1:0").await);
         let address = assert_ok!(listener.local_addr());
-        let server = tokio::spawn(serve_instance_info(
-            listener,
-            r#"{"cobalt":{"version":"11.0.2","url":"http://cobalt/"},"git":{"commit":"abc"}}"#,
-        ));
+        let server = tokio::spawn(async move {
+            let (socket, _) = assert_ok!(listener.accept().await);
+            let mut reader = BufReader::new(socket);
+            let headers: Vec<String> = read_request_lines(&mut reader)
+                .await
+                .into_iter()
+                .map(|line| line.to_ascii_lowercase())
+                .collect();
+            write_http_ok(
+                reader.get_mut(),
+                "application/json",
+                r#"{"cobalt":{"version":"11.0.2","url":"http://cobalt/"},"git":{"commit":"abc"}}"#,
+            )
+            .await;
+            headers
+        });
         let client = assert_ok!(CobaltClient::new(CobaltConfig {
             api_url: format!("http://{address}/"),
             api_key: Some("secret".into()),
@@ -341,7 +312,6 @@ mod tests {
     #[test]
     fn serializes_cobalt_request_with_api_field_names() {
         let url = "https://www.youtube.com/shorts/example";
-
         assert_ok_eq!(
             to_value(CobaltRequest::new(url)),
             json!({
@@ -389,7 +359,24 @@ mod tests {
     async fn downloads_picker_items_in_picker_order() {
         let listener = assert_ok!(TcpListener::bind("127.0.0.1:0").await);
         let address = assert_ok!(listener.local_addr());
-        tokio::spawn(serve_paths(listener));
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut reader = BufReader::new(socket);
+                    let lines = read_request_lines(&mut reader).await;
+                    let (path, _) = assert_some!(
+                        lines
+                            .first()
+                            .and_then(|line| line.strip_prefix("GET "))
+                            .and_then(|rest| rest.split_once(' '))
+                    );
+                    if path == "/slow" {
+                        sleep(Duration::from_millis(200)).await;
+                    }
+                    write_http_ok(reader.get_mut(), "text/plain", path).await;
+                });
+            }
+        });
 
         let client = assert_ok!(CobaltClient::new(CobaltConfig::default()));
         let tempdir = assert_ok!(tempdir());
@@ -402,7 +389,6 @@ mod tests {
             .into();
 
         let files = assert_ok!(client.download_picker(&tempdir, picker).await);
-
         assert_eq!(
             files,
             ["000-media-0.jpg", "001-media-1.jpg"].map(|name| tempdir.path().join(name))

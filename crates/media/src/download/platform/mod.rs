@@ -3,13 +3,23 @@ mod reddit;
 mod twitter;
 
 use crate::download::{
-    DownloadResult,
-    error::Result,
+    DownloadError, DownloadResult, Result,
     platform::{cobalt::CobaltClient, reddit::RedditClient, twitter::TwitterClient},
 };
 use guenther_core::config::{CobaltConfig, Platform};
+use reqwest::{RequestBuilder, Response};
 
 pub use crate::download::platform::twitter::status_id as twitter_status_id;
+
+pub(super) const USER_AGENT: &str = concat!("guenther/", env!("CARGO_PKG_VERSION"));
+
+pub(super) async fn send_ok(request: RequestBuilder, context: &'static str) -> Result<Response> {
+    request
+        .send()
+        .await
+        .and_then(Response::error_for_status)
+        .map_err(|source| DownloadError::http(context, source))
+}
 
 /// Downloads media for every supported platform using reusable HTTP clients.
 #[derive(Debug, Clone)]

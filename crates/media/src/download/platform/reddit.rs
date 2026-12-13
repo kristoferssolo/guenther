@@ -1,10 +1,16 @@
-use crate::download::{
-    DownloadResult,
-    error::{DownloadError, Result},
-    platform::cobalt::{CobaltClient, safe_filename},
+use crate::{
+    download::{
+        DownloadError, DownloadResult, Result,
+        platform::{
+            USER_AGENT,
+            cobalt::{CobaltClient, safe_filename},
+            send_ok,
+        },
+    },
+    link::path_segments,
 };
 use guenther_core::telemetry::ErrorChain;
-use reqwest::{Client, Response, redirect::Policy};
+use reqwest::{Client, redirect::Policy};
 use serde::Deserialize;
 use std::time::Duration;
 use tempfile::tempdir;
@@ -12,7 +18,6 @@ use tokio::fs;
 use tracing::{debug, warn};
 use url::Url;
 
-const USER_AGENT: &str = concat!("guenther/", env!("CARGO_PKG_VERSION"));
 const MAX_REDIRECTS: usize = 10;
 
 /// Downloads Reddit posts through Cobalt, falling back to the post's embed
@@ -84,55 +89,38 @@ impl RedditClient {
     async fn post_image_url(&self, url: &str) -> Result<Url> {
         let mut post_url = Url::parse(url).map_err(|_| DownloadError::InvalidRedditUrl)?;
         if is_share_link(&post_url) {
-            post_url = self.resolve_share_link(post_url).await?;
+            post_url = self
+                .http
+                .get(post_url)
+                .send()
+                .await
+                .map_err(|source| DownloadError::http("Failed to fetch the Reddit post", source))?
+                .url()
+                .clone();
         }
         let embed_url = embed_url(&post_url).ok_or(DownloadError::InvalidRedditUrl)?;
 
-        let html = self
-            .http
-            .get(embed_url)
-            .send()
-            .await
-            .and_then(Response::error_for_status)
-            .map_err(DownloadError::FetchRedditPost)?
+        let html = send_ok(self.http.get(embed_url), "Failed to fetch the Reddit post")
+            .await?
             .text()
             .await
-            .map_err(DownloadError::FetchRedditPost)?;
+            .map_err(|source| DownloadError::http("Failed to fetch the Reddit post", source))?;
         let post = embedded_post(&html).ok_or(DownloadError::ParseRedditPost)?;
         post.image_url().ok_or(DownloadError::MissingRedditImage)
     }
 
-    /// Follow a `/r/<sub>/s/<id>` share link to the post URL it redirects to.
-    ///
-    /// The post page itself may answer with an error to bots, so only the
-    /// final URL is used.
-    async fn resolve_share_link(&self, url: Url) -> Result<Url> {
-        let response = self
-            .http
-            .get(url)
-            .send()
-            .await
-            .map_err(DownloadError::FetchRedditPost)?;
-        Ok(response.url().clone())
-    }
-
     async fn download_image(&self, image_url: &Url) -> Result<DownloadResult> {
-        let bytes = self
-            .http
-            .get(image_url.clone())
-            .send()
-            .await
-            .and_then(Response::error_for_status)
-            .map_err(DownloadError::DownloadRedditImage)?
-            .bytes()
-            .await
-            .map_err(DownloadError::DownloadRedditImage)?;
+        let bytes = send_ok(
+            self.http.get(image_url.clone()),
+            "Failed to download the Reddit image",
+        )
+        .await?
+        .bytes()
+        .await
+        .map_err(|source| DownloadError::http("Failed to download the Reddit image", source))?;
 
         let tempdir = tempdir()?;
-        let filename = image_url
-            .path_segments()
-            .and_then(Iterator::last)
-            .unwrap_or_default();
+        let filename = path_segments(image_url).last().unwrap_or_default();
         let path = tempdir.path().join(safe_filename(filename, 0));
         fs::write(&path, &bytes).await?;
         debug!(bytes = bytes.len(), "Downloaded Reddit image");
@@ -157,22 +145,14 @@ fn is_reddit_host(url: &Url) -> bool {
 }
 
 fn is_share_link(url: &Url) -> bool {
-    let segments = url
-        .path_segments()
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
+    let segments: Vec<_> = path_segments(url).collect();
     matches!(segments.as_slice(), ["r", _, "s", _, ..])
 }
 
 /// The `embed.reddit.com` page of a post URL, which needs the subreddit or
 /// user in its path.
 fn embed_url(post_url: &Url) -> Option<Url> {
-    let segments = post_url
-        .path_segments()
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
+    let segments: Vec<_> = path_segments(post_url).collect();
     let [kind @ ("r" | "user"), owner, "comments", id, ..] = segments.as_slice() else {
         return None;
     };
@@ -251,21 +231,16 @@ mod tests {
     #[rstest]
     #[case::subreddit(
         "https://www.reddit.com/r/formuladank/comments/1y23htn/hear_me_out/?share_id=x&utm_source=share",
-        "https://embed.reddit.com/r/formuladank/comments/1y23htn/"
+        Some("https://embed.reddit.com/r/formuladank/comments/1y23htn/")
     )]
     #[case::user(
         "https://www.reddit.com/user/someone/comments/abc/",
-        "https://embed.reddit.com/user/someone/comments/abc/"
+        Some("https://embed.reddit.com/user/someone/comments/abc/")
     )]
-    fn builds_embed_url(#[case] raw: &str, #[case] expected: &str) {
-        assert_some_eq!(embed_url(&url(raw)), url(expected));
-    }
-
-    #[rstest]
-    #[case::bare_comments("https://www.reddit.com/comments/1y23htn")]
-    #[case::share("https://www.reddit.com/r/formuladank/s/TyBtJCUyRz")]
-    fn rejects_embed_url_without_post_owner(#[case] raw: &str) {
-        assert_none!(embed_url(&url(raw)));
+    #[case::bare_comments("https://www.reddit.com/comments/1y23htn", None)]
+    #[case::share("https://www.reddit.com/r/formuladank/s/TyBtJCUyRz", None)]
+    fn builds_embed_url(#[case] raw: &str, #[case] expected: Option<&str>) {
+        assert_eq!(embed_url(&url(raw)), expected.map(url));
     }
 
     #[test]
@@ -285,10 +260,6 @@ mod tests {
                 url: "https://i.redd.it/7l4cyz5za03i1.png".into(),
             }
         );
-    }
-
-    #[test]
-    fn ignores_pages_without_post_data() {
         assert_none!(embedded_post("<html><body>Blocked</body></html>"));
         assert_none!(embedded_post(
             r#"<shreddit-screenview-data data="{&quot;subreddit&quot;:{}}">"#
