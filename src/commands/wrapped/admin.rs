@@ -13,6 +13,7 @@ use guenther_core::{
 use guenther_f1::F1;
 use guenther_mini_app::MediaFiles;
 use guenther_wrapped::{FinalePost, VerdictStore, Wrapped};
+use strum::EnumString;
 use teloxide::prelude::*;
 use tracing::{debug, info, warn};
 use url::Url;
@@ -22,7 +23,8 @@ use url::Url;
 pub(super) async fn answer(
     bot: &Bot,
     chat_id: ChatId,
-    command: WrappedAdminCommand<'_>,
+    command: WrappedAdminCommand,
+    rest: &str,
     context: CommandContext<'_>,
 ) -> ResponseResult<()> {
     let admin = WrappedAdmin {
@@ -33,38 +35,22 @@ pub(super) async fn answer(
         verdicts: context.wrapped_verdicts,
         media: context.wrapped_media,
     };
-    answer_wrapped_admin(bot, chat_id, command, admin, Utc::now()).await
+    answer_wrapped_admin(bot, chat_id, command, rest.trim(), admin, Utc::now()).await
 }
 
 const USAGE_POST: &str = "Usage: /wrapped post [group]";
 const USAGE_REFRESH: &str = "Usage: /wrapped refresh [season]";
 
 /// `/wrapped` commands that only work in the admin chat
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum WrappedAdminCommand<'a> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString)]
+#[strum(serialize_all = "lowercase", ascii_case_insensitive)]
+pub(super) enum WrappedAdminCommand {
     /// `/wrapped preview [season]`
-    Preview { season: &'a str },
-    /// `/wrapped post [group]`; `target` is the argument after `post`
-    Post { target: &'a str },
+    Preview,
+    /// `/wrapped post [group]`
+    Post,
     /// `/wrapped refresh [season]`
-    Refresh { season: &'a str },
-}
-
-impl<'a> WrappedAdminCommand<'a> {
-    /// The command named by the first `/wrapped` word `argument`, with the
-    /// `rest` of the input as its argument.
-    pub(super) fn parse(argument: &str, rest: &'a str) -> Option<Self> {
-        let rest = rest.trim();
-        if argument.eq_ignore_ascii_case("preview") {
-            Some(Self::Preview { season: rest })
-        } else if argument.eq_ignore_ascii_case("post") {
-            Some(Self::Post { target: rest })
-        } else if argument.eq_ignore_ascii_case("refresh") {
-            Some(Self::Refresh { season: rest })
-        } else {
-            None
-        }
-    }
+    Refresh,
 }
 
 /// What the admin `/wrapped` commands use
@@ -83,7 +69,8 @@ struct WrappedAdmin<'a> {
 async fn answer_wrapped_admin(
     bot: &Bot,
     chat_id: ChatId,
-    command: WrappedAdminCommand<'_>,
+    command: WrappedAdminCommand,
+    arg: &str,
     admin: WrappedAdmin<'_>,
     now: DateTime<Utc>,
 ) -> ResponseResult<()> {
@@ -95,17 +82,15 @@ async fn answer_wrapped_admin(
         return Ok(());
     }
     let reply = match command {
-        WrappedAdminCommand::Preview { season } => {
-            wrapped_preview(admin.f1, admin.wrapped, season, now).await
-        }
-        WrappedAdminCommand::Post { target: "" } => {
+        WrappedAdminCommand::Preview => wrapped_preview(admin.f1, admin.wrapped, arg, now).await,
+        WrappedAdminCommand::Post if arg.is_empty() => {
             return send_wrapped_post(bot, chat_id, admin, now).await;
         }
-        WrappedAdminCommand::Post { target } if target.eq_ignore_ascii_case("group") => {
+        WrappedAdminCommand::Post if arg.eq_ignore_ascii_case("group") => {
             post_wrapped_to_group(bot, admin, now).await
         }
-        WrappedAdminCommand::Post { .. } => USAGE_POST.to_owned(),
-        WrappedAdminCommand::Refresh { season } => refresh_wrapped(admin, season, now).await,
+        WrappedAdminCommand::Post => USAGE_POST.to_owned(),
+        WrappedAdminCommand::Refresh => refresh_wrapped(admin, arg, now).await,
     };
     for chunk in split_message(&reply) {
         bot.send_message(chat_id, chunk)
@@ -113,6 +98,13 @@ async fn answer_wrapped_admin(
             .await?;
     }
     Ok(())
+}
+
+fn current_year(wrapped: &Wrapped, now: DateTime<Utc>) -> Result<u32, String> {
+    wrapped.current_year(now).map_err(|err| {
+        warn!(error = %ErrorChain(&err), "Failed to get the current Wrapped season");
+        format!("Failed to get the current season: {err}")
+    })
 }
 
 /// Answer `/wrapped post` with the season finale post for the current season,
@@ -124,28 +116,19 @@ async fn send_wrapped_post(
     admin: WrappedAdmin<'_>,
     now: DateTime<Utc>,
 ) -> ResponseResult<()> {
-    let year = match admin.wrapped.current_year(now) {
-        Ok(year) => year,
-        Err(err) => {
-            warn!(error = %ErrorChain(&err), "Failed to get the current Wrapped season");
-            bot.send_message(chat_id, format!("Failed to get the current season: {err}"))
-                .await?;
-            return Ok(());
-        }
+    match current_year(admin.wrapped, now) {
+        Ok(year) => admin.finale_post.send(bot, chat_id, year).await?,
+        Err(reply) => bot.send_message(chat_id, reply).await?,
     };
-    admin.finale_post.send(bot, chat_id, year).await?;
     Ok(())
 }
 
 /// Send the current season's finale post to the Wrapped chat, without
 /// recording it, and describe where it went.
 async fn post_wrapped_to_group(bot: &Bot, admin: WrappedAdmin<'_>, now: DateTime<Utc>) -> String {
-    let year = match admin.wrapped.current_year(now) {
+    let year = match current_year(admin.wrapped, now) {
         Ok(year) => year,
-        Err(err) => {
-            warn!(error = %ErrorChain(&err), "Failed to get the current Wrapped season");
-            return format!("Failed to get the current season: {err}");
-        }
+        Err(reply) => return reply,
     };
     let chat_id = match wrapped_chat(admin.f1, admin.wrapped, year, now).await {
         Ok(chat_id) => chat_id,
@@ -163,16 +146,14 @@ async fn post_wrapped_to_group(bot: &Bot, admin: WrappedAdmin<'_>, now: DateTime
 /// Where `/wrapped post group` sent the `year` post: the chat's `title` and
 /// the message `link`, when Telegram has them.
 fn posted_reply(year: u32, chat_id: ChatId, title: Option<&str>, link: Option<&Url>) -> String {
-    match (title, link) {
-        (Some(title), Some(link)) => {
-            format!("Sent the {year} Wrapped post to \"{title}\", chat {chat_id}: {link}")
-        }
-        (None, Some(link)) => format!("Sent the {year} Wrapped post to chat {chat_id}: {link}"),
-        (Some(title), None) => {
-            format!("Sent the {year} Wrapped post to \"{title}\", chat {chat_id}.")
-        }
-        (None, None) => format!("Sent the {year} Wrapped post to chat {chat_id}."),
-    }
+    let target = title.map_or_else(
+        || format!("chat {chat_id}"),
+        |title| format!("\"{title}\", chat {chat_id}"),
+    );
+    link.map_or_else(
+        || format!("Sent the {year} Wrapped post to {target}."),
+        |link| format!("Sent the {year} Wrapped post to {target}: {link}"),
+    )
 }
 
 /// Answer `/wrapped refresh [season]`: delete the Wrapped chat's verdicts on
@@ -294,13 +275,15 @@ mod tests {
             media: &media,
         };
 
-        for command in [
-            WrappedAdminCommand::Preview { season: "" },
-            WrappedAdminCommand::Post { target: "" },
-            WrappedAdminCommand::Post { target: "group" },
-            WrappedAdminCommand::Refresh { season: "2026" },
+        for (command, arg) in [
+            (WrappedAdminCommand::Preview, ""),
+            (WrappedAdminCommand::Post, ""),
+            (WrappedAdminCommand::Post, "group"),
+            (WrappedAdminCommand::Refresh, "2026"),
         ] {
-            assert_ok!(answer_wrapped_admin(&bot, ChatId(-100), command, admin, Utc::now()).await);
+            assert_ok!(
+                answer_wrapped_admin(&bot, ChatId(-100), command, arg, admin, Utc::now()).await
+            );
         }
 
         assert_some!(assert_ok!(verdicts.get(key).await));

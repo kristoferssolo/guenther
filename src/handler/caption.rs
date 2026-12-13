@@ -127,21 +127,6 @@ pub(super) enum InitialCaption {
     Unavailable,
 }
 
-impl InitialCaption {
-    /// Split into the caption to send now and a late LLM caption to apply
-    /// after sending, if any.
-    pub(super) fn or_static(
-        self,
-        static_caption: impl FnOnce() -> String,
-    ) -> (String, Option<PendingCaption>) {
-        match self {
-            Self::Ready(line) => (line, None),
-            Self::Late(pending) => (static_caption(), Some(pending)),
-            Self::Unavailable => (static_caption(), None),
-        }
-    }
-}
-
 /// A caption still being generated. Dropping it cancels the generation.
 #[derive(Debug)]
 pub(super) struct PendingCaption {

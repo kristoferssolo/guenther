@@ -18,6 +18,7 @@ use guenther_media::{
 };
 use guenther_mini_app::MediaFiles;
 use guenther_wrapped::{FinalePost, VerdictStore, Wrapped};
+use std::fmt;
 use strum::IntoStaticStr;
 #[cfg(feature = "llm-captions")]
 use teloxide::types::ParseMode;
@@ -49,28 +50,22 @@ pub enum Command {
     #[command(aliases = ["h", "?"])]
     Help,
     /// Send a random comment
-    #[command()]
     Curse,
     /// Show the next F1 weekend schedule
     #[command(aliases = ["f1"])]
     Weekend,
     /// Show the next F1 qualifying schedule
-    #[command()]
     Quali,
     /// Show the next F1 race schedule
-    #[command()]
     Race,
     /// Show time until the next F1 session
-    #[command()]
     Countdown,
     /// Show the current F1 driver and constructor standings
-    #[command()]
     Standings,
     /// Predict the next F1 podium or show your pick: /predict [P1 P2 P3]
     #[command(parse_with = whole_argument)]
     Predict(String),
     /// Show this chat's F1 prediction standings
-    #[command()]
     Predictions,
     /// Show link stats for this chat: /stats [week|month|year|all]
     #[command(parse_with = whole_argument)]
@@ -198,52 +193,53 @@ pub async fn answer(
     match cmd {
         Command::Help => {
             bot.send_message(chat_id, Command::descriptions().to_string())
-                .await?
+                .await?;
         }
         Command::Curse => {
-            let comment = comments.build_caption();
-            bot.send_message(chat_id, comment).await?
+            bot.send_message(chat_id, comments.build_caption()).await?;
         }
-        Command::Weekend => send_f1_schedule(bot, chat_id, ScheduleView::Weekend, f1).await?,
-        Command::Quali => send_f1_schedule(bot, chat_id, ScheduleView::Qualifying, f1).await?,
-        Command::Race => send_f1_schedule(bot, chat_id, ScheduleView::Race, f1).await?,
-        Command::Countdown => send_f1_countdown(bot, chat_id, f1).await?,
-        Command::Standings => send_f1_standings(bot, chat_id, f1).await?,
+        Command::Weekend => {
+            send_f1(
+                bot,
+                chat_id,
+                "schedule",
+                f1.schedule(ScheduleView::Weekend).await,
+            )
+            .await?;
+        }
+        Command::Quali => {
+            send_f1(
+                bot,
+                chat_id,
+                "schedule",
+                f1.schedule(ScheduleView::Qualifying).await,
+            )
+            .await?;
+        }
+        Command::Race => {
+            send_f1(
+                bot,
+                chat_id,
+                "schedule",
+                f1.schedule(ScheduleView::Race).await,
+            )
+            .await?;
+        }
+        Command::Countdown => send_f1(bot, chat_id, "schedule", f1.countdown().await).await?,
+        Command::Standings => send_f1(bot, chat_id, "standings", f1.standings().await).await?,
         Command::Predict(input) => send_f1_predict(bot, message, f1, &input).await?,
-        Command::Predictions => {
-            send_f1_predictions(bot, chat_id, f1).await?;
-            return Ok(());
-        }
+        Command::Predictions => send_f1_predictions(bot, chat_id, f1).await?,
         Command::Stats(input) => send_link_stats(bot, chat_id, media_posts, &input).await?,
-        Command::Wrapped(input) => return Ok(answer_wrapped(bot, message, context, &input).await?),
+        Command::Wrapped(input) => answer_wrapped(bot, message, context, &input).await?,
         #[cfg(feature = "llm-captions")]
-        Command::Analysis(question) => {
-            let Some(replies) = replies else {
-                bot.send_message(
-                    chat_id,
-                    "Analysis needs OpenRouter, which is not configured.",
-                )
-                .await?;
-                return Ok(());
-            };
-            let Some(analysis) = replies.analysis(message, &question) else {
-                bot.send_message(
-                    chat_id,
-                    "Usage: reply to a message with /analysis [your question]",
-                )
-                .await?;
-                return Ok(());
-            };
-            replies.answer(bot, analysis);
-            return Ok(());
-        }
+        Command::Analysis(question) => send_analysis(bot, message, replies, &question).await?,
         Command::Status => {
             if !is_admin_chat(chat_id, admin.chat_id) {
                 debug!("Ignoring /status outside the admin chat");
                 return Ok(());
             }
             bot.send_message(chat_id, admin.status.report().await)
-                .await?
+                .await?;
         }
         #[cfg(feature = "bingo")]
         Command::Bingo(input) => {
@@ -256,7 +252,6 @@ pub async fn answer(
                 &input,
             )
             .await?;
-            return Ok(());
         }
         Command::Purge(input) => {
             if !is_admin_chat(chat_id, admin.chat_id) {
@@ -266,15 +261,39 @@ pub async fn answer(
             let reply = purge(&input, admin.handlers.links(), admin.cache)
                 .await
                 .unwrap_or_else(|err| err.to_string());
-            bot.send_message(chat_id, reply).await?
+            bot.send_message(chat_id, reply).await?;
         }
         #[cfg(feature = "llm-captions")]
-        Command::Prompt(input) => {
-            send_prompt(bot, chat_id, admin.chat_id, replies, &input).await?;
-            return Ok(());
-        }
-    };
+        Command::Prompt(input) => send_prompt(bot, chat_id, admin.chat_id, replies, &input).await?,
+    }
 
+    Ok(())
+}
+
+#[cfg(feature = "llm-captions")]
+async fn send_analysis(
+    bot: &Bot,
+    message: &Message,
+    replies: Option<&ReplyResponder>,
+    question: &str,
+) -> ResponseResult<()> {
+    let Some(replies) = replies else {
+        bot.send_message(
+            message.chat.id,
+            "Analysis needs OpenRouter, which is not configured.",
+        )
+        .await?;
+        return Ok(());
+    };
+    let Some(analysis) = replies.analysis(message, question) else {
+        bot.send_message(
+            message.chat.id,
+            "Usage: reply to a message with /analysis [your question]",
+        )
+        .await?;
+        return Ok(());
+    };
+    replies.answer(bot, analysis);
     Ok(())
 }
 
@@ -307,44 +326,18 @@ async fn send_prompt(
     Ok(())
 }
 
-async fn send_f1_schedule(
+async fn send_f1(
     bot: &Bot,
     chat_id: ChatId,
-    view: ScheduleView,
-    f1: &F1,
-) -> ResponseResult<Message> {
-    let message = f1
-        .schedule(view)
-        .await
-        .unwrap_or_else(|e| format!("Failed to load F1 schedule: {e}"));
-
-    bot.send_message(chat_id, message).await
+    label: &str,
+    result: Result<String, impl fmt::Display>,
+) -> ResponseResult<()> {
+    let message = result.unwrap_or_else(|err| format!("Failed to load F1 {label}: {err}"));
+    bot.send_message(chat_id, message).await?;
+    Ok(())
 }
 
-async fn send_f1_countdown(bot: &Bot, chat_id: ChatId, f1: &F1) -> ResponseResult<Message> {
-    let message = f1
-        .countdown()
-        .await
-        .unwrap_or_else(|e| format!("Failed to load F1 schedule: {e}"));
-
-    bot.send_message(chat_id, message).await
-}
-
-async fn send_f1_standings(bot: &Bot, chat_id: ChatId, f1: &F1) -> ResponseResult<Message> {
-    let message = f1
-        .standings()
-        .await
-        .unwrap_or_else(|e| format!("Failed to load F1 standings: {e}"));
-
-    bot.send_message(chat_id, message).await
-}
-
-async fn send_f1_predict(
-    bot: &Bot,
-    message: &Message,
-    f1: &F1,
-    input: &str,
-) -> ResponseResult<Message> {
+async fn send_f1_predict(bot: &Bot, message: &Message, f1: &F1, input: &str) -> ResponseResult<()> {
     let chat_id = message.chat.id;
     let reply = match PredictionUser::from_message(message) {
         Ok(Some(user)) => f1
@@ -360,7 +353,8 @@ async fn send_f1_predict(
             format!("Failed to handle race prediction: {err}")
         }
     };
-    bot.send_message(chat_id, reply).await
+    bot.send_message(chat_id, reply).await?;
+    Ok(())
 }
 
 async fn send_f1_predictions(bot: &Bot, chat_id: ChatId, f1: &F1) -> ResponseResult<()> {
@@ -382,7 +376,7 @@ async fn send_link_stats(
     chat_id: ChatId,
     media_posts: &MediaPosts,
     input: &str,
-) -> ResponseResult<Message> {
+) -> ResponseResult<()> {
     let message = match StatsPeriod::from_argument(input) {
         Ok(period) => match media_posts.stats(chat_id, period, Utc::now()).await {
             Ok(stats) => stats.to_string(),
@@ -396,7 +390,8 @@ async fn send_link_stats(
 
     bot.send_message(chat_id, message)
         .link_preview_options(NO_LINK_PREVIEW)
-        .await
+        .await?;
+    Ok(())
 }
 
 #[cfg(test)]

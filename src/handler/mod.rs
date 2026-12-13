@@ -6,7 +6,7 @@ mod fit;
 mod reply;
 
 #[cfg(feature = "llm-captions")]
-use crate::handler::caption::{CaptionJob, InitialCaption, JobMedia};
+use crate::handler::caption::{CaptionJob, InitialCaption, JobMedia, PendingCaption};
 use crate::{
     handler::delivery::{
         Delivery, DeliveryFailure, compose_caption, send_media, should_include_source_text,
@@ -280,8 +280,7 @@ impl MediaHandlers {
                     items: media_items.clone(),
                 },
             )
-            .await
-            .or_static(|| self.comments.build_caption());
+            .await;
         #[cfg(not(feature = "llm-captions"))]
         let base_caption = self.comments.build_caption();
 
@@ -368,8 +367,7 @@ impl MediaHandlers {
         #[cfg(feature = "llm-captions")]
         let (caption, late_caption) = self
             .initial_caption(bot, msg, link.platform, JobMedia::Cached(cached.clone()))
-            .await
-            .or_static(|| self.comments.build_caption());
+            .await;
         #[cfg(not(feature = "llm-captions"))]
         let caption = self.comments.build_caption();
         let inputs = cached
@@ -391,7 +389,8 @@ impl MediaHandlers {
         Ok(Some(media_count))
     }
 
-    /// Start an LLM caption for `media` and wait the configured time for it.
+    /// Start an LLM caption for `media` and wait the configured time, falling
+    /// back to a static comment (and returning a late handle when still running).
     #[cfg(feature = "llm-captions")]
     async fn initial_caption(
         &self,
@@ -399,11 +398,11 @@ impl MediaHandlers {
         msg: &Message,
         platform: Platform,
         media: JobMedia,
-    ) -> InitialCaption {
+    ) -> (String, Option<PendingCaption>) {
         let Some(captioner) = &self.captioner else {
-            return InitialCaption::Unavailable;
+            return (self.comments.build_caption(), None);
         };
-        CaptionJob {
+        let initial = CaptionJob {
             captioner: captioner.clone(),
             bot: bot.clone(),
             files: self.telegram_files.clone(),
@@ -415,7 +414,12 @@ impl MediaHandlers {
         }
         .start()
         .wait(captioner.initial_wait())
-        .await
+        .await;
+        match initial {
+            InitialCaption::Ready(line) => (line, None),
+            InitialCaption::Late(pending) => (self.comments.build_caption(), Some(pending)),
+            InitialCaption::Unavailable => (self.comments.build_caption(), None),
+        }
     }
 }
 

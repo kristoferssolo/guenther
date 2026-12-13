@@ -6,7 +6,7 @@ use guenther_core::telegram_file::TelegramFiles;
 use std::path::Path;
 use teloxide::{
     prelude::*,
-    types::{FileId, InputFile, Message},
+    types::{FileId, InputFile, Message, Voice},
 };
 use tempfile::tempdir;
 use tokio::process::Command;
@@ -24,35 +24,25 @@ impl VoiceLines {
         };
 
         let mut file = load_voice_lines_file(&self.path).await?;
-
         let line = match capture {
-            CapturedLine::Voice(line) => {
-                if contains_line(&file, &line) {
-                    return Ok(());
-                }
-                line
-            }
+            CapturedLine::Voice(line) => line,
             CapturedLine::Audio(audio) => {
                 if contains_audio_source(&file, &audio) {
                     return Ok(());
                 }
-
-                let line = convert_audio_to_voice_line(
+                convert_audio_to_voice_line(
                     bot,
                     &self.telegram_files,
                     msg.chat.id,
                     audio,
                     &self.ffmpeg,
                 )
-                .await?;
-
-                if contains_line(&file, &line) {
-                    return Ok(());
-                }
-
-                line
+                .await?
             }
         };
+        if contains_line(&file, &line) {
+            return Ok(());
+        }
 
         tracing::info!(
             file_id = %line.file_id,
@@ -80,16 +70,12 @@ struct AudioCapture {
 
 fn capture_candidate(msg: &Message) -> Option<CapturedLine> {
     if let Some(voice) = msg.voice() {
-        let unique_file_id = voice.file.unique_id.to_string();
-        return Some(CapturedLine::Voice(VoiceLine {
-            id: unique_file_id.clone(),
-            title: capture_voice_title(msg.caption(), &unique_file_id),
-            file_id: voice.file.id.to_string(),
-            unique_file_id: Some(unique_file_id),
-            tags: Vec::new(),
-            source_file_id: None,
-            source_unique_file_id: None,
-        }));
+        let unique = voice.file.unique_id.to_string();
+        let title = first_non_empty([msg.caption()])
+            .map_or_else(|| format!("voice_{unique}"), str::to_owned);
+        return Some(CapturedLine::Voice(voice_line_from_voice(
+            voice, title, None,
+        )));
     }
 
     msg.audio().map(|audio| {
@@ -105,19 +91,34 @@ fn capture_candidate(msg: &Message) -> Option<CapturedLine> {
     })
 }
 
-fn capture_voice_title(caption: Option<&str>, unique_file_id: &str) -> String {
-    caption
+fn voice_line_from_voice(
+    voice: &Voice,
+    title: String,
+    source: Option<(String, String)>,
+) -> VoiceLine {
+    let unique_file_id = voice.file.unique_id.to_string();
+    let (source_file_id, source_unique_file_id) = source.unzip();
+    VoiceLine {
+        id: unique_file_id.clone(),
+        title,
+        file_id: voice.file.id.to_string(),
+        unique_file_id: Some(unique_file_id),
+        tags: Vec::new(),
+        source_file_id,
+        source_unique_file_id,
+    }
+}
+
+fn first_non_empty<'a>(candidates: impl IntoIterator<Item = Option<&'a str>>) -> Option<&'a str> {
+    candidates
+        .into_iter()
+        .flatten()
         .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map_or_else(|| format!("voice_{unique_file_id}"), ToOwned::to_owned)
+        .find(|value| !value.is_empty())
 }
 
 fn pick_audio_title(caption: Option<&str>, title: Option<&str>, file_name: Option<&str>) -> String {
-    caption
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .or_else(|| title.map(str::trim).filter(|value| !value.is_empty()))
-        .or_else(|| file_name.map(str::trim).filter(|value| !value.is_empty()))
+    first_non_empty([caption, title, file_name])
         .unwrap_or("untitled audio")
         .to_owned()
 }
@@ -146,36 +147,35 @@ async fn convert_audio_to_voice_line(
     let source_file = bot
         .get_file(audio.file_id.clone())
         .await
-        .map_err(VoiceLinesError::FetchAudioFile)?;
+        .map_err(|source| VoiceLinesError::Telegram {
+            context: "fetch Telegram file metadata for incoming audio",
+            source,
+        })?;
 
-    let tempdir = tempdir().map_err(VoiceLinesError::PrepareAudio)?;
+    let tempdir = tempdir().map_err(|source| VoiceLinesError::Io {
+        context: "prepare a temporary file for audio conversion",
+        source,
+    })?;
     let input_path = tempdir.path().join("input");
     let output_path = tempdir.path().join("voice.ogg");
 
     files.save(bot, &source_file.path, &input_path).await?;
-
     transcode_audio_to_voice(ffmpeg, &input_path, &output_path).await?;
 
     let sent_message = bot
         .send_voice(chat_id, InputFile::file(output_path))
         .await
-        .map_err(VoiceLinesError::UploadVoice)?;
+        .map_err(|source| VoiceLinesError::Telegram {
+            context: "upload the converted voice message to Telegram",
+            source,
+        })?;
 
-    let voice = sent_message
-        .voice()
-        .cloned()
-        .ok_or(VoiceLinesError::MissingVoice)?;
-    let unique_file_id = voice.file.unique_id.to_string();
-
-    Ok(VoiceLine {
-        id: unique_file_id.clone(),
-        title: audio.title,
-        file_id: voice.file.id.to_string(),
-        unique_file_id: Some(unique_file_id),
-        tags: Vec::new(),
-        source_file_id: Some(audio.file_id.0),
-        source_unique_file_id: Some(audio.unique_file_id),
-    })
+    let voice = sent_message.voice().ok_or(VoiceLinesError::MissingVoice)?;
+    Ok(voice_line_from_voice(
+        voice,
+        audio.title,
+        Some((audio.file_id.0, audio.unique_file_id)),
+    ))
 }
 
 async fn transcode_audio_to_voice(
@@ -184,18 +184,16 @@ async fn transcode_audio_to_voice(
     output_path: &Path,
 ) -> Result<()> {
     let output = Command::new(ffmpeg)
-        .arg("-y")
-        .arg("-i")
+        .args(["-y", "-i"])
         .arg(input_path)
-        .arg("-vn")
-        .arg("-c:a")
-        .arg("libopus")
-        .arg("-b:a")
-        .arg("48k")
+        .args(["-vn", "-c:a", "libopus", "-b:a", "48k"])
         .arg(output_path)
         .output()
         .await
-        .map_err(VoiceLinesError::RunFfmpeg)?;
+        .map_err(|source| VoiceLinesError::Io {
+            context: "run ffmpeg to convert audio into Telegram voice format",
+            source,
+        })?;
 
     if output.status.success() {
         return Ok(());
@@ -211,7 +209,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pick_audio_title_prefers_caption() {
+    fn pick_audio_title_prefers_caption_then_metadata() {
         assert_eq!(
             pick_audio_title(
                 Some("  Box box  "),
@@ -220,10 +218,6 @@ mod tests {
             ),
             "Box box"
         );
-    }
-
-    #[test]
-    fn pick_audio_title_falls_back_to_metadata() {
         assert_eq!(
             pick_audio_title(Some("   "), Some("Fallback title"), Some("fallback.mp3")),
             "Fallback title"
