@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            UPDATE\n                bingo_card_cells\n            SET\n                marked = NOT marked\n            WHERE\n                card_id = ?\n                AND position = ?\n                AND is_free = 0\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "99f2d3e570dba6f07161098a96b8ae52fd1caccb87567ebe6061a04a30744ce6"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            UPDATE\n                bingo_card_cells\n            SET\n                entry_id = ?,\n                text = ?\n            WHERE\n                card_id = ?\n                AND position = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "fd69dfd32b132b5fe0c707c67af3e4be26d9fedf211705f3a01164e50808a32f"
+}

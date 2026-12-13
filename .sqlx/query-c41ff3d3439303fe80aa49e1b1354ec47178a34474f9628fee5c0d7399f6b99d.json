@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            UPDATE\n                bingo_games\n            SET\n                is_default = 1\n            WHERE\n                id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "c41ff3d3439303fe80aa49e1b1354ec47178a34474f9628fee5c0d7399f6b99d"
+}

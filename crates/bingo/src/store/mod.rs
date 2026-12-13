@@ -1,11 +1,15 @@
 mod card;
 mod entry;
 mod game;
-mod id;
 mod user;
-mod validation;
 
+use crate::{
+    error::{BingoError, Result},
+    model::{Game, GameState},
+};
+use guenther_core::utils::user_id_to_i64;
 use sqlx::SqlitePool;
+use teloxide::types::UserId;
 
 #[derive(Debug, Clone)]
 pub struct BingoStore {
@@ -18,19 +22,87 @@ impl BingoStore {
     }
 }
 
+fn db_user_id(user_id: UserId) -> Result<i64> {
+    Ok(user_id_to_i64(user_id)?)
+}
+
+fn user_id_from_db(user_id: i64) -> Result<UserId> {
+    u64::try_from(user_id)
+        .map(UserId)
+        .map_err(|_| BingoError::invalid_stored("Telegram user ID", &user_id))
+}
+
+fn validate_slug(slug: &str) -> Result<()> {
+    let valid = (2..=50).contains(&slug.len())
+        && !slug.bytes().all(|byte| byte.is_ascii_digit())
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    if valid {
+        Ok(())
+    } else {
+        Err(BingoError::InvalidCommand(
+            "Game slugs must be 2-50 lowercase letters, numbers, or hyphens and cannot be purely numeric"
+                .to_owned(),
+        ))
+    }
+}
+
+fn validate_nonempty(text: &str, label: &str, max_chars: usize) -> Result<()> {
+    let length = text.trim().chars().count();
+    if length == 0 || length > max_chars {
+        Err(BingoError::InvalidCommand(format!(
+            "The {label} must contain between 1 and {max_chars} characters"
+        )))
+    } else {
+        Ok(())
+    }
+}
+
+const fn ensure_active(game: &Game) -> Result<()> {
+    if matches!(game.state, GameState::Active) {
+        Ok(())
+    } else {
+        Err(BingoError::GameNotActive)
+    }
+}
+
+fn ensure_editable(game: &Game) -> Result<()> {
+    if game.state == GameState::Closed {
+        Err(BingoError::Conflict(
+            "Closed games cannot be changed".to_owned(),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn require_changed(rows_affected: u64, message: impl FnOnce() -> String) -> Result<()> {
+    if rows_affected == 0 {
+        Err(BingoError::NotFound(message()))
+    } else {
+        Ok(())
+    }
+}
+
+fn map_unique(error: sqlx::Error, message: impl FnOnce() -> String) -> BingoError {
+    if matches!(&error, sqlx::Error::Database(database) if database.is_unique_violation()) {
+        BingoError::Conflict(message())
+    } else {
+        BingoError::Database(error)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        error::BingoError,
-        model::{
-            Card, EntryNumber, GameState, ImportedCell, KnownUser, MAX_GAME_DESCRIPTION_CHARS,
-            Position, REQUIRED_ENTRIES,
-        },
+    use crate::model::{
+        Card, EntryNumber, ImportedCell, KnownUser, MAX_GAME_DESCRIPTION_CHARS, Position,
+        REQUIRED_ENTRIES,
     };
     use claims::{assert_err, assert_ok, assert_ok_eq, assert_some};
     use std::assert_matches;
-    use teloxide::types::{ChatId, UserId};
+    use teloxide::types::ChatId;
 
     const CHAT_ID: ChatId = ChatId(1);
 
@@ -47,12 +119,12 @@ mod tests {
     }
 
     async fn store() -> BingoStore {
-        let pool = assert_ok!(guenther_core::db::connect("sqlite::memory:").await);
-        BingoStore::new(pool)
+        BingoStore::new(assert_ok!(
+            guenther_core::db::connect("sqlite::memory:").await
+        ))
     }
 
-    /// Create an active game with enough entries for a card, named
-    /// `Entry 0` onward
+    /// Create an active game with enough entries for a card, named `Entry 0` onward
     async fn setup_active_game(store: &BingoStore, slug: &str, created_by: UserId) {
         assert_ok!(store.create_game(CHAT_ID, slug, slug, created_by).await);
         assert_ok!(store.set_game_state(CHAT_ID, slug, GameState::Active).await);
@@ -88,8 +160,7 @@ mod tests {
         let owner = user(10, "driver");
         let card = setup_card(&store, &owner).await;
         let free = assert_some!(card.cells.get(Position::FREE.index()));
-        assert!(free.is_free);
-        assert!(free.marked);
+        assert!(free.is_free && free.marked);
         let fetched = assert_ok!(store.card(CHAT_ID, None, owner.user_id).await);
         assert_eq!(fetched.cells, card.cells);
     }
@@ -184,7 +255,8 @@ mod tests {
         let store = store().await;
         let owner = user(10, "driver");
         let card = setup_card(&store, &owner).await;
-        let deleted_game_id = card.game.id;
+        let deleted_game_id = card.game.id.get();
+        let card_id = card.id.get();
         assert_ok!(
             store
                 .create_game(CHAT_ID, "sprint", "Sprint", owner.user_id)
@@ -197,52 +269,42 @@ mod tests {
         let default = assert_ok!(store.game(CHAT_ID, None).await);
         assert_eq!(default.slug, "sprint");
         assert!(default.is_default);
-        let entry_count = assert_ok!(
-            sqlx::query_scalar!(
+        let counts = assert_ok!(
+            sqlx::query!(
                 r#"
                 SELECT
-                    COUNT(*) AS `count!: i64`
-                FROM
-                    bingo_entries
-                WHERE
-                    game_id = ?
+                    (
+                        SELECT
+                            COUNT(*)
+                        FROM
+                            bingo_entries
+                        WHERE
+                            game_id = ?1
+                    ) AS `entries!: i64`,
+                    (
+                        SELECT
+                            COUNT(*)
+                        FROM
+                            bingo_cards
+                        WHERE
+                            game_id = ?1
+                    ) AS `cards!: i64`,
+                    (
+                        SELECT
+                            COUNT(*)
+                        FROM
+                            bingo_card_cells
+                        WHERE
+                            card_id = ?2
+                    ) AS `cells!: i64`
                 "#,
-                deleted_game_id.get(),
+                deleted_game_id,
+                card_id,
             )
             .fetch_one(&store.pool)
             .await
         );
-        let card_count = assert_ok!(
-            sqlx::query_scalar!(
-                r#"
-                SELECT
-                    COUNT(*) AS `count!: i64`
-                FROM
-                    bingo_cards
-                WHERE
-                    game_id = ?
-                "#,
-                deleted_game_id.get(),
-            )
-            .fetch_one(&store.pool)
-            .await
-        );
-        let cell_count = assert_ok!(
-            sqlx::query_scalar!(
-                r#"
-                SELECT
-                    COUNT(*) AS `count!: i64`
-                FROM
-                    bingo_card_cells
-                WHERE
-                    card_id = ?
-                "#,
-                card.id.get(),
-            )
-            .fetch_one(&store.pool)
-            .await
-        );
-        assert_eq!((entry_count, card_count, cell_count), (0, 0, 0));
+        assert_eq!((counts.entries, counts.cards, counts.cells), (0, 0, 0));
     }
 
     #[tokio::test]
@@ -307,8 +369,7 @@ mod tests {
                 .toggle_cell(CHAT_ID, card.id, UserId(99), position(1), true)
                 .await
         );
-        let fetched = assert_ok!(store.card(CHAT_ID, None, owner.user_id).await);
-        assert!(fetched.cells[0].marked);
+        assert!(assert_ok!(store.card(CHAT_ID, None, owner.user_id).await).cells[0].marked);
     }
 
     #[tokio::test]
@@ -316,49 +377,21 @@ mod tests {
         let store = store().await;
         let owner = user(10, "driver");
         let card = setup_card(&store, &owner).await;
+        let toggle = |actor: UserId, index: usize, admin: bool| {
+            store.toggle_cell(CHAT_ID, card.id, actor, position(index), admin)
+        };
 
-        assert_err!(
-            store
-                .toggle_cell(CHAT_ID, card.id, UserId(99), position(0), false)
-                .await
-        );
-        assert_ok!(
-            store
-                .toggle_cell(CHAT_ID, card.id, UserId(99), position(0), true)
-                .await
-        );
-        assert_ok!(
-            store
-                .toggle_cell(CHAT_ID, card.id, UserId(99), position(0), true)
-                .await
-        );
+        assert_err!(toggle(UserId(99), 0, false).await);
+        assert_ok!(toggle(UserId(99), 0, true).await);
+        assert_ok!(toggle(UserId(99), 0, true).await);
         for index in 0..4 {
-            let toggle = assert_ok!(
-                store
-                    .toggle_cell(CHAT_ID, card.id, owner.user_id, position(index), false)
-                    .await
-            );
-            assert!(!toggle.newly_completed);
+            assert!(!assert_ok!(toggle(owner.user_id, index, false).await).newly_completed);
         }
-        let toggle = assert_ok!(
-            store
-                .toggle_cell(CHAT_ID, card.id, owner.user_id, position(4), false)
-                .await
-        );
-        assert!(toggle.newly_completed);
-        assert!(toggle.card.has_bingo());
+        let completed = assert_ok!(toggle(owner.user_id, 4, false).await);
+        assert!(completed.newly_completed && completed.card.has_bingo());
 
-        assert_ok!(
-            store
-                .toggle_cell(CHAT_ID, card.id, owner.user_id, position(4), false)
-                .await
-        );
-        let repeated = assert_ok!(
-            store
-                .toggle_cell(CHAT_ID, card.id, owner.user_id, position(4), false)
-                .await
-        );
-        assert!(!repeated.newly_completed);
+        assert_ok!(toggle(owner.user_id, 4, false).await);
+        assert!(!assert_ok!(toggle(owner.user_id, 4, false).await).newly_completed);
     }
 
     #[tokio::test]
@@ -373,8 +406,7 @@ mod tests {
                 .await,
             Err(BingoError::NotFound(_))
         );
-        let fetched = assert_ok!(store.card(CHAT_ID, None, owner.user_id).await);
-        assert!(!fetched.cells[0].marked);
+        assert!(!assert_ok!(store.card(CHAT_ID, None, owner.user_id).await).cells[0].marked);
     }
 
     #[tokio::test]
@@ -382,11 +414,7 @@ mod tests {
         let store = store().await;
         let owner = user(10, "driver");
         let card = setup_card(&store, &owner).await;
-        let original_texts = card
-            .cells
-            .iter()
-            .map(|cell| cell.text.clone())
-            .collect::<Vec<_>>();
+        let original_texts: Vec<_> = card.cells.iter().map(|cell| cell.text.clone()).collect();
         let (_, entries) = assert_ok!(store.list_entries(CHAT_ID, None).await);
         let entry = assert_some!(entries.first());
         assert_ok!(
@@ -412,11 +440,14 @@ mod tests {
         let owner = user(10, "driver");
         let card = setup_card(&store, &owner).await;
         let (_, entries) = assert_ok!(store.list_entries(CHAT_ID, Some("season")).await);
-        let current_text = &card.cells[0].text;
-        let entry = assert_some!(entries.iter().find(|entry| entry.text != *current_text));
+        let entry = assert_some!(
+            entries
+                .iter()
+                .find(|entry| entry.text != card.cells[0].text)
+        );
         let changed = assert_ok!(
             store
-                .set_card_cell(CHAT_ID, "season", owner.user_id, position(0), entry.number,)
+                .set_card_cell(CHAT_ID, "season", owner.user_id, position(0), entry.number)
                 .await
         );
         assert_eq!(changed.cells[0].text, entry.text);
@@ -426,25 +457,19 @@ mod tests {
                 .create_game(CHAT_ID, "sprint", "Sprint", owner.user_id)
                 .await
         );
-        let other_entry = assert_ok!(
+        let other = assert_ok!(
             store
                 .add_entry(CHAT_ID, Some("sprint"), "Sprint-only entry")
                 .await
         );
-        assert_eq!(other_entry.number, assert_ok!(EntryNumber::try_from(1)));
+        assert_eq!(other.number, assert_ok!(EntryNumber::try_from(1)));
         let changed = assert_ok!(
             store
-                .set_card_cell(
-                    CHAT_ID,
-                    "season",
-                    owner.user_id,
-                    position(1),
-                    other_entry.number,
-                )
+                .set_card_cell(CHAT_ID, "season", owner.user_id, position(1), other.number)
                 .await
         );
         assert_eq!(changed.cells[1].text, "Entry 0");
-        assert_ne!(changed.cells[1].text, other_entry.text);
+        assert_ne!(changed.cells[1].text, other.text);
     }
 
     #[tokio::test]
@@ -456,12 +481,13 @@ mod tests {
         let mut entries = entries.iter();
         let imported = std::array::from_fn(|index| {
             let cell_position = position(index);
-            ImportedCell {
-                entry_number: (cell_position != Position::FREE)
-                    .then(|| entries.next().map(|entry| entry.number))
-                    .flatten(),
-                marked: cell_position == position(0) || cell_position == Position::FREE,
-                is_free: cell_position == Position::FREE,
+            if cell_position == Position::FREE {
+                ImportedCell::Free
+            } else {
+                ImportedCell::Entry {
+                    number: assert_some!(entries.next()).number,
+                    marked: cell_position == position(0),
+                }
             }
         });
         let card = assert_ok!(
@@ -469,13 +495,15 @@ mod tests {
                 .import_card(CHAT_ID, "season", &owner, &imported, true)
                 .await
         );
-        let first = &card.cells[0];
-        assert!(first.marked);
-        assert_eq!(first.text, "Entry 0");
+        assert!(card.cells[0].marked);
+        assert_eq!(card.cells[0].text, "Entry 0");
         assert!(assert_some!(card.cells.get(Position::FREE.index())).is_free);
 
         let mut invalid = imported;
-        invalid[0].entry_number = Some(assert_ok!(EntryNumber::try_from(i64::MAX)));
+        invalid[0] = ImportedCell::Entry {
+            number: assert_ok!(EntryNumber::try_from(i64::MAX)),
+            marked: true,
+        };
         assert_err!(
             store
                 .import_card(CHAT_ID, "season", &owner, &invalid, true)

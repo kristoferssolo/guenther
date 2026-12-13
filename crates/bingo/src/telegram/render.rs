@@ -5,7 +5,7 @@ use crate::{
     store::BingoStore,
     telegram::callback::format_callback,
 };
-use guenther_core::telemetry::ErrorChain;
+use guenther_core::{telemetry::ErrorChain, utils::split_message};
 use teloxide::{
     payloads::SendMessageSetters,
     prelude::{Bot, ChatId, Requester},
@@ -44,9 +44,6 @@ Administrators can mark and reset any card.
 You can omit @user when replying to that user's message.
 Use /bingo import or /bingo reimport with a five-row, pipe-separated entry-number grid.";
 
-// Telegram allows 4096 characters; a smaller byte budget leaves conservative headroom.
-const TELEGRAM_MESSAGE_BUDGET: usize = 3_800;
-
 pub async fn send_games(bot: &Bot, chat_id: ChatId, store: &BingoStore) -> Result<()> {
     let games = store.list_games(chat_id).await?;
     let text = if games.is_empty() {
@@ -75,7 +72,10 @@ pub async fn send_entries(
             .into_iter()
             .map(|entry| format!("#{} – {}", entry.number, entry.text)),
     );
-    send_lines(bot, chat_id, lines).await
+    for chunk in split_message(&lines.join("\n")) {
+        send_text(bot, chat_id, &chunk).await?;
+    }
+    Ok(())
 }
 
 pub async fn send_card(bot: &Bot, chat_id: ChatId, card: &Card) -> Result<()> {
@@ -167,25 +167,5 @@ pub fn card_keyboard(card: &Card, image_message_id: Option<MessageId>) -> Inline
 
 pub async fn send_text(bot: &Bot, chat_id: ChatId, text: &str) -> Result<()> {
     bot.send_message(chat_id, text).await?;
-    Ok(())
-}
-
-async fn send_lines(bot: &Bot, chat_id: ChatId, lines: Vec<String>) -> Result<()> {
-    let mut chunk = String::new();
-    for line in lines {
-        if !chunk.is_empty()
-            && chunk.len().saturating_add(line.len()).saturating_add(1) > TELEGRAM_MESSAGE_BUDGET
-        {
-            send_text(bot, chat_id, &chunk).await?;
-            chunk.clear();
-        }
-        if !chunk.is_empty() {
-            chunk.push('\n');
-        }
-        chunk.push_str(&line);
-    }
-    if !chunk.is_empty() {
-        send_text(bot, chat_id, &chunk).await?;
-    }
     Ok(())
 }

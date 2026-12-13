@@ -1,10 +1,7 @@
 use crate::{
     error::{BingoError, Result},
     model::{Entry, EntryId, EntryNumber, Game, GameId, MAX_ENTRY_CHARS, normalize_entry},
-    store::{
-        BingoStore,
-        validation::{ensure_editable, map_unique, require_changed, validate_nonempty},
-    },
+    store::{BingoStore, ensure_editable, map_unique, require_changed, validate_nonempty},
 };
 use sqlx::SqliteExecutor;
 use std::collections::HashSet;
@@ -18,12 +15,6 @@ struct EntryRow {
     text: String,
 }
 
-#[derive(Debug)]
-struct UpsertedEntry {
-    id: EntryId,
-    number: EntryNumber,
-}
-
 impl BingoStore {
     pub(crate) async fn add_entry(
         &self,
@@ -33,10 +24,10 @@ impl BingoStore {
     ) -> Result<Entry> {
         let game = self.game(chat_id, slug).await?;
         ensure_editable(&game)?;
-        let upserted = upsert_entry(&self.pool, game.id, text).await?;
+        let (id, number) = upsert_entry(&self.pool, game.id, text).await?;
         Ok(Entry {
-            id: upserted.id,
-            number: upserted.number,
+            id,
+            number,
             game_id: game.id,
             text: text.trim().to_owned(),
         })
@@ -86,8 +77,8 @@ impl BingoStore {
         let mut transaction = self.pool.begin().await?;
         let mut imported_ids = HashSet::with_capacity(entries.len());
         for entry in entries {
-            let upserted = upsert_entry(&mut *transaction, game.id, entry).await?;
-            imported_ids.insert(upserted.id);
+            let (id, _) = upsert_entry(&mut *transaction, game.id, entry).await?;
+            imported_ids.insert(id);
         }
         transaction.commit().await?;
         Ok(imported_ids.len())
@@ -189,7 +180,7 @@ async fn upsert_entry<'e>(
     executor: impl SqliteExecutor<'e>,
     game_id: GameId,
     text: &str,
-) -> Result<UpsertedEntry> {
+) -> Result<(EntryId, EntryNumber)> {
     validate_nonempty(text, "entry", MAX_ENTRY_CHARS)?;
     let normalized = normalize_entry(text);
     let text = text.trim();
@@ -226,8 +217,5 @@ async fn upsert_entry<'e>(
     )
     .fetch_one(executor)
     .await?;
-    Ok(UpsertedEntry {
-        id: row.id.into(),
-        number: row.number.try_into()?,
-    })
+    Ok((row.id.into(), row.number.try_into()?))
 }

@@ -57,7 +57,7 @@ pub async fn answer_callback(
     let result =
         toggle_as_owner_or_admin(bot, store, admin_cache, message, query.from.id, callback).await;
     match result {
-        Ok(toggle) => finish_toggle(bot, query, toggle, callback.image_message_id).await,
+        Ok(toggle) => finish_toggle(bot, query, message, toggle, callback.image_message_id).await,
         Err(error) if error.is_user_facing() => {
             bot.answer_callback_query(query.id.clone())
                 .text(error.to_string())
@@ -121,38 +121,34 @@ async fn toggle_as_owner_or_admin(
 async fn finish_toggle(
     bot: &Bot,
     query: &CallbackQuery,
+    message: &Message,
     toggle: ToggleResult,
     image_message_id: Option<MessageId>,
 ) -> Result<()> {
     bot.answer_callback_query(query.id.clone()).await?;
-    if let Some(message) = query.regular_message() {
-        edit_card_image(bot, message.chat.id, image_message_id, &toggle).await?;
-        accept_unchanged(
-            bot.edit_message_text(message.chat.id, message.id, render_card(&toggle.card))
-                .reply_markup(card_keyboard(&toggle.card, image_message_id))
-                .await,
-        )?;
-        if toggle.newly_completed {
-            info!(
-                card_id = %toggle.card.id,
-                game_slug = %toggle.card.game.slug,
-                owner_user_id = toggle.card.owner.user_id.0,
-                "Completed a bingo line"
-            );
-            bot.send_message(
-                message.chat.id,
-                win_message(&toggle.card.owner.to_string(), &toggle.card.game.name),
-            )
-            .await?;
-        }
+    edit_card_image(bot, message.chat.id, image_message_id, &toggle).await?;
+    accept_unchanged(
+        bot.edit_message_text(message.chat.id, message.id, render_card(&toggle.card))
+            .reply_markup(card_keyboard(&toggle.card, image_message_id))
+            .await,
+    )?;
+    if toggle.newly_completed {
+        info!(
+            card_id = %toggle.card.id,
+            game_slug = %toggle.card.game.slug,
+            owner_user_id = toggle.card.owner.user_id.0,
+            "Completed a bingo line"
+        );
+        bot.send_message(
+            message.chat.id,
+            format!(
+                "🏁 FOKING BINGO! {} completed a line on {}. Finally, somebody did their foking job.",
+                toggle.card.owner, toggle.card.game.name
+            ),
+        )
+        .await?;
     }
     Ok(())
-}
-
-fn win_message(owner: &str, game_name: &str) -> String {
-    format!(
-        "🏁 FOKING BINGO! {owner} completed a line on {game_name}. Finally, somebody did their foking job."
-    )
 }
 
 async fn edit_card_image(

@@ -1,7 +1,7 @@
 use crate::{
     error::{BingoError, Result},
     model::{CELL_COUNT, Card, CardCell, CardId, Game, KnownUser, Position},
-    store::id::user_id_from_db,
+    store::user_id_from_db,
 };
 use sqlx::SqliteConnection;
 use std::cmp::Ordering;
@@ -140,7 +140,7 @@ fn convert_cells(rows: Vec<CellRow>) -> Result<[CardCell; CELL_COUNT]> {
         .enumerate()
         .map(|(index, row)| {
             let position = Position::try_from(row.position)
-                .map_err(|_| BingoError::InvalidStoredCellPosition(row.position))?;
+                .map_err(|_| BingoError::invalid_stored("bingo cell position", &row.position))?;
             match position.index().cmp(&index) {
                 Ordering::Less => {
                     return Err(BingoError::InvalidCardLayout(format!(

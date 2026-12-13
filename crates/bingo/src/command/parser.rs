@@ -1,11 +1,5 @@
 use crate::{
-    command::{
-        BingoCommand, CardAdmin, EntryAdmin, GameAdmin,
-        args::{
-            is_target_token, optional_word, parse_id, parse_required_slug_and_optional_target,
-            parse_slug_and_target, required_pair, required_word, usage,
-        },
-    },
+    command::{BingoCommand, CardAdmin, EntryAdmin, GameAdmin},
     error::{BingoError, Result},
     model::{CELL_COUNT, EntryNumber, GRID_SIDE, GameState, ImportedCell, Position},
 };
@@ -21,13 +15,26 @@ pub fn parse(input: &str) -> Result<BingoCommand> {
         "add" => parse_add(rest),
         "edit" => parse_edit(rest),
         "delete" => parse_delete(rest),
-        "generate" => parse_card_target(rest, false),
-        "regenerate" => parse_card_target(rest, true),
-        "get" => parse_get(rest),
+        "generate" | "regenerate" => {
+            let (slug, target) = parse_slug_and_target(rest, "generate [game] [@user]")?;
+            Ok(BingoCommand::Card(CardAdmin::Generate {
+                slug,
+                target,
+                replace: head.eq_ignore_ascii_case("regenerate"),
+            }))
+        }
+        "get" if rest.eq_ignore_ascii_case("all") => Ok(BingoCommand::GetAll),
+        "get" => {
+            let (slug, target) = parse_slug_and_target(rest, "get [game] [@user]")?;
+            Ok(BingoCommand::Get { slug, target })
+        }
         "import" => parse_import(rest, false),
         "reimport" => parse_import(rest, true),
         "card" => parse_card(rest),
-        "reset" => parse_reset(rest),
+        "reset" => {
+            let (slug, target) = parse_slug_and_target(rest, "reset [game] [@user]")?;
+            Ok(BingoCommand::Card(CardAdmin::Reset { slug, target }))
+        }
         _ => Err(BingoError::InvalidCommand(format!(
             "Unknown bingo command `{head}`; use /bingo help"
         ))),
@@ -41,8 +48,9 @@ fn parse_entries(input: &str) -> Result<BingoCommand> {
             slug: required_word(rest, "entries import <game>")?.to_owned(),
         }));
     }
+    let trimmed = input.trim();
     Ok(BingoCommand::Entries {
-        slug: optional_word(input).map(str::to_owned),
+        slug: (!trimmed.is_empty()).then(|| trimmed.to_owned()),
     })
 }
 
@@ -87,9 +95,8 @@ fn parse_game(input: &str) -> Result<BingoCommand> {
                 description: description.to_owned(),
             }))
         }
-        _ => Err(BingoError::InvalidCommand(
-            "Usage: /bingo game <create|delete|activate|close|default|center|description> ..."
-                .to_owned(),
+        _ => Err(usage(
+            "game <create|delete|activate|close|default|center|description> ...",
         )),
     }
 }
@@ -120,7 +127,7 @@ fn parse_edit(input: &str) -> Result<BingoCommand> {
     };
     Ok(BingoCommand::Entry(EntryAdmin::Edit {
         slug,
-        entry_number: parse_id(raw_number, "entry number")?,
+        entry_number: parse_entry_number(raw_number)?,
         text: text.to_owned(),
     }))
 }
@@ -135,37 +142,18 @@ fn parse_delete(input: &str) -> Result<BingoCommand> {
     };
     Ok(BingoCommand::Entry(EntryAdmin::Delete {
         slug,
-        entry_number: parse_id(raw_number, "entry number")?,
+        entry_number: parse_entry_number(raw_number)?,
     }))
-}
-
-fn parse_card_target(input: &str, replace: bool) -> Result<BingoCommand> {
-    let (slug, target) = parse_slug_and_target(input, "generate [game] [@user]")?;
-    Ok(BingoCommand::Card(CardAdmin::Generate {
-        slug,
-        target,
-        replace,
-    }))
-}
-
-fn parse_get(input: &str) -> Result<BingoCommand> {
-    if input.eq_ignore_ascii_case("all") {
-        return Ok(BingoCommand::GetAll);
-    }
-    let (slug, target) = parse_slug_and_target(input, "get [game] [@user]")?;
-    Ok(BingoCommand::Get { slug, target })
-}
-
-fn parse_reset(input: &str) -> Result<BingoCommand> {
-    let (slug, target) = parse_slug_and_target(input, "reset [game] [@user]")?;
-    Ok(BingoCommand::Card(CardAdmin::Reset { slug, target }))
 }
 
 fn parse_import(input: &str, replace: bool) -> Result<BingoCommand> {
+    const USAGE: &str = "import <slug> [@user] followed by five grid rows";
     let mut lines = input.lines();
     let header = lines.next().unwrap_or_default();
-    let (slug, target) = parse_required_slug_and_optional_target(header)?;
-    let grid = lines.collect::<Vec<_>>();
+    let (Some(slug), target) = parse_slug_and_target(header, USAGE)? else {
+        return Err(usage(USAGE));
+    };
+    let grid: Vec<_> = lines.collect();
     if grid.len() != GRID_SIDE {
         return Err(BingoError::InvalidCommand(format!(
             "A card import must contain exactly {GRID_SIDE} grid rows"
@@ -174,7 +162,7 @@ fn parse_import(input: &str, replace: bool) -> Result<BingoCommand> {
 
     let mut cells = Vec::with_capacity(CELL_COUNT);
     for (row_index, row) in grid.into_iter().enumerate() {
-        let columns = row.split('|').collect::<Vec<_>>();
+        let columns: Vec<_> = row.split('|').collect();
         if columns.len() != GRID_SIDE {
             return Err(BingoError::InvalidCommand(format!(
                 "Import row {} must contain exactly {GRID_SIDE} `|`-separated cells",
@@ -182,25 +170,25 @@ fn parse_import(input: &str, replace: bool) -> Result<BingoCommand> {
             )));
         }
         for raw in columns {
-            let position = cells.len();
             let raw = raw.trim();
             let (marked, value) = raw
                 .strip_prefix("[x]")
                 .or_else(|| raw.strip_prefix("[X]"))
                 .map_or((false, raw), |value| (true, value.trim()));
-            let is_free = position == Position::FREE.index();
-            if is_free && value != "*" {
-                return Err(BingoError::InvalidCommand(
-                    "The center import cell (C3) must be `*`".to_owned(),
-                ));
-            }
-            cells.push(ImportedCell {
-                entry_number: (!is_free)
-                    .then(|| parse_id::<EntryNumber>(value, "entry number"))
-                    .transpose()?,
-                marked: marked || is_free,
-                is_free,
-            });
+            let cell = if cells.len() == Position::FREE.index() {
+                if value != "*" {
+                    return Err(BingoError::InvalidCommand(
+                        "The center import cell (C3) must be `*`".to_owned(),
+                    ));
+                }
+                ImportedCell::Free
+            } else {
+                ImportedCell::Entry {
+                    number: parse_entry_number(value)?,
+                    marked,
+                }
+            };
+            cells.push(cell);
         }
     }
 
@@ -220,9 +208,7 @@ fn parse_card(input: &str) -> Result<BingoCommand> {
 
     let (action, rest) = split_first_word(input);
     if !action.eq_ignore_ascii_case("set") {
-        return Err(BingoError::InvalidCommand(
-            "Usage: /bingo card set <slug> [@user] <A1-E5> <entry_number>".to_owned(),
-        ));
+        return Err(usage("card set <slug> [@user] <A1-E5> <entry_number>"));
     }
 
     let mut parts = rest.split_whitespace();
@@ -245,6 +231,50 @@ fn parse_card(input: &str) -> Result<BingoCommand> {
         slug: slug.to_owned(),
         target,
         position,
-        entry_number: parse_id(raw_entry_number, "entry number")?,
+        entry_number: parse_entry_number(raw_entry_number)?,
     }))
+}
+
+fn parse_entry_number(raw: &str) -> Result<EntryNumber> {
+    raw.parse()
+        .map_err(|_| BingoError::InvalidCommand(format!("Invalid entry number `{raw}`")))
+}
+
+fn parse_slug_and_target(input: &str, expected: &str) -> Result<(Option<String>, Option<String>)> {
+    let mut words = input.split_whitespace();
+    match (words.next(), words.next(), words.next()) {
+        (None, None, None) => Ok((None, None)),
+        (Some(target), None, None) if is_target_token(target) => {
+            Ok((None, Some(target.to_owned())))
+        }
+        (Some(slug), None, None) => Ok((Some(slug.to_owned()), None)),
+        (Some(slug), Some(target), None) if is_target_token(target) => {
+            Ok((Some(slug.to_owned()), Some(target.to_owned())))
+        }
+        _ => Err(usage(expected)),
+    }
+}
+
+fn required_pair<'a>(input: &'a str, expected: &str) -> Result<(&'a str, &'a str)> {
+    let (first, rest) = split_first_word(input);
+    if first.is_empty() || rest.is_empty() {
+        return Err(usage(expected));
+    }
+    Ok((first, rest))
+}
+
+fn required_word<'a>(input: &'a str, expected: &str) -> Result<&'a str> {
+    let word = input.trim();
+    if word.is_empty() || word.contains(char::is_whitespace) {
+        return Err(usage(expected));
+    }
+    Ok(word)
+}
+
+fn is_target_token(word: &str) -> bool {
+    word.starts_with('@') || (!word.is_empty() && word.chars().all(|value| value.is_ascii_digit()))
+}
+
+fn usage(expected: &str) -> BingoError {
+    BingoError::InvalidCommand(format!("Usage: /bingo {expected}"))
 }
