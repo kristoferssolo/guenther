@@ -1,7 +1,11 @@
 use color_eyre::eyre::{Result, bail, eyre};
 use dotenvy::dotenv;
 use guenther_chat_messages::{ChatMessages, StoredMedia, import_chat_export_file};
-use guenther_core::{config::DEFAULT_STORED_MEDIA_DIR, db, telemetry::setup_logger};
+use guenther_core::{
+    config::{DEFAULT_STORED_MEDIA_DIR, env_string},
+    db,
+    telemetry::setup_logger,
+};
 use std::{env, ffi::OsString, path::PathBuf};
 
 const USAGE: &str = "Usage: import-chat [--bot-user-id <id>]... <path-to-result.json>";
@@ -22,9 +26,9 @@ async fn main() -> Result<()> {
     };
 
     let database_url =
-        env_value("DATABASE_URL").unwrap_or_else(|| db::DEFAULT_DATABASE_URL.to_owned());
+        env_string("DATABASE_URL").unwrap_or_else(|| db::DEFAULT_DATABASE_URL.to_owned());
     let media_dir =
-        env_value("WRAPPED_MEDIA_DIR").unwrap_or_else(|| DEFAULT_STORED_MEDIA_DIR.to_owned());
+        env_string("WRAPPED_MEDIA_DIR").unwrap_or_else(|| DEFAULT_STORED_MEDIA_DIR.to_owned());
 
     let pool = db::connect(&database_url).await?;
     let store = ChatMessages::new(pool);
@@ -32,14 +36,6 @@ async fn main() -> Result<()> {
     let summary = import_chat_export_file(&store, &args.path, &media, &args.bot_user_ids).await?;
     println!("{summary}");
     Ok(())
-}
-
-/// The trimmed value of `key`, or `None` when it is unset or empty
-fn env_value(key: &str) -> Option<String> {
-    env::var(key)
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -60,7 +56,12 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<Option<Args>> 
             let value = args
                 .next()
                 .ok_or_else(|| eyre!("--bot-user-id needs a user id. {USAGE}"))?;
-            bot_user_ids.push(parse_user_id(&value)?);
+            let id = value
+                .to_str()
+                .and_then(|value| value.parse::<i64>().ok())
+                .filter(|id| *id > 0)
+                .ok_or_else(|| eyre!("Invalid bot user id `{}`. {USAGE}", value.display()))?;
+            bot_user_ids.push(id);
             continue;
         }
         if path.replace(PathBuf::from(arg)).is_some() {
@@ -71,14 +72,6 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<Option<Args>> 
         bail!("Missing export file path. {USAGE}");
     };
     Ok(Some(Args { path, bot_user_ids }))
-}
-
-fn parse_user_id(value: &OsString) -> Result<i64> {
-    value
-        .to_str()
-        .and_then(|value| value.parse::<i64>().ok())
-        .filter(|id| *id > 0)
-        .ok_or_else(|| eyre!("Invalid bot user id `{}`. {USAGE}", value.display()))
 }
 
 #[cfg(test)]

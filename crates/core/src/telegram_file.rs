@@ -39,27 +39,6 @@ pub enum TelegramFileError {
     Download(#[from] DownloadError),
 }
 
-/// Where the file behind a `getFile` path lives.
-#[derive(Debug, PartialEq, Eq)]
-enum FileSource<'a> {
-    /// A `telegram-bot-api --local` server's own filesystem, which it does not
-    /// serve over HTTP.
-    Local(&'a Path),
-    /// A path the Bot API serves for download.
-    Remote(&'a str),
-}
-
-impl<'a> FileSource<'a> {
-    fn new(file_path: &'a str) -> Self {
-        let path = Path::new(file_path);
-        if path.is_absolute() {
-            Self::Local(path)
-        } else {
-            Self::Remote(file_path)
-        }
-    }
-}
-
 /// Saves files that `getFile` describes, reading local paths only from the
 /// configured `telegram-bot-api --local` data directory.
 #[derive(Debug, Clone, Default)]
@@ -95,21 +74,19 @@ impl TelegramFiles {
         file_path: &str,
         destination: &Path,
     ) -> Result<(), TelegramFileError> {
-        match FileSource::new(file_path) {
-            FileSource::Local(path) => {
-                let source = self.resolve_local(path).await?;
-                fs::copy(&source, destination)
-                    .await
-                    .map_err(|source| TelegramFileError::Copy {
-                        path: path.to_owned(),
-                        source,
-                    })?;
-            }
-            FileSource::Remote(path) => {
-                let mut file = fs::File::create(destination).await?;
-                bot.download_file(path, &mut file).await?;
-                file.flush().await?;
-            }
+        let path = Path::new(file_path);
+        if path.is_absolute() {
+            let source = self.resolve_local(path).await?;
+            fs::copy(&source, destination)
+                .await
+                .map_err(|source| TelegramFileError::Copy {
+                    path: path.to_owned(),
+                    source,
+                })?;
+        } else {
+            let mut file = fs::File::create(destination).await?;
+            bot.download_file(file_path, &mut file).await?;
+            file.flush().await?;
         }
         Ok(())
     }
@@ -121,21 +98,19 @@ impl TelegramFiles {
     /// Returns an error if a local path is not allowed, or if the file cannot
     /// be read or downloaded.
     pub async fn read(&self, bot: &Bot, file_path: &str) -> Result<Vec<u8>, TelegramFileError> {
-        match FileSource::new(file_path) {
-            FileSource::Local(path) => {
-                let source = self.resolve_local(path).await?;
-                fs::read(&source)
-                    .await
-                    .map_err(|source| TelegramFileError::Copy {
-                        path: path.to_owned(),
-                        source,
-                    })
-            }
-            FileSource::Remote(path) => {
-                let mut bytes = Vec::new();
-                bot.download_file(path, &mut bytes).await?;
-                Ok(bytes)
-            }
+        let path = Path::new(file_path);
+        if path.is_absolute() {
+            let source = self.resolve_local(path).await?;
+            fs::read(&source)
+                .await
+                .map_err(|source| TelegramFileError::Copy {
+                    path: path.to_owned(),
+                    source,
+                })
+        } else {
+            let mut bytes = Vec::new();
+            bot.download_file(file_path, &mut bytes).await?;
+            Ok(bytes)
         }
     }
 
@@ -199,11 +174,20 @@ mod tests {
 
         async fn save(&self, file_path: &Path) -> Result<String, TelegramFileError> {
             let destination = self.dir.path().join("saved");
-            let file_path = file_path.to_str().unwrap_or_default();
             self.files
-                .save(&Bot::new("0:test"), file_path, &destination)
+                .save(
+                    &Bot::new("0:test"),
+                    file_path.to_str().unwrap_or_default(),
+                    &destination,
+                )
                 .await?;
             Ok(fs::read_to_string(destination).await?)
+        }
+
+        async fn read(&self, file_path: &Path) -> Result<Vec<u8>, TelegramFileError> {
+            self.files
+                .read(&Bot::new("0:test"), file_path.to_str().unwrap_or_default())
+                .await
         }
     }
 
@@ -217,35 +201,24 @@ mod tests {
     #[tokio::test]
     async fn read_applies_the_same_data_dir_check() {
         let fixture = Fixture::new();
-        let bot = Bot::new("0:test");
-        let inside = fixture.root().join("bot/file.mp4");
-        let outside = fixture.root().join("bot/../../secret");
-
-        let read = fixture
-            .files
-            .read(&bot, inside.to_str().unwrap_or_default())
-            .await;
-        assert_eq!(assert_ok!(read), b"video");
-
-        let read = fixture
-            .files
-            .read(&bot, outside.to_str().unwrap_or_default())
-            .await;
-        assert_matches!(read, Err(TelegramFileError::OutsideLocalDir { .. }));
+        assert_eq!(
+            assert_ok!(fixture.read(&fixture.root().join("bot/file.mp4")).await),
+            b"video"
+        );
+        assert_matches!(
+            fixture.read(&fixture.root().join("bot/../../secret")).await,
+            Err(TelegramFileError::OutsideLocalDir { .. })
+        );
     }
 
     #[tokio::test]
     async fn local_path_without_a_data_dir_is_rejected() {
-        let fixture = Fixture::new();
-        let file_path = fixture.root().join("bot/file.mp4");
-        let result = TelegramFiles::default()
-            .save(
-                &Bot::new("0:test"),
-                file_path.to_str().unwrap_or_default(),
-                &fixture.dir.path().join("saved"),
-            )
-            .await;
-        assert_matches!(result, Err(TelegramFileError::LocalDisabled { .. }));
+        let mut fixture = Fixture::new();
+        fixture.files = TelegramFiles::default();
+        assert_matches!(
+            fixture.save(&fixture.root().join("bot/file.mp4")).await,
+            Err(TelegramFileError::LocalDisabled { .. })
+        );
     }
 
     #[tokio::test]
