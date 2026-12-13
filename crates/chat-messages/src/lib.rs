@@ -4,18 +4,15 @@ mod reactions;
 mod stored_media;
 
 pub use crate::{
-    import::{
-        ImportError, ImportSummary, convert_chat_id, import_chat_export, import_chat_export_file,
-    },
+    import::{ImportError, ImportSummary, import_chat_export, import_chat_export_file},
     kind::{ChatMessageKind, MessageSource},
-    reactions::MessageReactionSet,
     stored_media::{StoredMedia, content_hash},
 };
 
 use chrono::{DateTime, Utc};
 use guenther_core::{
     db,
-    utils::{MessageSender, UserIdOutOfRange, replied_to, text_or_caption},
+    utils::{MessageSender, UserIdOutOfRange, replied_to, text_or_caption, user_id_to_i64},
 };
 use sqlx::{SqliteExecutor, SqlitePool};
 use std::collections::HashSet;
@@ -249,7 +246,7 @@ impl ChatMessages {
         user_id: UserId,
         command_message_id: MessageId,
     ) -> Result<()> {
-        let user_id = i64::try_from(user_id.0).map_err(|_| UserIdOutOfRange(user_id.0))?;
+        let user_id = user_id_to_i64(user_id)?;
         let command_message_id = i64::from(command_message_id.0);
         let mut transaction = self.pool.begin().await?;
         let applied = sqlx::query!(
@@ -356,7 +353,7 @@ impl ChatMessages {
         since: DateTime<Utc>,
         from_message_id: MessageId,
     ) -> Result<()> {
-        let user_id = i64::try_from(user_id.0).map_err(|_| UserIdOutOfRange(user_id.0))?;
+        let user_id = user_id_to_i64(user_id)?;
         let since = db::timestamp(since);
         let from_message_id = i64::from(from_message_id.0);
         sqlx::query!(
@@ -630,18 +627,37 @@ fn char_len(text: Option<&str>) -> i64 {
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    use crate::ChatMessages;
+    use chrono::{DateTime, Utc};
+    use claims::{assert_ok, assert_some};
+    use guenther_core::db;
+    use teloxide::types::ChatId;
+
+    pub const CHAT: ChatId = ChatId(-100);
+    pub const OTHER_CHAT: ChatId = ChatId(-200);
+    pub const ALICE: u64 = 7;
+    pub const BOB: u64 = 8;
+    /// 2025-11-13 12:00:00 UTC
+    pub const SENT_AT: i64 = 1_763_035_200;
+
+    pub async fn store() -> ChatMessages {
+        ChatMessages::new(assert_ok!(db::connect("sqlite::memory:").await))
+    }
+
+    pub fn timestamp_at(offset: i64) -> DateTime<Utc> {
+        let seconds = assert_some!(SENT_AT.checked_add(offset));
+        assert_some!(DateTime::from_timestamp(seconds, 0))
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{ALICE, BOB, CHAT, OTHER_CHAT, SENT_AT, store, timestamp_at};
     use claims::{assert_ok, assert_some};
     use rstest::rstest;
     use serde_json::{Value, json};
-
-    const CHAT: ChatId = ChatId(-100);
-    const OTHER_CHAT: ChatId = ChatId(-200);
-    const ALICE: u64 = 7;
-    const BOB: u64 = 8;
-    /// 2025-11-13 12:00:00 UTC
-    const SENT_AT: i64 = 1_763_035_200;
 
     #[derive(Debug)]
     struct Row {
@@ -664,10 +680,6 @@ mod tests {
         sticker_emoji: Option<String>,
         source: String,
         edited_at: Option<String>,
-    }
-
-    async fn store() -> ChatMessages {
-        ChatMessages::new(assert_ok!(db::connect("sqlite::memory:").await))
     }
 
     async fn rows(store: &ChatMessages, chat_id: ChatId) -> Vec<Row> {
@@ -709,6 +721,14 @@ mod tests {
         )
     }
 
+    async fn row_ids(store: &ChatMessages, chat_id: ChatId) -> Vec<i64> {
+        rows(store, chat_id)
+            .await
+            .into_iter()
+            .map(|row| row.message_id)
+            .collect()
+    }
+
     async fn only_row(store: &ChatMessages) -> Row {
         let mut rows = rows(store, CHAT).await;
         assert_eq!(rows.len(), 1, "{rows:?}");
@@ -719,18 +739,29 @@ mod tests {
         json!({ "id": id, "is_bot": false, "first_name": name })
     }
 
-    /// A message from Alice in `chat_id`, with `content` merged into it.
-    fn message_in(chat_id: ChatId, message_id: i32, content: Value) -> Message {
-        let mut value = json!({
-            "message_id": message_id,
-            "date": SENT_AT,
-            "chat": { "id": chat_id.0, "type": "supergroup", "title": "Group" },
-            "from": user(ALICE, "Alice"),
-        });
-        if let (Value::Object(base), Value::Object(content)) = (&mut value, content) {
-            base.extend(content);
+    fn with(mut base: Value, extra: Value) -> Value {
+        if let (Value::Object(base), Value::Object(extra)) = (&mut base, extra) {
+            base.extend(extra);
         }
-        assert_ok!(serde_json::from_value(value))
+        base
+    }
+
+    fn raw_message_in(chat_id: ChatId, message_id: i32, content: Value) -> Value {
+        with(
+            json!({
+                "message_id": message_id,
+                "date": SENT_AT,
+                "chat": { "id": chat_id.0, "type": "supergroup", "title": "Group" },
+                "from": user(ALICE, "Alice"),
+            }),
+            content,
+        )
+    }
+
+    fn message_in(chat_id: ChatId, message_id: i32, content: Value) -> Message {
+        assert_ok!(serde_json::from_value(raw_message_in(
+            chat_id, message_id, content
+        )))
     }
 
     fn message(message_id: i32, content: Value) -> Message {
@@ -752,88 +783,64 @@ mod tests {
         json!({ "file_id": format!("id-{unique_id}"), "file_unique_id": unique_id, "file_size": 1 })
     }
 
-    fn with(base: Value, extra: Value) -> Value {
-        let mut base = base;
-        if let (Value::Object(base), Value::Object(extra)) = (&mut base, extra) {
-            base.extend(extra);
-        }
-        base
-    }
-
     #[rstest]
-    #[case::text(json!({ "text": "hello" }), "text", None)]
+    #[case::text(json!({ "text": "hello" }), "text", None, None)]
     #[case::photo(
         json!({ "photo": [with(file("p"), json!({ "width": 1, "height": 1 }))] }),
-        "photo", None
+        "photo", None, None
     )]
     #[case::video(
         json!({ "video": with(file("v"), json!({ "width": 1, "height": 1, "duration": 3, "mime_type": "video/mp4" })) }),
-        "video", None
+        "video", None, Some(3)
     )]
     #[case::animation(
         json!({ "animation": with(file("a"), json!({ "width": 1, "height": 1, "duration": 2, "mime_type": "video/mp4" })) }),
-        "animation", Some("a")
+        "animation", Some("a"), None
     )]
     #[case::sticker(
         json!({ "sticker": with(file("s"), json!({
             "width": 1, "height": 1, "is_animated": false, "is_video": false, "type": "regular",
         })) }),
-        "sticker", Some("s")
+        "sticker", Some("s"), None
     )]
-    #[case::voice(json!({ "voice": with(file("vo"), json!({ "duration": 4, "mime_type": "audio/ogg" })) }), "voice", None)]
+    #[case::voice(json!({ "voice": with(file("vo"), json!({ "duration": 4, "mime_type": "audio/ogg" })) }), "voice", None, Some(4))]
     #[case::video_note(
         json!({ "video_note": with(file("n"), json!({ "length": 1, "duration": 5 })) }),
-        "video_note", None
+        "video_note", None, Some(5)
     )]
-    #[case::audio(json!({ "audio": with(file("au"), json!({ "duration": 6, "mime_type": "audio/mpeg" })) }), "audio", None)]
-    #[case::document(json!({ "document": file("d") }), "document", None)]
+    #[case::audio(json!({ "audio": with(file("au"), json!({ "duration": 6, "mime_type": "audio/mpeg" })) }), "audio", None, None)]
+    #[case::document(json!({ "document": file("d") }), "document", None, None)]
     #[case::poll(
         json!({ "poll": {
             "id": "1", "question": "Who wins?", "options": [], "total_voter_count": 0,
             "is_closed": false, "is_anonymous": false, "type": "regular",
             "allows_multiple_answers": false,
         } }),
-        "poll", None
+        "poll", None, None
     )]
-    #[case::location(json!({ "location": { "latitude": 1.0, "longitude": 2.0 } }), "other", None)]
-    #[case::dice(json!({ "dice": { "emoji": "🎲", "value": 3 } }), "other", None)]
+    #[case::location(json!({ "location": { "latitude": 1.0, "longitude": 2.0 } }), "other", None, None)]
+    #[case::dice(json!({ "dice": { "emoji": "🎲", "value": 3 } }), "other", None, None)]
     #[tokio::test]
-    async fn records_each_kind(
+    async fn records_each_kind_and_duration(
         #[case] content: Value,
         #[case] kind: &str,
         #[case] file_unique_id: Option<&str>,
+        #[case] duration: Option<i64>,
     ) {
         let store = store().await;
         assert!(assert_ok!(store.record_message(&message(1, content)).await));
         let row = only_row(&store).await;
         assert_eq!(row.kind, kind);
         assert_eq!(row.file_unique_id.as_deref(), file_unique_id);
-        let file_id = file_unique_id.map(|unique_id| format!("id-{unique_id}"));
-        assert_eq!(row.file_id, file_id);
-    }
-
-    #[rstest]
-    #[case::voice(json!({ "voice": with(file("vo"), json!({ "duration": 4, "mime_type": "audio/ogg" })) }), Some(4))]
-    #[case::video_note(json!({ "video_note": with(file("n"), json!({ "length": 1, "duration": 5 })) }), Some(5))]
-    #[case::audio(json!({ "audio": with(file("au"), json!({ "duration": 6, "mime_type": "audio/mpeg" })) }), None)]
-    #[tokio::test]
-    async fn records_durations(#[case] content: Value, #[case] duration: Option<i64>) {
-        let store = store().await;
-        assert_ok!(store.record_message(&message(1, content)).await);
-        assert_eq!(only_row(&store).await.duration_secs, duration);
+        assert_eq!(row.file_id, file_unique_id.map(|id| format!("id-{id}")));
+        assert_eq!(row.duration_secs, duration);
     }
 
     #[tokio::test]
     async fn skips_service_messages() {
         let store = store().await;
-        assert!(!assert_ok!(
-            store
-                .record_message(&message(
-                    1,
-                    json!({ "new_chat_members": [user(BOB, "Bob")] })
-                ))
-                .await
-        ));
+        let service = message(1, json!({ "new_chat_members": [user(BOB, "Bob")] }));
+        assert!(!assert_ok!(store.record_message(&service).await));
         assert!(rows(&store, CHAT).await.is_empty());
     }
 
@@ -865,19 +872,31 @@ mod tests {
         assert_ok!(store.record_message(&msg).await);
 
         let row = only_row(&store).await;
-        assert_eq!(row.message_id, 5);
-        assert_eq!(row.sender_id, 7);
-        assert_eq!(row.sender_name, "Alice Smith");
-        assert!(row.sender_is_bot);
-        assert_eq!(row.created_at, "2025-11-13 12:00:00");
-        assert_eq!(row.text.as_deref(), Some("größer"));
-        assert_eq!(row.char_len, 6);
-        assert_eq!(row.media_group_id.as_deref(), Some("album"));
-        assert!(row.is_forward);
-        assert_eq!(row.duration_secs, Some(12));
-        assert_eq!(row.file_unique_id, None);
-        assert_eq!(row.source, "live");
-        assert_eq!(row.edited_at, None);
+        assert_eq!(
+            (
+                row.message_id,
+                row.sender_id,
+                row.sender_name.as_str(),
+                row.sender_is_bot
+            ),
+            (5, 7, "Alice Smith", true)
+        );
+        assert_eq!(
+            (row.created_at.as_str(), row.text.as_deref(), row.char_len),
+            ("2025-11-13 12:00:00", Some("größer"), 6)
+        );
+        assert_eq!(
+            (
+                row.media_group_id.as_deref(),
+                row.is_forward,
+                row.duration_secs
+            ),
+            (Some("album"), true, Some(12))
+        );
+        assert_eq!(
+            (row.file_unique_id, row.source.as_str(), row.edited_at),
+            (None, "live", None)
+        );
     }
 
     #[tokio::test]
@@ -906,31 +925,29 @@ mod tests {
     #[tokio::test]
     async fn records_the_replied_to_sender() {
         let store = store().await;
-        let parent = json!({
-            "message_id": 1,
-            "date": SENT_AT,
-            "chat": { "id": CHAT.0, "type": "supergroup", "title": "Group" },
-            "from": user(BOB, "Bob"),
-            "text": "first",
-        });
+        let parent = raw_message_in(
+            CHAT,
+            1,
+            json!({ "from": user(BOB, "Bob"), "text": "first" }),
+        );
         let reply = message(2, json!({ "text": "second", "reply_to_message": parent }));
         assert_ok!(store.record_message(&reply).await);
 
         let row = only_row(&store).await;
-        assert_eq!(row.reply_to_message_id, Some(1));
-        assert_eq!(row.reply_to_sender_id, Some(8));
+        assert_eq!(
+            (row.reply_to_message_id, row.reply_to_sender_id),
+            (Some(1), Some(8))
+        );
     }
 
     #[tokio::test]
     async fn forum_topic_parents_are_not_replies() {
         let store = store().await;
-        let topic = json!({
-            "message_id": 1,
-            "date": SENT_AT,
-            "chat": { "id": CHAT.0, "type": "supergroup", "title": "Group" },
-            "from": user(BOB, "Bob"),
-            "forum_topic_created": { "name": "Race", "icon_color": 0 },
-        });
+        let topic = raw_message_in(
+            CHAT,
+            1,
+            json!({ "from": user(BOB, "Bob"), "forum_topic_created": { "name": "Race", "icon_color": 0 } }),
+        );
         let msg = message(
             2,
             json!({ "text": "hi", "message_thread_id": 1, "reply_to_message": topic }),
@@ -963,8 +980,10 @@ mod tests {
         assert!(assert_ok!(store.record_edit(&edit).await));
 
         let row = only_row(&store).await;
-        assert_eq!(row.text.as_deref(), Some("hello there"));
-        assert_eq!(row.char_len, 11);
+        assert_eq!(
+            (row.text.as_deref(), row.char_len),
+            (Some("hello there"), 11)
+        );
         assert_eq!(row.created_at, "2025-11-13 12:00:00");
         assert_eq!(row.edited_at.as_deref(), Some("2025-11-13 12:01:30"));
     }
@@ -984,9 +1003,9 @@ mod tests {
         assert_ok!(store.record_message(&from(BOB, "Bob", 2)).await);
 
         assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(3)).await);
-        let remaining = rows(&store, CHAT).await;
         assert_eq!(
-            remaining
+            rows(&store, CHAT)
+                .await
                 .iter()
                 .map(|row| row.sender_id)
                 .collect::<Vec<_>>(),
@@ -998,31 +1017,20 @@ mod tests {
 
         assert_ok!(
             store
-                .opt_in(CHAT, UserId(ALICE), sent_at(0), MessageId(4))
+                .opt_in(CHAT, UserId(ALICE), timestamp_at(0), MessageId(4))
                 .await
         );
         assert!(assert_ok!(
             store.record_message(&from(ALICE, "Alice", 4)).await
         ));
-        let ids = rows(&store, CHAT)
-            .await
-            .iter()
-            .map(|row| row.message_id)
-            .collect::<Vec<_>>();
-        assert_eq!(ids, [2, 4]);
+        assert_eq!(row_ids(&store, CHAT).await, [2, 4]);
     }
 
-    fn sent_at(offset: i64) -> DateTime<Utc> {
-        let seconds = assert_some!(SENT_AT.checked_add(offset));
-        assert_some!(DateTime::from_timestamp(seconds, 0))
-    }
-
-    /// Alice's message `message_id`, sent `offset` seconds after `SENT_AT`,
-    /// as read from a chat export.
+    /// Alice's message `message_id`, sent `offset` seconds after `SENT_AT`, as from a chat export.
     fn imported(message_id: i32, offset: i64) -> ChatMessage {
         let msg = message(
             message_id,
-            json!({ "date": sent_at(offset).timestamp(), "text": "old" }),
+            json!({ "date": timestamp_at(offset).timestamp(), "text": "old" }),
         );
         let mut message = assert_some!(assert_ok!(ChatMessage::live(&msg)));
         message.source = MessageSource::Import;
@@ -1036,19 +1044,14 @@ mod tests {
         assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(2)).await);
         assert_ok!(
             store
-                .opt_in(CHAT, UserId(ALICE), sent_at(120), MessageId(3))
+                .opt_in(CHAT, UserId(ALICE), timestamp_at(120), MessageId(3))
                 .await
         );
 
         assert!(!assert_ok!(store.record(&imported(1, 0)).await));
         assert!(!assert_ok!(store.record(&imported(2, 60)).await));
         assert!(assert_ok!(store.record(&imported(3, 180)).await));
-        let ids = rows(&store, CHAT)
-            .await
-            .iter()
-            .map(|row| row.message_id)
-            .collect::<Vec<_>>();
-        assert_eq!(ids, [3]);
+        assert_eq!(row_ids(&store, CHAT).await, [3]);
     }
 
     #[tokio::test]
@@ -1057,18 +1060,13 @@ mod tests {
         assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(10)).await);
         assert_ok!(
             store
-                .opt_in(CHAT, UserId(ALICE), sent_at(120), MessageId(11))
+                .opt_in(CHAT, UserId(ALICE), timestamp_at(120), MessageId(11))
                 .await
         );
 
         assert!(!assert_ok!(store.record(&imported(10, 120)).await));
         assert!(assert_ok!(store.record(&imported(12, 120)).await));
-        let ids = rows(&store, CHAT)
-            .await
-            .iter()
-            .map(|row| row.message_id)
-            .collect::<Vec<_>>();
-        assert_eq!(ids, [12]);
+        assert_eq!(row_ids(&store, CHAT).await, [12]);
     }
 
     #[tokio::test]
@@ -1085,34 +1083,28 @@ mod tests {
             assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(10)).await);
             assert_ok!(
                 store
-                    .opt_in(CHAT, UserId(ALICE), sent_at(0), MessageId(11))
+                    .opt_in(CHAT, UserId(ALICE), timestamp_at(0), MessageId(11))
                     .await
             );
             assert_ok!(store.record_message(&post).await);
             assert_ok!(store.record_message(&reply).await);
         }
 
-        let rows = rows(&store, CHAT).await;
-        let replies = rows
+        let replies: Vec<_> = rows(&store, CHAT)
+            .await
             .iter()
             .map(|row| (row.message_id, row.reply_to_sender_id))
-            .collect::<Vec<_>>();
+            .collect();
         assert_eq!(replies, [(12, None), (13, Some(7))]);
     }
 
     #[tokio::test]
     async fn opting_out_drops_the_user_from_replies() {
         let store = store().await;
-        let parent = json!({
-            "message_id": 1,
-            "date": SENT_AT,
-            "chat": { "id": CHAT.0, "type": "supergroup", "title": "Group" },
-            "from": user(ALICE, "Alice"),
-            "text": "first",
-        });
-        let reply = |message_id| {
+        let parent = raw_message_in(CHAT, 1, json!({ "text": "first" }));
+        let reply = |id| {
             message(
-                message_id,
+                id,
                 json!({ "from": user(BOB, "Bob"), "text": "re", "reply_to_message": parent }),
             )
         };
@@ -1124,8 +1116,10 @@ mod tests {
         let rows = rows(&store, CHAT).await;
         assert_eq!(rows.len(), 2);
         for row in rows {
-            assert_eq!(row.reply_to_message_id, Some(1));
-            assert_eq!(row.reply_to_sender_id, None);
+            assert_eq!(
+                (row.reply_to_message_id, row.reply_to_sender_id),
+                (Some(1), None)
+            );
         }
     }
 

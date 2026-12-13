@@ -38,16 +38,14 @@ pub fn convert_chat_id(chat_type: &str, raw_id: i64) -> Result<ChatId, ImportErr
     converted.map(ChatId).ok_or_else(invalid)
 }
 
-pub fn parse_sender_id(msg: &ExportMessage, chat_id: ChatId) -> Result<Option<i64>, ImportError> {
+pub fn parse_sender_id(msg: &ExportMessage, chat_id: ChatId) -> Result<i64, ImportError> {
     let Some(raw) = &msg.from_id else {
-        return Ok(Some(chat_id.0));
+        return Ok(chat_id.0);
     };
-    parse_peer_id(raw)
-        .map(Some)
-        .ok_or_else(|| ImportError::InvalidPeerId {
-            message_id: msg.id,
-            value: raw.to_string(),
-        })
+    parse_peer_id(raw).ok_or_else(|| ImportError::InvalidPeerId {
+        message_id: msg.id,
+        value: raw.to_string(),
+    })
 }
 
 pub fn parse_peer_id(raw: &RawPeerId) -> Option<i64> {
@@ -55,25 +53,21 @@ pub fn parse_peer_id(raw: &RawPeerId) -> Option<i64> {
         RawPeerId::Numeric(id) => (*id > 0).then_some(*id),
         RawPeerId::Prefixed(value) => {
             if let Some(rest) = value.strip_prefix("user") {
-                return rest.parse::<i64>().ok().filter(|id| *id > 0);
+                return positive_id(rest);
             }
             if let Some(rest) = value.strip_prefix("channel") {
-                return rest
-                    .parse::<i64>()
-                    .ok()
-                    .filter(|id| *id > 0)
-                    .and_then(|id| SUPERGROUP_ID_OFFSET.checked_sub(id));
+                return positive_id(rest).and_then(|id| SUPERGROUP_ID_OFFSET.checked_sub(id));
             }
             if let Some(rest) = value.strip_prefix("chat") {
-                return rest
-                    .parse::<i64>()
-                    .ok()
-                    .filter(|id| *id > 0)
-                    .and_then(i64::checked_neg);
+                return positive_id(rest).and_then(i64::checked_neg);
             }
             None
         }
     }
+}
+
+fn positive_id(raw: &str) -> Option<i64> {
+    raw.parse::<i64>().ok().filter(|&id| id > 0)
 }
 
 #[cfg(test)]
