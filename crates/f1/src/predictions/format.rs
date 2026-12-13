@@ -1,4 +1,5 @@
 use crate::{
+    position_medal,
     predictions::scoring::{PickRejection, Podium, SeasonStandings, check_lock},
     schedule::{ScheduledRace, format_offset, format_start},
 };
@@ -61,15 +62,6 @@ impl fmt::Display for SeasonStandings {
     }
 }
 
-const fn position_medal(position: usize) -> &'static str {
-    match position {
-        1 => "🥇 ",
-        2 => "🥈 ",
-        3 => "🥉 ",
-        _ => "",
-    }
-}
-
 /// Format a lock timestamp in the configured UTC offset
 pub fn format_lock_time(lock_at: DateTime<Utc>, offset: FixedOffset) -> String {
     format!(
@@ -119,26 +111,17 @@ pub fn format_current_pick(
 ) -> String {
     let lock_time = format_lock_time(race.start, offset);
     let locked = check_lock(now, race.start).is_err();
-    let lock_line = if locked {
-        format!("🔒 Locked: {lock_time}")
+    let lock_label = if locked { "Locked" } else { "Locks" };
+    let pick_line = pick.map_or_else(|| "No pick set.".to_owned(), |p| format!("Your pick: {p}"));
+    let hint = if pick.is_none() && !locked {
+        "\nUse /predict VER NOR LEC to set your podium."
     } else {
-        format!("🔒 Locks: {lock_time}")
+        ""
     };
-
-    match pick {
-        Some(podium) => format!(
-            "🏁 Round {} – {}\nYour pick: {podium}\n{lock_line}",
-            race.round, race.name
-        ),
-        None if locked => format!(
-            "🏁 Round {} – {}\nNo pick set.\n{lock_line}",
-            race.round, race.name
-        ),
-        None => format!(
-            "🏁 Round {} – {}\nNo pick set.\n{lock_line}\nUse /predict VER NOR LEC to set your podium.",
-            race.round, race.name
-        ),
-    }
+    format!(
+        "🏁 Round {} – {}\n{pick_line}\n🔒 {lock_label}: {lock_time}{hint}",
+        race.round, race.name
+    )
 }
 
 /// Format confirmation after saving or replacing a podium pick
@@ -168,41 +151,61 @@ mod tests {
         assert_ok!(Podium::new(p1, p2, p3))
     }
 
+    fn record(
+        round: u32,
+        race_name: &str,
+        user_id: i64,
+        user_name: &str,
+        pick: [&str; 3],
+        result: [&str; 3],
+    ) -> ScoredRecord {
+        ScoredRecord {
+            round,
+            race_name: race_name.to_owned(),
+            user_id,
+            user_name: user_name.to_owned(),
+            pick: podium(pick[0], pick[1], pick[2]),
+            result: podium(result[0], result[1], result[2]),
+        }
+    }
+
     #[test]
     fn formats_standings_with_medals_and_last_scored_race() {
+        let aus = ["VER", "PIA", "RUS"];
+        let chn = ["NOR", "VER", "LEC"];
         let records = vec![
-            ScoredRecord {
-                round: 1,
-                race_name: "Australian Grand Prix".to_owned(),
-                user_id: 1,
-                user_name: "Al".to_owned(),
-                pick: podium("VER", "NOR", "LEC"),
-                result: podium("VER", "PIA", "RUS"),
-            },
-            ScoredRecord {
-                round: 1,
-                race_name: "Australian Grand Prix".to_owned(),
-                user_id: 2,
-                user_name: "Bob".to_owned(),
-                pick: podium("PIA", "RUS", "VER"),
-                result: podium("VER", "PIA", "RUS"),
-            },
-            ScoredRecord {
-                round: 2,
-                race_name: "Chinese Grand Prix".to_owned(),
-                user_id: 1,
-                user_name: "Alice".to_owned(),
-                pick: podium("NOR", "VER", "LEC"),
-                result: podium("NOR", "VER", "LEC"),
-            },
-            ScoredRecord {
-                round: 2,
-                race_name: "Chinese Grand Prix".to_owned(),
-                user_id: 2,
-                user_name: "Bob".to_owned(),
-                pick: podium("NOR", "LEC", "VER"),
-                result: podium("NOR", "VER", "LEC"),
-            },
+            record(
+                1,
+                "Australian Grand Prix",
+                1,
+                "Al",
+                ["VER", "NOR", "LEC"],
+                aus,
+            ),
+            record(
+                1,
+                "Australian Grand Prix",
+                2,
+                "Bob",
+                ["PIA", "RUS", "VER"],
+                aus,
+            ),
+            record(
+                2,
+                "Chinese Grand Prix",
+                1,
+                "Alice",
+                ["NOR", "VER", "LEC"],
+                chn,
+            ),
+            record(
+                2,
+                "Chinese Grand Prix",
+                2,
+                "Bob",
+                ["NOR", "LEC", "VER"],
+                chn,
+            ),
         ];
 
         let standings = build_standings(2026, &records);

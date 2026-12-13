@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use std::{
+    cmp::Ordering,
     collections::{BTreeSet, HashMap, HashSet},
     fmt,
 };
@@ -43,21 +44,6 @@ impl Podium {
         })
     }
 
-    pub fn p1(&self) -> &str {
-        let [p1, _, _] = &self.drivers;
-        p1
-    }
-
-    pub fn p2(&self) -> &str {
-        let [_, p2, _] = &self.drivers;
-        p2
-    }
-
-    pub fn p3(&self) -> &str {
-        let [_, _, p3] = &self.drivers;
-        p3
-    }
-
     pub const fn as_array(&self) -> [&str; 3] {
         let [p1, p2, p3] = &self.drivers;
         [p1.as_str(), p2.as_str(), p3.as_str()]
@@ -66,7 +52,8 @@ impl Podium {
 
 impl fmt::Display for Podium {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{} {} {}", self.p1(), self.p2(), self.p3())
+        let [p1, p2, p3] = self.as_array();
+        write!(formatter, "{p1} {p2} {p3}")
     }
 }
 
@@ -248,16 +235,15 @@ pub fn build_standings(season: u32, records: &[ScoredRecord]) -> SeasonStandings
 
     let mut standings: Vec<StandingRow> = totals.into_values().collect();
     standings.sort_by(|left, right| {
-        right
-            .points
-            .cmp(&left.points)
-            .then_with(|| right.exact_hits.cmp(&left.exact_hits))
-            .then_with(|| {
-                left.user_name
-                    .to_lowercase()
-                    .cmp(&right.user_name.to_lowercase())
-            })
-            .then_with(|| left.user_id.cmp(&right.user_id))
+        cmp_rank(
+            (left.points, left.exact_hits, &left.user_name, left.user_id),
+            (
+                right.points,
+                right.exact_hits,
+                &right.user_name,
+                right.user_id,
+            ),
+        )
     });
 
     let last_race = rounds.iter().next_back().copied().and_then(|last_round| {
@@ -277,17 +263,20 @@ pub fn build_standings(season: u32, records: &[ScoredRecord]) -> SeasonStandings
         }
         let (race_name, result) = race_meta?;
         picks.sort_by(|left, right| {
-            right
-                .score
-                .points
-                .cmp(&left.score.points)
-                .then_with(|| right.score.exact.cmp(&left.score.exact))
-                .then_with(|| {
-                    left.user_name
-                        .to_lowercase()
-                        .cmp(&right.user_name.to_lowercase())
-                })
-                .then_with(|| left.user_id.cmp(&right.user_id))
+            cmp_rank(
+                (
+                    left.score.points,
+                    left.score.exact,
+                    &left.user_name,
+                    left.user_id,
+                ),
+                (
+                    right.score.points,
+                    right.score.exact,
+                    &right.user_name,
+                    right.user_id,
+                ),
+            )
         });
         Some(LastScoredRace {
             round: last_round,
@@ -303,6 +292,15 @@ pub fn build_standings(season: u32, records: &[ScoredRecord]) -> SeasonStandings
         standings,
         last_race,
     }
+}
+
+fn cmp_rank(left: (u32, u32, &str, i64), right: (u32, u32, &str, i64)) -> Ordering {
+    right
+        .0
+        .cmp(&left.0)
+        .then_with(|| right.1.cmp(&left.1))
+        .then_with(|| left.2.to_lowercase().cmp(&right.2.to_lowercase()))
+        .then_with(|| left.3.cmp(&right.3))
 }
 
 #[cfg(test)]
@@ -323,71 +321,25 @@ mod tests {
     }
 
     #[test]
-    fn score_exact_podium_awards_nine_points() {
+    fn scores_exact_partial_mixed_and_zero_matches() {
         let actual = podium("VER", "NOR", "LEC");
-        let score = score_podium(&podium("VER", "NOR", "LEC"), &actual);
-
-        assert_eq!(
-            score,
-            PickScore {
-                points: 9,
-                exact: 3,
-                partial: 0,
-            }
-        );
-    }
-
-    #[test]
-    fn score_partial_and_mixed_matches() {
-        let actual = podium("VER", "NOR", "LEC");
-
-        assert_eq!(
-            score_podium(&podium("VER", "LEC", "NOR"), &actual),
-            PickScore {
-                points: 5,
-                exact: 1,
-                partial: 2,
-            }
-        );
-        assert_eq!(
-            score_podium(&podium("NOR", "LEC", "VER"), &actual),
-            PickScore {
-                points: 3,
-                exact: 0,
-                partial: 3,
-            }
-        );
-        assert_eq!(
-            score_podium(&podium("PIA", "VER", "RUS"), &actual),
-            PickScore {
-                points: 1,
-                exact: 0,
-                partial: 1,
-            }
-        );
-        assert_eq!(
-            score_podium(&podium("VER", "PIA", "RUS"), &actual),
-            PickScore {
-                points: 3,
-                exact: 1,
-                partial: 0,
-            }
-        );
-    }
-
-    #[test]
-    fn score_no_matches_awards_zero_points() {
-        let actual = podium("VER", "NOR", "LEC");
-        let score = score_podium(&podium("PIA", "RUS", "HAM"), &actual);
-
-        assert_eq!(
-            score,
-            PickScore {
-                points: 0,
-                exact: 0,
-                partial: 0,
-            }
-        );
+        for ([p1, p2, p3], points, exact, partial) in [
+            (["VER", "NOR", "LEC"], 9, 3, 0),
+            (["VER", "LEC", "NOR"], 5, 1, 2),
+            (["NOR", "LEC", "VER"], 3, 0, 3),
+            (["PIA", "VER", "RUS"], 1, 0, 1),
+            (["VER", "PIA", "RUS"], 3, 1, 0),
+            (["PIA", "RUS", "HAM"], 0, 0, 0),
+        ] {
+            assert_eq!(
+                score_podium(&podium(p1, p2, p3), &actual),
+                PickScore {
+                    points,
+                    exact,
+                    partial,
+                }
+            );
+        }
     }
 
     #[test]

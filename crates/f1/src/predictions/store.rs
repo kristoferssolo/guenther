@@ -52,9 +52,7 @@ impl PredictionStore {
         let chat_id = pick.chat_id.0;
         let season = i64::from(pick.season);
         let round = i64::from(pick.round);
-        let p1 = pick.podium.p1();
-        let p2 = pick.podium.p2();
-        let p3 = pick.podium.p3();
+        let [p1, p2, p3] = pick.podium.as_array();
         let submitted_at = db::timestamp(pick.submitted_at);
 
         let inserted = sqlx::query!(
@@ -236,9 +234,7 @@ impl PredictionStore {
     pub async fn save_result(&self, result: &RaceResult, fetched_at: DateTime<Utc>) -> Result<()> {
         let season = i64::from(result.season);
         let round = i64::from(result.round);
-        let p1 = result.podium.p1();
-        let p2 = result.podium.p2();
-        let p3 = result.podium.p3();
+        let [p1, p2, p3] = result.podium.as_array();
         let fetched_at = db::timestamp(fetched_at);
 
         sqlx::query!(
@@ -363,6 +359,27 @@ mod tests {
         )
     }
 
+    async fn save(
+        store: &PredictionStore,
+        chat_id: ChatId,
+        (season, round): (u32, u32),
+        (user_id, user_name): (i64, &str),
+        podium: &Podium,
+        hour: u32,
+    ) -> Result<SaveOutcome> {
+        store
+            .save_pick(&NewPrediction {
+                chat_id,
+                season,
+                round,
+                user_id,
+                user_name,
+                podium,
+                submitted_at: at(hour),
+            })
+            .await
+    }
+
     #[tokio::test]
     async fn saves_and_replaces_a_pick_for_the_same_user_and_race() {
         let store = store().await;
@@ -370,17 +387,7 @@ mod tests {
         let updated = podium("NOR", "VER", "PIA");
 
         assert_ok_eq!(
-            store
-                .save_pick(&NewPrediction {
-                    chat_id: CHAT_A,
-                    season: 2026,
-                    round: 10,
-                    user_id: 1,
-                    user_name: "Alice",
-                    podium: &first,
-                    submitted_at: at(10),
-                })
-                .await,
+            save(&store, CHAT_A, (2026, 10), (1, "Alice"), &first, 10).await,
             SaveOutcome::Created
         );
         assert_some_eq!(
@@ -389,17 +396,15 @@ mod tests {
         );
 
         assert_ok_eq!(
-            store
-                .save_pick(&NewPrediction {
-                    chat_id: CHAT_A,
-                    season: 2026,
-                    round: 10,
-                    user_id: 1,
-                    user_name: "Alice Renamed",
-                    podium: &updated,
-                    submitted_at: at(11),
-                })
-                .await,
+            save(
+                &store,
+                CHAT_A,
+                (2026, 10),
+                (1, "Alice Renamed"),
+                &updated,
+                11
+            )
+            .await,
             SaveOutcome::Replaced
         );
         assert_some_eq!(
@@ -421,32 +426,8 @@ mod tests {
             podium: podium("VER", "NOR", "LEC"),
         };
 
-        assert_ok!(
-            store
-                .save_pick(&NewPrediction {
-                    chat_id: CHAT_A,
-                    season: 2026,
-                    round: 10,
-                    user_id: 1,
-                    user_name: "Alice",
-                    podium: &alice_pick,
-                    submitted_at: at(10),
-                })
-                .await
-        );
-        assert_ok!(
-            store
-                .save_pick(&NewPrediction {
-                    chat_id: CHAT_B,
-                    season: 2026,
-                    round: 10,
-                    user_id: 2,
-                    user_name: "Bob",
-                    podium: &bob_pick,
-                    submitted_at: at(10),
-                })
-                .await
-        );
+        assert_ok!(save(&store, CHAT_A, (2026, 10), (1, "Alice"), &alice_pick, 10).await);
+        assert_ok!(save(&store, CHAT_B, (2026, 10), (2, "Bob"), &bob_pick, 10).await);
 
         assert_ok_eq!(store.unscored_races(CHAT_A).await, vec![(2026, 10)]);
         assert_ok!(store.save_result(&result, at(16)).await);
@@ -458,17 +439,20 @@ mod tests {
 
         assert_eq!(chat_a.standings.len(), 1);
         assert_eq!(
-            chat_a.standings.first().map(|row| row.user_name.as_str()),
-            Some("Alice")
+            chat_a
+                .standings
+                .first()
+                .map(|r| (r.user_name.as_str(), r.points)),
+            Some(("Alice", 9))
         );
-        assert_eq!(chat_a.standings.first().map(|row| row.points), Some(9));
-
         assert_eq!(chat_b.standings.len(), 1);
         assert_eq!(
-            chat_b.standings.first().map(|row| row.user_name.as_str()),
-            Some("Bob")
+            chat_b
+                .standings
+                .first()
+                .map(|r| (r.user_name.as_str(), r.points)),
+            Some(("Bob", 0))
         );
-        assert_eq!(chat_b.standings.first().map(|row| row.points), Some(0));
     }
 
     #[tokio::test]
@@ -476,19 +460,7 @@ mod tests {
         let store = store().await;
         let pick = podium("VER", "NOR", "LEC");
         for (season, round, hour) in [(2026, 24, 10), (2027, 1, 11)] {
-            assert_ok!(
-                store
-                    .save_pick(&NewPrediction {
-                        chat_id: CHAT_A,
-                        season,
-                        round,
-                        user_id: 1,
-                        user_name: "Alice",
-                        podium: &pick,
-                        submitted_at: at(hour),
-                    })
-                    .await
-            );
+            assert_ok!(save(&store, CHAT_A, (season, round), (1, "Alice"), &pick, hour).await);
         }
 
         assert_ok_eq!(store.latest_season(CHAT_A).await, Some(2027));
@@ -512,17 +484,7 @@ mod tests {
             .map(|id| {
                 let (store, pick) = (store.clone(), pick.clone());
                 tokio::spawn(async move {
-                    store
-                        .save_pick(&NewPrediction {
-                            chat_id: ChatId(-id),
-                            season: 2026,
-                            round: 10,
-                            user_id: id,
-                            user_name: "Player",
-                            podium: &pick,
-                            submitted_at: at(10),
-                        })
-                        .await
+                    save(&store, ChatId(-id), (2026, 10), (id, "Player"), &pick, 10).await
                 })
             })
             .collect();
