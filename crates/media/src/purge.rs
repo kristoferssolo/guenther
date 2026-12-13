@@ -3,8 +3,7 @@ use crate::{
     link::LinkExtractor,
 };
 use guenther_core::{config::Platform, telemetry::ErrorChain};
-use std::fmt::{self, Display, Formatter};
-use strum::VariantArray;
+use strum::{Display, VariantArray};
 use thiserror::Error;
 use tracing::{error, info};
 
@@ -24,10 +23,13 @@ pub enum PurgeError {
 }
 
 /// Which `media_cache` rows a `/purge` command deletes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Display)]
 pub enum PurgeTarget {
+    #[strum(to_string = "all platforms")]
     All,
+    #[strum(to_string = "{0}")]
     Platform(Platform),
+    #[strum(to_string = "`{0}`")]
     CacheKey(String),
 }
 
@@ -78,16 +80,6 @@ impl PurgeTarget {
     }
 }
 
-impl Display for PurgeTarget {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::All => f.write_str("all platforms"),
-            Self::Platform(platform) => write!(f, "{platform}"),
-            Self::CacheKey(cache_key) => write!(f, "`{cache_key}`"),
-        }
-    }
-}
-
 /// Run `/purge <input>` against `cache` and return the reply text.
 ///
 /// # Errors
@@ -120,25 +112,17 @@ fn platform_names() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cache::CachedMedia;
+    use crate::{
+        cache::CachedMedia,
+        test_support::{cache, links, media},
+    };
     use claims::{assert_none, assert_ok, assert_ok_eq, assert_some};
-    use guenther_core::{config::PlatformConfig, db, utils::MediaKind};
+    use guenther_core::utils::MediaKind;
     use rstest::rstest;
     use std::assert_matches;
 
-    fn links() -> LinkExtractor {
-        assert_ok!(LinkExtractor::new(&PlatformConfig::default()))
-    }
-
-    async fn cache() -> MediaCache {
-        MediaCache::new(assert_ok!(db::connect("sqlite::memory:").await))
-    }
-
     fn video(file_id: &str) -> CachedMedia {
-        CachedMedia {
-            kind: MediaKind::Video,
-            file_id: file_id.to_owned(),
-        }
+        media(file_id, MediaKind::Video)
     }
 
     #[rstest]

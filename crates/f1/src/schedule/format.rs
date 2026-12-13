@@ -26,20 +26,15 @@ pub(super) fn format_duration(duration: TimeDelta) -> String {
         return "under a minute".to_string();
     }
 
-    let days = duration.num_days();
-    let hours = duration.num_hours() % 24;
-    let minutes = duration.num_minutes() % 60;
-
-    let mut parts = Vec::new();
-    if days > 0 {
-        parts.push(format!("{days}d"));
-    }
-    if hours > 0 {
-        parts.push(format!("{hours}h"));
-    }
-    if minutes > 0 {
-        parts.push(format!("{minutes}m"));
-    }
+    let parts: Vec<String> = [
+        (duration.num_days(), 'd'),
+        (duration.num_hours() % 24, 'h'),
+        (duration.num_minutes() % 60, 'm'),
+    ]
+    .into_iter()
+    .filter(|&(value, _)| value > 0)
+    .map(|(value, unit)| format!("{value}{unit}"))
+    .collect();
 
     parts.join(" ")
 }
@@ -80,30 +75,15 @@ mod tests {
     }
 
     #[test]
-    fn format_duration_multi_day() {
-        let duration = assert_some!(TimeDelta::try_seconds(2 * 86_400 + 4 * 3_600 + 30 * 60));
-
-        assert_eq!(format_duration(duration), "2d 4h 30m");
-    }
-
-    #[test]
-    fn format_duration_hours_only() {
-        let duration = assert_some!(TimeDelta::try_seconds(4 * 3_600 + 30 * 60));
-
-        assert_eq!(format_duration(duration), "4h 30m");
-    }
-
-    #[test]
-    fn format_duration_minutes_only() {
-        let duration = assert_some!(TimeDelta::try_minutes(45));
-
-        assert_eq!(format_duration(duration), "45m");
-    }
-
-    #[test]
-    fn format_duration_under_a_minute() {
-        let duration = assert_some!(TimeDelta::try_seconds(45));
-
-        assert_eq!(format_duration(duration), "under a minute");
+    fn format_duration_renders_days_hours_minutes_and_sub_minute() {
+        for (seconds, expected) in [
+            (2 * 86_400 + 4 * 3_600 + 30 * 60, "2d 4h 30m"),
+            (4 * 3_600 + 30 * 60, "4h 30m"),
+            (45 * 60, "45m"),
+            (45, "under a minute"),
+        ] {
+            let duration = assert_some!(TimeDelta::try_seconds(seconds));
+            assert_eq!(format_duration(duration), expected);
+        }
     }
 }

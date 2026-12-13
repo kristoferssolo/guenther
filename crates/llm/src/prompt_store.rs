@@ -182,28 +182,11 @@ impl PromptStore {
     ///
     /// Returns an error when the query fails or `name` has no version.
     pub async fn active(&self, name: PromptName) -> Result<PromptVersion> {
-        let name_text = name.as_str();
-        sqlx::query_as!(
-            PromptVersion,
-            r#"
-            SELECT
-                id,
-                text,
-                created_at
-            FROM
-                prompt_versions
-            WHERE
-                name = ?1
-            ORDER BY
-                id DESC
-            LIMIT
-                1
-            "#,
-            name_text,
-        )
-        .fetch_optional(&self.pool)
-        .await?
-        .ok_or(PromptError::Missing(name))
+        self.history(name, 1)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or(PromptError::Missing(name))
     }
 
     /// Version `id` of `name`.
@@ -465,6 +448,10 @@ mod tests {
         assert_some!(Utc.with_ymd_and_hms(2026, 11, 17, hour, 0, 0).single())
     }
 
+    async fn save(store: &PromptStore, name: PromptName, text: &str, hour: u32) -> i64 {
+        assert_ok!(store.save(name, text, at(hour)).await)
+    }
+
     #[rstest]
     #[case::overview("", PromptCommand::Overview)]
     #[case::show_active("persona", PromptCommand::Show(PromptName::Persona, None))]
@@ -505,7 +492,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_migration_seeds_every_prompt() {
+    async fn the_migrations_seed_prompts_and_allow_an_emoji_in_rules() {
         let prompts = assert_ok!(store().await.active_set().await);
         assert!(
             prompts.persona.starts_with("Guenther is"),
@@ -517,12 +504,6 @@ mod tests {
             "{}",
             prompts.caption_rules
         );
-    }
-
-    #[tokio::test]
-    async fn the_migrations_allow_an_emoji_in_the_seeded_rules() {
-        let prompts = assert_ok!(store().await.active_set().await);
-
         for rules in [&prompts.caption_rules, &prompts.reply_rules] {
             assert!(!rules.contains("emojis"), "{rules}");
             assert!(rules.contains("An emoji is fine"), "{rules}");
@@ -582,16 +563,8 @@ mod tests {
     #[tokio::test]
     async fn revert_saves_a_copy_of_the_old_version() {
         let store = store().await;
-        let calm = assert_ok!(
-            store
-                .save(PromptName::Persona, "Calm Guenther", at(10))
-                .await
-        );
-        assert_ok!(
-            store
-                .save(PromptName::Persona, "Angry Guenther", at(11))
-                .await
-        );
+        let calm = save(&store, PromptName::Persona, "Calm Guenther", 10).await;
+        save(&store, PromptName::Persona, "Angry Guenther", 11).await;
 
         let reply = answer_prompt(&format!("persona revert {calm}"), &store, at(12)).await;
 
@@ -608,11 +581,7 @@ mod tests {
     #[tokio::test]
     async fn versions_of_another_prompt_are_not_found() {
         let store = store().await;
-        let rules = assert_ok!(
-            store
-                .save(PromptName::ReplyRules, "- Be calm.", at(10))
-                .await
-        );
+        let rules = save(&store, PromptName::ReplyRules, "- Be calm.", 10).await;
 
         assert_eq!(
             answer_prompt(&format!("persona revert {rules}"), &store, at(11)).await,
@@ -627,11 +596,7 @@ mod tests {
     #[tokio::test]
     async fn show_escapes_the_text_for_telegram_html() {
         let store = store().await;
-        assert_ok!(
-            store
-                .save(PromptName::Persona, "He hates <b> & </b>", at(10))
-                .await
-        );
+        save(&store, PromptName::Persona, "He hates <b> & </b>", 10).await;
 
         assert_eq!(
             answer_prompt("persona", &store, at(11)).await,
@@ -642,21 +607,15 @@ mod tests {
     #[tokio::test]
     async fn history_lists_newest_first_and_marks_the_active_version() {
         let store = store().await;
-        assert_ok!(
-            store
-                .save(PromptName::Persona, "Calm Guenther\nSecond line", at(10))
-                .await
-        );
-        assert_ok!(
-            store
-                .save(PromptName::ReplyRules, "- Be calm.", at(10))
-                .await
-        );
-        assert_ok!(
-            store
-                .save(PromptName::Persona, "Angry Guenther", at(11))
-                .await
-        );
+        save(
+            &store,
+            PromptName::Persona,
+            "Calm Guenther\nSecond line",
+            10,
+        )
+        .await;
+        save(&store, PromptName::ReplyRules, "- Be calm.", 10).await;
+        save(&store, PromptName::Persona, "Angry Guenther", 11).await;
 
         let history = answer_prompt("persona history", &store, at(12)).await;
 
@@ -673,11 +632,7 @@ mod tests {
     #[tokio::test]
     async fn overview_lists_the_active_version_of_every_prompt() {
         let store = store().await;
-        assert_ok!(
-            store
-                .save(PromptName::ReplyRules, "- Be calm.", at(10))
-                .await
-        );
+        save(&store, PromptName::ReplyRules, "- Be calm.", 10).await;
 
         let overview = answer_prompt("", &store, at(11)).await;
 

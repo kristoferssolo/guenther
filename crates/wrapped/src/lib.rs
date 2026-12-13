@@ -195,3 +195,42 @@ impl Wrapped {
         self.time_zone.iana_name().unwrap_or("UTC")
     }
 }
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use crate::stats::MessageRow;
+    use chrono::{DateTime, Utc};
+    use claims::assert_ok;
+    use guenther_chat_messages::ChatMessageKind;
+    use guenther_f1::ScheduledRace;
+
+    pub fn utc(rfc3339: &str) -> DateTime<Utc> {
+        assert_ok!(DateTime::parse_from_rfc3339(rfc3339)).with_timezone(&Utc)
+    }
+
+    pub fn race(round: u32, name: impl Into<String>, start: &str) -> ScheduledRace {
+        ScheduledRace {
+            season: 2026,
+            round,
+            name: name.into(),
+            start: utc(start),
+        }
+    }
+
+    pub fn message_row(sender_id: i64, sender_name: &str, at: &str, text: &str) -> MessageRow {
+        MessageRow {
+            sender_id,
+            sender_name: sender_name.to_owned(),
+            created_at: utc(at),
+            kind: ChatMessageKind::Text,
+            text: Some(text.to_owned()),
+            reply_to_sender_id: None,
+            duration_secs: None,
+            file_unique_id: None,
+            file_id: None,
+            file_hash: None,
+            sticker_emoji: None,
+            sticker_set_name: None,
+        }
+    }
+}

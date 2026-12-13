@@ -2,13 +2,11 @@ mod media;
 mod peer;
 mod schema;
 
-pub use crate::import::peer::convert_chat_id;
-
 use crate::{
     ChatMessage, ChatMessageKind, ChatMessages, ChatMessagesError, MessageSource, StoredMedia,
     import::{
         media::{ExportMedia, MediaCounts},
-        peer::{parse_peer_id, parse_sender_id},
+        peer::{convert_chat_id, parse_peer_id, parse_sender_id},
         schema::{ChatExport, ExportMessage, ExportText, UnixTimestamp},
     },
 };
@@ -76,19 +74,28 @@ pub struct ImportSummary {
 
 impl Display for ImportSummary {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        writeln!(f, "Imported chat {}:", self.chat_id)?;
-        writeln!(f, "  inserted: {}", self.inserted)?;
-        writeln!(f, "  skipped (duplicate): {}", self.skipped_duplicates)?;
-        writeln!(f, "  skipped (opted out): {}", self.skipped_opted_out)?;
-        writeln!(f, "  skipped (service): {}", self.skipped_service)?;
-        writeln!(f, "  unknown shapes: {}", self.unknown_shapes)?;
-        writeln!(f, "  existing rows marked as bot: {}", self.marked_bots)?;
-        writeln!(f, "  sticker and GIF files read: {}", self.media_files)?;
-        writeln!(f, "  sticker and GIF files missing: {}", self.missing_media)?;
         write!(
             f,
-            "  existing rows given a file hash: {}",
-            self.file_hashes_added
+            "Imported chat {}:\n\
+               inserted: {}\n\
+               skipped (duplicate): {}\n\
+               skipped (opted out): {}\n\
+               skipped (service): {}\n\
+               unknown shapes: {}\n\
+               existing rows marked as bot: {}\n\
+               sticker and GIF files read: {}\n\
+               sticker and GIF files missing: {}\n\
+               existing rows given a file hash: {}",
+            self.chat_id,
+            self.inserted,
+            self.skipped_duplicates,
+            self.skipped_opted_out,
+            self.skipped_service,
+            self.unknown_shapes,
+            self.marked_bots,
+            self.media_files,
+            self.missing_media,
+            self.file_hashes_added,
         )
     }
 }
@@ -220,10 +227,8 @@ fn convert_export(export: ChatExport) -> Result<ParsedExport, ImportError> {
             }
             continue;
         }
-        if msg.kind == "message"
-            && let Some(sender_id) = parse_sender_id(msg, chat_id)?
-        {
-            senders_by_message.insert(MessageId(msg.id), sender_id);
+        if msg.kind == "message" {
+            senders_by_message.insert(MessageId(msg.id), parse_sender_id(msg, chat_id)?);
         }
     }
 
@@ -285,19 +290,21 @@ fn convert_message(
         }
     }
 
-    let created_at = parse_required_timestamp(msg.id, msg.date_unixtime)?;
+    let ts = msg
+        .date_unixtime
+        .ok_or(ImportError::MissingTimestamp { message_id: msg.id })?;
+    let created_at = parse_timestamp(msg.id, ts)?;
     let edited_at = msg
         .edited_unixtime
         .map(|ts| parse_timestamp(msg.id, ts))
         .transpose()?;
 
     let sender_id = if unknown_type {
-        parse_sender_id(&msg, chat_id)
-            .ok()
-            .flatten()
-            .unwrap_or(chat_id.0)
+        parse_sender_id(&msg, chat_id).unwrap_or(chat_id.0)
+    } else if let Some(&id) = senders_by_message.get(&message_id) {
+        id
     } else {
-        parse_sender_id(&msg, chat_id)?.unwrap_or(chat_id.0)
+        parse_sender_id(&msg, chat_id)?
     };
     let sender_name = match msg.from.as_deref().filter(|name| !name.is_empty()) {
         Some(name) => name.to_owned(),
@@ -430,14 +437,6 @@ fn resolve_reply(
     }
     let parent_sender = senders_by_message.get(&parent_id).copied();
     (Some(parent_id), parent_sender)
-}
-
-fn parse_required_timestamp(
-    message_id: i32,
-    timestamp: Option<UnixTimestamp>,
-) -> Result<DateTime<Utc>, ImportError> {
-    let ts = timestamp.ok_or(ImportError::MissingTimestamp { message_id })?;
-    parse_timestamp(message_id, ts)
 }
 
 fn parse_timestamp(

@@ -26,6 +26,14 @@ use std::borrow::Cow;
 use tracing::{error, info, warn};
 use url::form_urlencoded;
 
+/// Mark `response` uncacheable (`Cache-Control: no-store`).
+pub fn no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
 /// Answer `GET /api/wrapped[?season=YYYY]` for the user signed into the
 /// `Authorization: tma <initData>` header.
 pub async fn wrapped(
@@ -33,13 +41,11 @@ pub async fn wrapped(
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
-    let mut response = respond(&app, &headers, query.as_deref(), Utc::now())
-        .await
-        .unwrap_or_else(IntoResponse::into_response);
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    no_store(
+        respond(&app, &headers, query.as_deref(), Utc::now())
+            .await
+            .unwrap_or_else(IntoResponse::into_response),
+    )
 }
 
 async fn respond(
@@ -71,22 +77,20 @@ pub async fn media(
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
-    let mut response = media_response(&app, &id, &headers, query.as_deref(), Utc::now())
-        .await
-        .map_or_else(IntoResponse::into_response, |media| {
-            (
-                [
-                    (CONTENT_TYPE, media.media_type.mime_type()),
-                    (X_CONTENT_TYPE_OPTIONS, "nosniff"),
-                ],
-                media.bytes,
-            )
-                .into_response()
-        });
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    no_store(
+        media_response(&app, &id, &headers, query.as_deref(), Utc::now())
+            .await
+            .map_or_else(IntoResponse::into_response, |media| {
+                (
+                    [
+                        (CONTENT_TYPE, media.media_type.mime_type()),
+                        (X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                    ],
+                    media.bytes,
+                )
+                    .into_response()
+            }),
+    )
 }
 
 async fn media_response(
@@ -114,11 +118,7 @@ async fn media_response(
 
 /// `user_id`'s top sticker or GIF whose [`TopFile::id`] is `id`
 fn top_file<'a>(report: &'a WrappedReport, user_id: i64, id: &str) -> Option<&'a TopFile> {
-    let person = report
-        .people
-        .iter()
-        .find(|person| person.user_id == user_id)?;
-    let Seat::Race(stats) = &person.seat else {
+    let Seat::Race(stats) = &report.person(user_id)?.seat else {
         return None;
     };
     [&stats.top_sticker, &stats.top_gif]
@@ -172,7 +172,7 @@ fn season_year(app: &MiniApp, query: Option<&str>, now: DateTime<Utc>) -> Result
 }
 
 /// The value of the first `name` parameter in `query`
-fn query_value<'a>(query: Option<&'a str>, name: &str) -> Option<Cow<'a, str>> {
+pub fn query_value<'a>(query: Option<&'a str>, name: &str) -> Option<Cow<'a, str>> {
     form_urlencoded::parse(query?.as_bytes())
         .find_map(|(key, value)| (key == name).then_some(value))
 }
@@ -215,32 +215,6 @@ pub enum ApiError {
     Internal,
 }
 
-impl ApiError {
-    const fn status(self) -> StatusCode {
-        match self {
-            Self::BadRequest | Self::BadSeason => StatusCode::BAD_REQUEST,
-            Self::Unauthorized => StatusCode::UNAUTHORIZED,
-            Self::NotAMember => StatusCode::FORBIDDEN,
-            Self::NoSeason | Self::NoMedia => StatusCode::NOT_FOUND,
-            Self::MediaUnavailable => StatusCode::BAD_GATEWAY,
-            Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
-        }
-    }
-
-    const fn code(self) -> &'static str {
-        match self {
-            Self::BadRequest => "bad_request",
-            Self::BadSeason => "bad_season",
-            Self::Unauthorized => "unauthorized",
-            Self::NotAMember => "not_a_member",
-            Self::NoSeason => "no_season",
-            Self::NoMedia => "no_media",
-            Self::MediaUnavailable => "media_unavailable",
-            Self::Internal => "internal",
-        }
-    }
-}
-
 #[derive(Serialize)]
 struct ErrorBody {
     error: &'static str,
@@ -248,7 +222,17 @@ struct ErrorBody {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.status(), Json(ErrorBody { error: self.code() })).into_response()
+        let (status, error) = match self {
+            Self::BadRequest => (StatusCode::BAD_REQUEST, "bad_request"),
+            Self::BadSeason => (StatusCode::BAD_REQUEST, "bad_season"),
+            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
+            Self::NotAMember => (StatusCode::FORBIDDEN, "not_a_member"),
+            Self::NoSeason => (StatusCode::NOT_FOUND, "no_season"),
+            Self::NoMedia => (StatusCode::NOT_FOUND, "no_media"),
+            Self::MediaUnavailable => (StatusCode::BAD_GATEWAY, "media_unavailable"),
+            Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+        };
+        (status, Json(ErrorBody { error })).into_response()
     }
 }
 
@@ -275,10 +259,7 @@ struct WrappedResponse<'a> {
 impl<'a> WrappedResponse<'a> {
     /// `None` when `user_id` is not among the report's people.
     fn new(report: &'a WrappedReport, user_id: i64) -> Option<Self> {
-        let me = report
-            .people
-            .iter()
-            .find(|person| person.user_id == user_id)?;
+        let me = report.person(user_id)?;
         Some(Self {
             season: report.season,
             time_zone: &report.time_zone,
@@ -327,10 +308,7 @@ impl<'a> From<&'a PersonReport> for MemberSummary<'a> {
 mod tests {
     use super::*;
     use claims::{assert_none, assert_ok, assert_some};
-    use guenther_wrapped::{
-        Attendance, Championship, DriverStats, KindCounts, LinkEconomy, PartsSupplier, Teammate,
-        TopFile,
-    };
+    use guenther_wrapped::{Attendance, DriverStats, LinkEconomy, PartsSupplier, TopFile};
     use serde_json::{Value, json};
 
     fn person(user_id: i64, name: &str, seat: Seat) -> PersonReport {
@@ -342,48 +320,30 @@ mod tests {
                 weekends: 3,
                 rounds: 3,
             },
-            driver: None,
-            team: None,
-            livery: None,
             seat,
+            ..PersonReport::default()
         }
     }
 
     fn report() -> WrappedReport {
         let stats = DriverStats {
-            kinds: KindCounts::default(),
-            voice_seconds: 0,
-            grand_prix: None,
-            teammate: Teammate {
-                replies_to: None,
-                replied_by: None,
-            },
             top_sticker: Some(TopFile {
                 id: "laugh".to_owned(),
                 file_id: Some("laugh-id".to_owned()),
-                stored: false,
                 sticker_emoji: Some("😂".to_owned()),
-                sticker_set_name: None,
                 uses: 9,
+                ..TopFile::default()
             }),
-            top_gif: None,
             parts_supplier: PartsSupplier {
                 links: 4,
-                platforms: Vec::new(),
-                reposts: 0,
+                ..PartsSupplier::default()
             },
-            predictions: None,
-            most_reacted: None,
+            ..DriverStats::default()
         };
         WrappedReport {
             chat_id: -100,
             season: 2026,
             time_zone: "UTC".to_owned(),
-            start: DateTime::UNIX_EPOCH,
-            end: DateTime::UNIX_EPOCH,
-            generated_at: DateTime::UNIX_EPOCH,
-            rounds: Vec::new(),
-            completed_rounds: 0,
             people: vec![
                 PersonReport {
                     livery: Some(Livery {
@@ -396,21 +356,13 @@ mod tests {
             ],
             group: GroupReport {
                 messages: 240,
-                championship: Championship {
-                    rounds: Vec::new(),
-                    standings: Vec::new(),
-                    results: Vec::new(),
-                },
-                busiest_round: None,
-                quietest_round: None,
-                loudest_minute: None,
                 links: LinkEconomy {
                     links: 4,
-                    platforms: Vec::new(),
-                    reposts: 0,
-                    most_reshared: None,
+                    ..LinkEconomy::default()
                 },
+                ..GroupReport::default()
             },
+            ..WrappedReport::default()
         }
     }
 

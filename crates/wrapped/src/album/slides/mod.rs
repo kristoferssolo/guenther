@@ -6,13 +6,15 @@ mod championship;
 use crate::{
     album::{
         PitWall,
-        canvas::{BODY, Position, Slide, thousands},
+        canvas::{BODY, Slide, thousands},
         theme::{Theme, livery},
     },
     report::{
-        ChampionshipEntry, DriverStats, PersonReport, ReplyPartner, RoundSummary, WrappedReport,
+        ChampionshipEntry, DriverStats, PersonReport, ReplyPartner, RoundSummary, TopFile,
+        WrappedReport,
     },
 };
+use image::RgbaImage;
 use std::{
     cmp::Reverse,
     sync::{Mutex, PoisonError},
@@ -54,10 +56,7 @@ impl<'a> Context<'a> {
         Slide::new(
             theme,
             self.report.season,
-            Position {
-                index,
-                count: self.count,
-            },
+            (index, self.count),
             (&self.person.name, &rounds),
         )
     }
@@ -65,9 +64,7 @@ impl<'a> Context<'a> {
     fn member_livery(&self, user_id: i64) -> [u8; 4] {
         livery(
             self.report
-                .people
-                .iter()
-                .find(|person| person.user_id == user_id)
+                .person(user_id)
                 .and_then(|person| person.livery.as_ref()),
         )
     }
@@ -334,36 +331,56 @@ fn teammate(context: &Context, stats: &DriverStats, pit_wall: &PitWall) -> Slide
     }
     // Without a favourite, such as when no sticker reached the minimum uses,
     // the count still shows.
-    if let Some(sticker) = &stats.top_sticker {
-        let figure = format!("x{} STICKER", thousands(sticker.uses));
-        let set = sticker
+    draw_pit_item(
+        &mut slide,
+        stats.top_sticker.as_ref(),
+        pit_wall.sticker.as_ref(),
+        kinds.stickers,
+        "STICKER",
+        true,
+    );
+    draw_pit_item(
+        &mut slide,
+        stats.top_gif.as_ref(),
+        pit_wall.gif.as_ref(),
+        kinds.gifs,
+        "GIF",
+        false,
+    );
+    slide
+}
+
+fn draw_pit_item(
+    slide: &mut Slide,
+    top: Option<&TopFile>,
+    still: Option<&RgbaImage>,
+    total: u32,
+    noun: &str,
+    gap_after: bool,
+) {
+    let theme = slide.theme;
+    if let Some(file) = top {
+        let figure = format!("x{} {noun}", thousands(file.uses));
+        let set = file
             .sticker_set_name
             .as_ref()
             .map(|set| format!("From {set}"));
-        if let Some(still) = &pit_wall.sticker {
+        if let Some(still) = still {
             slide.still(still, &figure, set.as_deref());
-        } else {
-            slide.hero(&figure, 2, ink);
-            if let Some(set) = &set {
-                slide.paragraph(set, BODY, theme.dim);
-            }
-            slide.gap(16);
+            return;
         }
-    } else if kinds.stickers > 0 {
-        slide.hero(&sent(kinds.stickers, "STICKER"), 2, ink);
+        slide.hero(&figure, 2, theme.ink);
+        if let Some(set) = &set {
+            slide.paragraph(set, BODY, theme.dim);
+        }
+    } else if total > 0 {
+        slide.hero(&sent(total, noun), 2, theme.ink);
+    } else {
+        return;
+    }
+    if gap_after {
         slide.gap(16);
     }
-    if let Some(gif) = &stats.top_gif {
-        let figure = format!("x{} GIF", thousands(gif.uses));
-        if let Some(still) = &pit_wall.gif {
-            slide.still(still, &figure, None);
-        } else {
-            slide.hero(&figure, 2, ink);
-        }
-    } else if kinds.gifs > 0 {
-        slide.hero(&sent(kinds.gifs, "GIF"), 2, ink);
-    }
-    slide
 }
 
 /// `count` of `noun`, such as "312 STICKERS"

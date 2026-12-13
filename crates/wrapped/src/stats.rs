@@ -247,26 +247,29 @@ impl<'a> Tally<'a> {
         let people = self.ranked_people();
         let eligible = self.eligible(&people, &completed);
         let replied_by = self.replied_by();
-        let link_tallies = self.link_tallies();
+        let (person_links, link_economy) = self.link_tallies();
         let mut reports: Vec<PersonReport> = people
             .iter()
             .map(|&(user_id, person)| {
                 let seat = if eligible.contains(&user_id) {
-                    let stats = DriverStats {
+                    Seat::Race(Box::new(DriverStats {
+                        kinds: person.kinds,
+                        voice_seconds: person.voice_seconds,
+                        grand_prix: self.grand_prix(person),
                         teammate: Teammate {
                             replies_to: self.top_partner(&person.replies_to),
                             replied_by: replied_by
                                 .get(&user_id)
                                 .and_then(|partners| self.top_partner(partners)),
                         },
-                        parts_supplier: link_tallies
-                            .people
+                        top_sticker: self.top_file(&person.stickers),
+                        top_gif: self.top_file(&person.gifs),
+                        parts_supplier: person_links
                             .get(&user_id)
-                            .map_or_else(PartsSupplier::empty, LinkTally::parts_supplier),
+                            .map_or_else(PartsSupplier::default, LinkTally::parts_supplier),
                         predictions: prediction_result(user_id, predictions),
-                        ..self.driver_stats(person)
-                    };
-                    Seat::Race(Box::new(stats))
+                        most_reacted: None,
+                    }))
                 } else {
                     Seat::Reserve
                 };
@@ -295,7 +298,7 @@ impl<'a> Tally<'a> {
             busiest_round,
             quietest_round,
             loudest_minute: self.loudest_minute(),
-            links: link_tallies.economy,
+            links: link_economy,
         };
         livery::assign(
             &mut reports,
@@ -344,24 +347,6 @@ impl<'a> Tally<'a> {
             })
             .map(|(user_id, _)| *user_id)
             .collect()
-    }
-
-    /// The stats that depend on this person's messages alone.
-    fn driver_stats(&self, person: &PersonTally) -> DriverStats {
-        DriverStats {
-            kinds: person.kinds,
-            voice_seconds: person.voice_seconds,
-            grand_prix: self.grand_prix(person),
-            teammate: Teammate {
-                replies_to: None,
-                replied_by: None,
-            },
-            top_sticker: self.top_file(&person.stickers),
-            top_gif: self.top_file(&person.gifs),
-            parts_supplier: PartsSupplier::empty(),
-            predictions: None,
-            most_reacted: None,
-        }
     }
 
     fn top_driver(&self, person: &PersonTally) -> Option<Mention> {
@@ -619,7 +604,7 @@ impl<'a> Tally<'a> {
         })
     }
 
-    fn link_tallies(&self) -> LinkTallies {
+    fn link_tallies(&self) -> (HashMap<i64, LinkTally>, LinkEconomy) {
         let mut links: Vec<&LinkRow> = self.links.iter().collect();
         links.sort_by_key(|link| link.created_at);
         let mut seen = HashSet::new();
@@ -646,22 +631,16 @@ impl<'a> Tally<'a> {
                 shares: *shares,
             });
         let supplier = group.parts_supplier();
-        LinkTallies {
+        (
             people,
-            economy: LinkEconomy {
+            LinkEconomy {
                 links: supplier.links,
                 platforms: supplier.platforms,
                 reposts: supplier.reposts,
                 most_reshared,
             },
-        }
+        )
     }
-}
-
-#[derive(Debug)]
-struct LinkTallies {
-    people: HashMap<i64, LinkTally>,
-    economy: LinkEconomy,
 }
 
 #[derive(Debug, Default)]
@@ -704,16 +683,6 @@ impl LinkTally {
             links: self.links,
             platforms,
             reposts: self.reposts,
-        }
-    }
-}
-
-impl PartsSupplier {
-    const fn empty() -> Self {
-        Self {
-            links: 0,
-            platforms: Vec::new(),
-            reposts: 0,
         }
     }
 }
@@ -824,8 +793,8 @@ pub fn countback(left: &[u32], right: &[u32]) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{message_row, race, utc};
     use claims::{assert_ok, assert_some};
-    use guenther_f1::ScheduledRace;
     use jiff::tz::TimeZone;
 
     const ALICE: i64 = 1;
@@ -834,27 +803,14 @@ mod tests {
     /// A bot or opted-out user, whose messages the store leaves out.
     const GHOST: i64 = 99;
 
-    fn utc(rfc3339: &str) -> DateTime<Utc> {
-        assert_ok!(DateTime::parse_from_rfc3339(rfc3339)).with_timezone(&Utc)
-    }
-
     /// Weekends 6-9, 13-16, and 20-23 March 2026 in UTC. The report is made
     /// during the third, so only the first two are complete.
     fn season() -> Season {
         let races = [
-            ("Australian Grand Prix", "2026-03-08T05:00:00Z"),
-            ("Chinese Grand Prix", "2026-03-15T07:00:00Z"),
-            ("Japanese Grand Prix", "2026-03-22T05:00:00Z"),
-        ]
-        .into_iter()
-        .zip(1..)
-        .map(|((name, start), round)| ScheduledRace {
-            season: 2026,
-            round,
-            name: name.to_owned(),
-            start: utc(start),
-        })
-        .collect::<Vec<_>>();
+            race(1, "Australian Grand Prix", "2026-03-08T05:00:00Z"),
+            race(2, "Chinese Grand Prix", "2026-03-15T07:00:00Z"),
+            race(3, "Japanese Grand Prix", "2026-03-22T05:00:00Z"),
+        ];
         assert_ok!(Season::new(
             2026,
             &races,
@@ -874,31 +830,17 @@ mod tests {
         assert_ok!(Aliases::builtin())
     }
 
-    fn name(sender_id: i64) -> String {
+    fn name(sender_id: i64) -> &'static str {
         match sender_id {
             ALICE => "Alice",
             BOB => "Bob",
             CARL => "Carl",
             _ => "Ghost",
         }
-        .to_owned()
     }
 
     fn text(sender_id: i64, at: &str, text: &str) -> MessageRow {
-        MessageRow {
-            sender_id,
-            sender_name: name(sender_id),
-            created_at: utc(at),
-            kind: ChatMessageKind::Text,
-            text: Some(text.to_owned()),
-            reply_to_sender_id: None,
-            duration_secs: None,
-            file_unique_id: None,
-            file_id: None,
-            file_hash: None,
-            sticker_emoji: None,
-            sticker_set_name: None,
-        }
+        message_row(sender_id, name(sender_id), at, text)
     }
 
     fn kind(sender_id: i64, at: &str, kind: ChatMessageKind) -> MessageRow {
@@ -965,12 +907,7 @@ mod tests {
     }
 
     fn person(report: &WrappedReport, user_id: i64) -> &PersonReport {
-        assert_some!(
-            report
-                .people
-                .iter()
-                .find(|person| person.user_id == user_id)
-        )
+        assert_some!(report.person(user_id))
     }
 
     fn stats(report: &WrappedReport, user_id: i64) -> &DriverStats {
@@ -1451,7 +1388,7 @@ mod tests {
     fn predictions_give_the_standings_position() {
         let row = |user_id, points| StandingRow {
             user_id,
-            user_name: name(user_id),
+            user_name: name(user_id).to_owned(),
             points,
             exact_hits: 1,
             scored_races: 2,

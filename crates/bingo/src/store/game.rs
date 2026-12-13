@@ -2,9 +2,7 @@ use crate::{
     error::{BingoError, Result},
     model::{Game, GameState, MAX_GAME_DESCRIPTION_CHARS},
     store::{
-        BingoStore,
-        id::db_user_id,
-        validation::{ensure_editable, map_unique, validate_nonempty, validate_slug},
+        BingoStore, db_user_id, ensure_editable, map_unique, validate_nonempty, validate_slug,
     },
 };
 use sqlx::SqliteExecutor;
@@ -194,7 +192,7 @@ impl BingoStore {
 
     pub(crate) async fn set_default_game(&self, chat_id: ChatId, slug: &str) -> Result<Game> {
         let mut transaction = self.pool.begin().await?;
-        let game = fetch_game(&mut *transaction, chat_id, Some(slug)).await?;
+        let mut game = fetch_game(&mut *transaction, chat_id, Some(slug)).await?;
         let chat_id = chat_id.0;
         sqlx::query!(
             r#"
@@ -209,8 +207,7 @@ impl BingoStore {
         )
         .execute(&mut *transaction)
         .await?;
-        let row = sqlx::query_as!(
-            GameRow,
+        sqlx::query!(
             r#"
             UPDATE
                 bingo_games
@@ -218,22 +215,13 @@ impl BingoStore {
                 is_default = 1
             WHERE
                 id = ?
-            RETURNING
-                id,
-                chat_id,
-                slug,
-                name,
-                description,
-                center_text,
-                state,
-                is_default AS `is_default: bool`
             "#,
             game.id.get(),
         )
-        .fetch_one(&mut *transaction)
+        .execute(&mut *transaction)
         .await?;
-        let game = row.try_into()?;
         transaction.commit().await?;
+        game.is_default = true;
         Ok(game)
     }
 
@@ -244,10 +232,10 @@ impl BingoStore {
         text: &str,
     ) -> Result<Game> {
         validate_nonempty(text, "center text", 60)?;
-        let game = self.game(chat_id, Some(slug)).await?;
+        let mut game = self.game(chat_id, Some(slug)).await?;
         ensure_editable(&game)?;
-        let row = sqlx::query_as!(
-            GameRow,
+        let trimmed = text.trim();
+        sqlx::query!(
             r#"
             UPDATE
                 bingo_games
@@ -255,22 +243,14 @@ impl BingoStore {
                 center_text = ?
             WHERE
                 id = ?
-            RETURNING
-                id,
-                chat_id,
-                slug,
-                name,
-                description,
-                center_text,
-                state,
-                is_default AS `is_default: bool`
             "#,
-            text.trim(),
+            trimmed,
             game.id.get(),
         )
-        .fetch_one(&self.pool)
+        .execute(&self.pool)
         .await?;
-        row.try_into()
+        game.center_text = trimmed.to_owned();
+        Ok(game)
     }
 
     pub(crate) async fn set_game_description(
@@ -285,10 +265,9 @@ impl BingoStore {
                 "The game description must contain at most {MAX_GAME_DESCRIPTION_CHARS} characters"
             )));
         }
-        let game = self.game(chat_id, Some(slug)).await?;
+        let mut game = self.game(chat_id, Some(slug)).await?;
         ensure_editable(&game)?;
-        let row = sqlx::query_as!(
-            GameRow,
+        sqlx::query!(
             r#"
             UPDATE
                 bingo_games
@@ -296,22 +275,14 @@ impl BingoStore {
                 description = ?
             WHERE
                 id = ?
-            RETURNING
-                id,
-                chat_id,
-                slug,
-                name,
-                description,
-                center_text,
-                state,
-                is_default AS `is_default: bool`
             "#,
             description,
             game.id.get(),
         )
-        .fetch_one(&self.pool)
+        .execute(&self.pool)
         .await?;
-        row.try_into()
+        game.description = description.to_owned();
+        Ok(game)
     }
 }
 

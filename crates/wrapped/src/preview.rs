@@ -70,11 +70,11 @@ fn group_lines(report: &WrappedReport, time_zone: &TimeZone, lines: &mut Vec<Str
             counted(minute.messages, "message")
         ));
     }
-    lines.push(format!(
-        "Links: {}{}, {}",
+    lines.push(links_line(
+        "Links",
         group.links.links,
-        platforms(&group.links.platforms),
-        counted(group.links.reposts, "repost")
+        &group.links.platforms,
+        group.links.reposts,
     ));
     if let Some(link) = &group.links.most_reshared {
         lines.push(format!(
@@ -97,15 +97,14 @@ fn person_lines(person: &PersonReport, lines: &mut Vec<String>) {
         person.attendance.weekends,
         person.attendance.rounds
     ));
-    let favourites: Vec<String> = [("Driver", &person.driver), ("Team", &person.team)]
-        .into_iter()
-        .filter_map(|(title, mention)| {
-            Some(format!("{title}: {}", mention_label(mention.as_ref()?)))
-        })
-        .collect();
-    if !favourites.is_empty() {
-        lines.push(format!("  {}", favourites.join(", ")));
-    }
+    push_joined(
+        lines,
+        [("Driver", &person.driver), ("Team", &person.team)]
+            .into_iter()
+            .filter_map(|(title, mention)| {
+                Some(format!("{title}: {}", mention_label(mention.as_ref()?)))
+            }),
+    );
     if let Seat::Race(stats) = &person.seat {
         stats_lines(stats, lines);
     }
@@ -116,30 +115,30 @@ fn stats_lines(stats: &DriverStats, lines: &mut Vec<String>) {
     if let Some(round) = &stats.grand_prix {
         lines.push(format!("  Grand Prix: {}", round_count(round)));
     }
-    let teammate: Vec<String> = [
-        ("Replies to", &stats.teammate.replies_to),
-        ("replied to by", &stats.teammate.replied_by),
-    ]
-    .into_iter()
-    .filter_map(|(title, partner)| Some(format!("{title} {}", partner_label(partner.as_ref()?))))
-    .collect();
-    if !teammate.is_empty() {
-        lines.push(format!("  {}", teammate.join(", ")));
-    }
-    let files: Vec<String> = [("Sticker", &stats.top_sticker), ("GIF", &stats.top_gif)]
+    push_joined(
+        lines,
+        [
+            ("Replies to", &stats.teammate.replies_to),
+            ("replied to by", &stats.teammate.replied_by),
+        ]
         .into_iter()
-        .filter_map(|(title, file)| Some(format!("{title}: {}", file_label(file.as_ref()?))))
-        .collect();
-    if !files.is_empty() {
-        lines.push(format!("  {}", files.join(", ")));
-    }
+        .filter_map(|(title, partner)| {
+            Some(format!("{title} {}", partner_label(partner.as_ref()?)))
+        }),
+    );
+    push_joined(
+        lines,
+        [("Sticker", &stats.top_sticker), ("GIF", &stats.top_gif)]
+            .into_iter()
+            .filter_map(|(title, file)| Some(format!("{title}: {}", file_label(file.as_ref()?)))),
+    );
     let supplier = &stats.parts_supplier;
     if supplier.links > 0 || supplier.reposts > 0 {
-        lines.push(format!(
-            "  Links: {}{}, {}",
+        lines.push(links_line(
+            "  Links",
             supplier.links,
-            platforms(&supplier.platforms),
-            counted(supplier.reposts, "repost")
+            &supplier.platforms,
+            supplier.reposts,
         ));
     }
     if let Some(result) = &stats.predictions {
@@ -148,6 +147,21 @@ fn stats_lines(stats: &DriverStats, lines: &mut Vec<String>) {
             result.position, result.players, result.points
         ));
     }
+}
+
+fn push_joined(lines: &mut Vec<String>, items: impl IntoIterator<Item = String>) {
+    let items: Vec<String> = items.into_iter().collect();
+    if !items.is_empty() {
+        lines.push(format!("  {}", items.join(", ")));
+    }
+}
+
+fn links_line(prefix: &str, links: u32, list: &[PlatformCount], reposts: u32) -> String {
+    format!(
+        "{prefix}: {links}{}, {}",
+        platforms(list),
+        counted(reposts, "repost")
+    )
 }
 
 fn kinds(kinds: &KindCounts, voice_seconds: u32) -> String {
@@ -236,42 +250,15 @@ mod tests {
     use crate::{
         aliases::Aliases,
         season::Season,
-        stats::{LinkRow, MessageRow, Tally, Thresholds},
+        stats::{LinkRow, Tally, Thresholds},
+        test_support::{message_row, race, utc},
     };
     use claims::assert_ok;
-    use guenther_chat_messages::ChatMessageKind;
-    use guenther_f1::ScheduledRace;
-
-    fn utc(rfc3339: &str) -> DateTime<Utc> {
-        assert_ok!(DateTime::parse_from_rfc3339(rfc3339)).with_timezone(&Utc)
-    }
-
-    fn message(sender_id: i64, name: &str, at: &str, text: &str) -> MessageRow {
-        MessageRow {
-            sender_id,
-            sender_name: name.to_owned(),
-            created_at: utc(at),
-            kind: ChatMessageKind::Text,
-            text: Some(text.to_owned()),
-            reply_to_sender_id: None,
-            duration_secs: None,
-            file_unique_id: None,
-            file_id: None,
-            file_hash: None,
-            sticker_emoji: None,
-            sticker_set_name: None,
-        }
-    }
 
     #[test]
     fn renders_group_and_person_lines_in_the_chat_time_zone() {
         let time_zone = assert_ok!(TimeZone::get("Europe/Riga"));
-        let race = ScheduledRace {
-            season: 2026,
-            round: 1,
-            name: "Australian Grand Prix".to_owned(),
-            start: utc("2026-03-08T04:00:00Z"),
-        };
+        let race = race(1, "Australian Grand Prix", "2026-03-08T04:00:00Z");
         let season = assert_ok!(Season::new(
             2026,
             &[race],
@@ -285,9 +272,14 @@ mod tests {
             ..Thresholds::default()
         };
         let mut tally = Tally::new(&season, &aliases, thresholds);
-        tally.add_message(message(1, "Alice", "2026-03-08T04:00:10Z", "Max!"));
-        tally.add_message(message(1, "Alice", "2026-03-08T04:00:20Z", "Verstappen"));
-        tally.add_message(message(2, "Bob", "2026-03-08T05:00:00Z", "Ferrari"));
+        tally.add_message(message_row(1, "Alice", "2026-03-08T04:00:10Z", "Max!"));
+        tally.add_message(message_row(
+            1,
+            "Alice",
+            "2026-03-08T04:00:20Z",
+            "Verstappen",
+        ));
+        tally.add_message(message_row(2, "Bob", "2026-03-08T05:00:00Z", "Ferrari"));
         let link = |sender_id, at| LinkRow {
             sender_id,
             platform: "YouTube".to_owned(),

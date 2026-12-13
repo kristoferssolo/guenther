@@ -1,7 +1,6 @@
 mod admin;
 mod callback;
 mod dispatch;
-mod document;
 mod render;
 
 use crate::{error::Result, model::KnownUser, store::BingoStore};

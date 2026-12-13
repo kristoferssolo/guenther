@@ -1,4 +1,3 @@
-mod args;
 mod parser;
 
 use crate::{
@@ -91,9 +90,21 @@ impl BingoCommand {
             Self::Get { .. } => "card.get",
             Self::GetAll => "card.get_all",
             Self::Add { .. } => "entry.add",
-            Self::Game(command) => command.name(),
-            Self::Entry(command) => command.name(),
-            Self::Card(command) => command.name(),
+            Self::Game(GameAdmin::Create { .. }) => "game.create",
+            Self::Game(GameAdmin::Delete { .. }) => "game.delete",
+            Self::Game(GameAdmin::SetState { .. }) => "game.set_state",
+            Self::Game(GameAdmin::SetDefault { .. }) => "game.set_default",
+            Self::Game(GameAdmin::SetCenter { .. }) => "game.set_center",
+            Self::Game(GameAdmin::SetDescription { .. }) => "game.set_description",
+            Self::Entry(EntryAdmin::Import { .. }) => "entry.import",
+            Self::Entry(EntryAdmin::Edit { .. }) => "entry.edit",
+            Self::Entry(EntryAdmin::Delete { .. }) => "entry.delete",
+            Self::Card(CardAdmin::Generate { replace: false, .. }) => "card.generate",
+            Self::Card(CardAdmin::Generate { replace: true, .. }) => "card.regenerate",
+            Self::Card(CardAdmin::Import { replace: false, .. }) => "card.import",
+            Self::Card(CardAdmin::Import { replace: true, .. }) => "card.reimport",
+            Self::Card(CardAdmin::Set { .. }) => "card.set_cell",
+            Self::Card(CardAdmin::Reset { .. }) => "card.reset",
         }
     }
 
@@ -107,42 +118,6 @@ impl BingoCommand {
             | Self::Add { .. }
             | Self::Card(CardAdmin::Generate { replace: false, .. }) => false,
             Self::Game(_) | Self::Entry(_) | Self::Card(_) => true,
-        }
-    }
-}
-
-impl GameAdmin {
-    const fn name(&self) -> &'static str {
-        match self {
-            Self::Create { .. } => "game.create",
-            Self::Delete { .. } => "game.delete",
-            Self::SetState { .. } => "game.set_state",
-            Self::SetDefault { .. } => "game.set_default",
-            Self::SetCenter { .. } => "game.set_center",
-            Self::SetDescription { .. } => "game.set_description",
-        }
-    }
-}
-
-impl EntryAdmin {
-    const fn name(&self) -> &'static str {
-        match self {
-            Self::Import { .. } => "entry.import",
-            Self::Edit { .. } => "entry.edit",
-            Self::Delete { .. } => "entry.delete",
-        }
-    }
-}
-
-impl CardAdmin {
-    const fn name(&self) -> &'static str {
-        match self {
-            Self::Generate { replace: false, .. } => "card.generate",
-            Self::Generate { replace: true, .. } => "card.regenerate",
-            Self::Import { replace: false, .. } => "card.import",
-            Self::Import { replace: true, .. } => "card.reimport",
-            Self::Set { .. } => "card.set_cell",
-            Self::Reset { .. } => "card.reset",
         }
     }
 }
@@ -179,13 +154,17 @@ mod tests {
         let BingoCommand::Card(CardAdmin::Import { cells, .. }) = command else {
             return;
         };
-        let first = assert_some!(cells.first());
-        let free = assert_some!(cells.get(Position::FREE.index()));
-        assert!(first.marked);
-        assert_eq!(first.entry_number, Some(assert_ok!("81".parse())));
-        assert!(free.marked);
-        assert!(free.is_free);
-        assert_eq!(free.entry_number, None);
+        assert_eq!(
+            assert_some!(cells.first()),
+            &ImportedCell::Entry {
+                number: assert_ok!("81".parse()),
+                marked: true,
+            }
+        );
+        assert_eq!(
+            assert_some!(cells.get(Position::FREE.index())),
+            &ImportedCell::Free
+        );
     }
 
     #[test]

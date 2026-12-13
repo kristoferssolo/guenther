@@ -324,10 +324,14 @@ mod tests {
         assert_eq!(delivery.failure.map(|failure| failure.unsent), unsent);
     }
 
-    #[test]
-    fn compose_caption_appends_source_text() {
-        let caption = compose_caption("quote", Some("tweet text"));
-        assert_eq!(caption, "quote\n\ntweet text");
+    #[rstest]
+    #[case::appends(Some("tweet text"), "quote\n\ntweet text")]
+    #[case::missing(None, "quote")]
+    fn compose_caption_handles_source_text(
+        #[case] source_text: Option<&str>,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(compose_caption("quote", source_text), expected);
     }
 
     #[rstest]
@@ -350,11 +354,5 @@ mod tests {
             too_large_notice("https://x.com/a/status/1", dropped, total),
             expected
         );
-    }
-
-    #[test]
-    fn compose_caption_ignores_missing_source_text() {
-        let caption = compose_caption("quote", None);
-        assert_eq!(caption, "quote");
     }
 }

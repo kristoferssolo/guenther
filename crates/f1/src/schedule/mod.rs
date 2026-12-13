@@ -5,16 +5,16 @@ pub use crate::schedule::format::{format_offset, format_start};
 pub use crate::schedule::race::ScheduledRace;
 
 use crate::{
+    API_BASE_URL,
     error::{F1Error, Result},
+    fetch_races,
     schedule::{
         format::format_duration,
-        race::{JolpicaResponse, Race, SessionKind, next_session},
+        race::{Race, SessionKind, next_session},
     },
 };
 use chrono::{FixedOffset, Utc};
 use reqwest::Client;
-
-const NEXT_RACE_URL: &str = "https://api.jolpi.ca/ergast/f1/current/next.json";
 
 /// Which sessions of the upcoming race weekend to list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,8 +113,8 @@ pub async fn upcoming_race(client: &Client) -> Result<ScheduledRace> {
 /// Returns an error if the API request fails or any race's metadata cannot be parsed.
 pub async fn season_races(client: &Client, season: u32) -> Result<Vec<ScheduledRace>> {
     // Jolpica pages 30 results by default; a season has about 24 races.
-    let url = format!("https://api.jolpi.ca/ergast/f1/{season}.json?limit=100");
-    fetch_races(client, &url)
+    let url = format!("{API_BASE_URL}/{season}.json?limit=100");
+    fetch_races::<Race>(client, &url, "the F1 schedule")
         .await?
         .iter()
         .map(Race::scheduled)
@@ -122,23 +122,10 @@ pub async fn season_races(client: &Client, season: u32) -> Result<Vec<ScheduledR
 }
 
 async fn next_race(client: &Client) -> Result<Race> {
-    fetch_races(client, NEXT_RACE_URL)
+    let url = format!("{API_BASE_URL}/current/next.json");
+    fetch_races::<Race>(client, &url, "the F1 schedule")
         .await?
         .into_iter()
         .next()
         .ok_or(F1Error::MissingRace)
-}
-
-async fn fetch_races(client: &Client, url: &str) -> Result<Vec<Race>> {
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(F1Error::FetchSchedule)?
-        .error_for_status()
-        .map_err(F1Error::FetchSchedule)?
-        .json::<JolpicaResponse>()
-        .await
-        .map_err(F1Error::DecodeSchedule)?;
-    Ok(response.mr_data.race_table.races)
 }

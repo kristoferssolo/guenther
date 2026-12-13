@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 /// Wrapped stats of one chat for one season.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct WrappedReport {
     pub chat_id: i64,
     pub season: u32,
@@ -24,6 +24,13 @@ pub struct WrappedReport {
     /// Most messages first.
     pub people: Vec<PersonReport>,
     pub group: GroupReport,
+}
+
+impl WrappedReport {
+    /// The report entry for `user_id`, if they appear in this report.
+    pub fn person(&self, user_id: i64) -> Option<&PersonReport> {
+        self.people.iter().find(|person| person.user_id == user_id)
+    }
 }
 
 /// One race weekend and the chat's messages during it.
@@ -47,7 +54,7 @@ pub struct RoundCount {
 }
 
 /// One person's Wrapped.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct PersonReport {
     pub user_id: i64,
     /// Their name on their latest message.
@@ -74,24 +81,25 @@ pub struct Livery {
 }
 
 /// Race weekends with at least one message, out of the completed rounds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Attendance {
     pub weekends: u32,
     pub rounds: u32,
 }
 
 /// Whether a person gets the full Wrapped.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Seat {
     /// Above the activity thresholds, with the full stats.
     Race(Box<DriverStats>),
     /// Below the activity thresholds; delivery shows a short summary.
+    #[default]
     Reserve,
 }
 
 /// The full stats of a person above the activity thresholds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct DriverStats {
     pub kinds: KindCounts,
     /// Total length of voice messages.
@@ -123,7 +131,7 @@ pub struct KindCounts {
 }
 
 /// Reply partners in each direction.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Teammate {
     /// Whom this person replies to most.
     pub replies_to: Option<ReplyPartner>,
@@ -139,7 +147,7 @@ pub struct ReplyPartner {
 }
 
 /// A sticker or GIF and its uses
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct TopFile {
     /// Equal for every use of the file, and how the Mini App asks for it:
     /// the hash of its contents when an import read the file, otherwise
@@ -156,7 +164,7 @@ pub struct TopFile {
 }
 
 /// Links in this person's messages.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct PartsSupplier {
     /// Links nobody had posted in the chat before.
     pub links: u32,
@@ -201,7 +209,7 @@ pub struct ReactedPost {
 }
 
 /// Stats of the whole chat.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct GroupReport {
     pub messages: u32,
     pub championship: Championship,
@@ -215,7 +223,7 @@ pub struct GroupReport {
 
 /// The Chat Constructors' Championship: points by messages per completed
 /// race weekend, among people above the activity thresholds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Championship {
     /// Completed rounds, in order; `progression` follows this order.
     pub rounds: Vec<u32>,
@@ -225,7 +233,7 @@ pub struct Championship {
     pub results: Vec<RoundResult>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ChampionshipEntry {
     pub user_id: i64,
     pub name: String,
@@ -261,7 +269,7 @@ pub struct LoudestMinute {
 
 /// Links posted in the chat. Variants of one link, such as `youtu.be` and
 /// `youtube.com` or with tracking parameters, count as the same link.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct LinkEconomy {
     /// Links first posted this season.
     pub links: u32,

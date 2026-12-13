@@ -301,27 +301,9 @@ mod tests {
     #[test]
     fn response_without_text_is_empty() {
         for body in [
-            json!({
-                "choices": []
-            }),
-            json!({
-                "choices": [
-                    {
-                        "message": {
-                            "content": null
-                        }
-                    }
-                ]
-            }),
-            json!({
-                "choices": [
-                    {
-                        "message": {
-                            "content": "  \n"
-                        }
-                    }
-                ]
-            }),
+            json!({ "choices": [] }),
+            json!({ "choices": [{ "message": { "content": null } }] }),
+            json!({ "choices": [{ "message": { "content": "  \n" } }] }),
         ] {
             assert_matches!(parse(&body), Err(LlmError::EmptyResponse));
         }

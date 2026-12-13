@@ -13,7 +13,7 @@ use crate::{
 use axum::{
     Json,
     extract::{RawQuery, State},
-    http::{HeaderMap, HeaderValue, header::CACHE_CONTROL},
+    http::HeaderMap,
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, TimeDelta, Utc};
@@ -28,7 +28,7 @@ use std::{
 };
 use thiserror::Error;
 use tracing::warn;
-use url::{Url, form_urlencoded};
+use url::Url;
 
 const DEEZER_API: &str = "https://api.deezer.com/";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -228,29 +228,20 @@ pub async fn music(
     RawQuery(query): RawQuery,
 ) -> Response {
     let now = Utc::now();
-    let result =
+    api::no_store(
         match api::authenticate(&app, &headers, now).and_then(|_| track_ids(query.as_deref())) {
             Ok(ids) => Json(MusicResponse {
                 tracks: app.music.tracks(&ids, now).await,
             })
             .into_response(),
             Err(err) => err.into_response(),
-        };
-    let mut response = result;
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+        },
+    )
 }
 
 /// The distinct track ids of the `tracks` query parameter
 fn track_ids(query: Option<&str>) -> Result<Vec<u64>, ApiError> {
-    let tracks = query
-        .and_then(|query| {
-            form_urlencoded::parse(query.as_bytes())
-                .find_map(|(key, value)| (key == "tracks").then_some(value))
-        })
-        .ok_or(ApiError::BadRequest)?;
+    let tracks = api::query_value(query, "tracks").ok_or(ApiError::BadRequest)?;
     let mut ids = Vec::new();
     for id in tracks.split(',') {
         let id = id.parse().map_err(|_| ApiError::BadRequest)?;

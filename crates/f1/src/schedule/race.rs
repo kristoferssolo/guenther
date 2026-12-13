@@ -49,25 +49,6 @@ impl SessionKind {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub(super) struct JolpicaResponse {
-    #[serde(rename = "MRData")]
-    pub(super) mr_data: MrData,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub(super) struct MrData {
-    pub(super) race_table: RaceTable,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub(super) struct RaceTable {
-    pub(super) races: Vec<Race>,
-}
-
-#[derive(Debug, Deserialize)]
 pub(super) struct Race {
     season: String,
     round: String,
@@ -186,99 +167,41 @@ pub(super) fn next_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{JolpicaResponse, RaceTableData};
     use claims::{assert_none, assert_ok, assert_some};
 
-    fn parse_races(json: &str) -> Vec<Race> {
-        let response = assert_ok!(serde_json::from_str::<JolpicaResponse>(json));
-        response.mr_data.race_table.races
+    fn race_with_sessions(extra_sessions: &str) -> Race {
+        let json = format!(
+            r#"{{
+                "MRData": {{ "RaceTable": {{ "Races": [{{
+                    "season": "2026", "round": "10", "raceName": "Austrian Grand Prix",
+                    "Circuit": {{ "circuitName": "Red Bull Ring", "Location": {{ "locality": "Spielberg", "country": "Austria" }} }},
+                    "date": "2026-06-28", "time": "13:00:00Z",
+                    {extra_sessions}
+                }}] }} }}
+            }}"#
+        );
+        let response =
+            assert_ok!(serde_json::from_str::<JolpicaResponse<RaceTableData<Race>>>(&json));
+        assert_some!(response.mr_data.race_table.races.into_iter().next())
     }
 
-    /// A weekend with a partial session list, as the API reports it before practice times land.
     fn partial_race() -> Race {
-        let races = parse_races(
-            r#"{
-                "MRData": {
-                    "RaceTable": {
-                        "Races": [{
-                            "season": "2026",
-                            "round": "10",
-                            "raceName": "Austrian Grand Prix",
-                            "Circuit": {
-                                "circuitName": "Red Bull Ring",
-                                "Location": {
-                                    "locality": "Spielberg",
-                                    "country": "Austria"
-                                }
-                            },
-                            "date": "2026-06-28",
-                            "time": "13:00:00Z",
-                            "FirstPractice": {
-                                "date": "2026-06-26",
-                                "time": "11:30:00Z"
-                            },
-                            "Qualifying": {
-                                "date": "2026-06-27",
-                                "time": "14:00:00Z"
-                            }
-                        }]
-                    }
-                }
-            }"#,
-        );
-
-        assert_some!(races.into_iter().next())
+        race_with_sessions(
+            r#""FirstPractice": { "date": "2026-06-26", "time": "11:30:00Z" },
+               "Qualifying": { "date": "2026-06-27", "time": "14:00:00Z" }"#,
+        )
     }
 
-    /// A full sprint weekend with every session populated.
     fn sprint_race() -> Race {
-        let races = parse_races(
-            r#"{
-                "MRData": {
-                    "RaceTable": {
-                        "Races": [{
-                            "season": "2026",
-                            "round": "10",
-                            "raceName": "Austrian Grand Prix",
-                            "Circuit": {
-                                "circuitName": "Red Bull Ring",
-                                "Location": {
-                                    "locality": "Spielberg",
-                                    "country": "Austria"
-                                }
-                            },
-                            "date": "2026-06-28",
-                            "time": "13:00:00Z",
-                            "FirstPractice": {
-                                "date": "2026-06-26",
-                                "time": "11:30:00Z"
-                            },
-                            "SecondPractice": {
-                                "date": "2026-06-26",
-                                "time": "15:00:00Z"
-                            },
-                            "ThirdPractice": {
-                                "date": "2026-06-27",
-                                "time": "10:30:00Z"
-                            },
-                            "SprintQualifying": {
-                                "date": "2026-06-27",
-                                "time": "14:00:00Z"
-                            },
-                            "Sprint": {
-                                "date": "2026-06-28",
-                                "time": "09:00:00Z"
-                            },
-                            "Qualifying": {
-                                "date": "2026-06-27",
-                                "time": "16:00:00Z"
-                            }
-                        }]
-                    }
-                }
-            }"#,
-        );
-
-        assert_some!(races.into_iter().next())
+        race_with_sessions(
+            r#""FirstPractice": { "date": "2026-06-26", "time": "11:30:00Z" },
+               "SecondPractice": { "date": "2026-06-26", "time": "15:00:00Z" },
+               "ThirdPractice": { "date": "2026-06-27", "time": "10:30:00Z" },
+               "SprintQualifying": { "date": "2026-06-27", "time": "14:00:00Z" },
+               "Sprint": { "date": "2026-06-28", "time": "09:00:00Z" },
+               "Qualifying": { "date": "2026-06-27", "time": "16:00:00Z" }"#,
+        )
     }
 
     fn at(timestamp: &str) -> DateTime<Utc> {

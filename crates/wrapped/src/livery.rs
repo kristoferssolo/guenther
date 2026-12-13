@@ -74,10 +74,7 @@ const fn mix(value: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        aliases::Aliases,
-        report::{Attendance, Mention, Seat},
-    };
+    use crate::{aliases::Aliases, report::Mention};
     use claims::{assert_ok, assert_some};
     use std::collections::HashSet;
 
@@ -90,18 +87,12 @@ mod tests {
             user_id,
             name: format!("Member {user_id}"),
             messages: 100,
-            attendance: Attendance {
-                weekends: 0,
-                rounds: 0,
-            },
-            driver: None,
             team: team.map(|id| Mention {
                 id: id.to_owned(),
                 name: id.to_owned(),
                 messages: 5,
             }),
-            livery: None,
-            seat: Seat::Reserve,
+            ..PersonReport::default()
         }
     }
 
@@ -109,9 +100,7 @@ mod tests {
         ChampionshipEntry {
             user_id,
             name: format!("Member {user_id}"),
-            points: 0,
-            wins: 0,
-            progression: Vec::new(),
+            ..ChampionshipEntry::default()
         }
     }
 

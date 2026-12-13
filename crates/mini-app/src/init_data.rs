@@ -59,22 +59,46 @@ pub struct TelegramUser {
     pub id: i64,
 }
 
-/// Checks `initData` signatures against one bot token.
+/// An HMAC-SHA256 key derived from a bot token and a fixed domain label,
+/// hiding the key material from [`Debug`].
 #[derive(Clone)]
+pub struct HmacKey(HmacSha256);
+
+impl HmacKey {
+    pub fn derive(domain: &[u8], bot_token: &str) -> Self {
+        let secret = hmac_sha256(domain)
+            .chain_update(bot_token)
+            .finalize()
+            .into_bytes();
+        Self(hmac_sha256(&secret))
+    }
+
+    pub fn sign_hex(&self, message: &str) -> String {
+        hex::encode(self.0.clone().chain_update(message).finalize().into_bytes())
+    }
+
+    pub fn verify(&self, message: &str, tag: &[u8; 32]) -> Result<(), MacError> {
+        self.0.clone().chain_update(message).verify_slice(tag)
+    }
+}
+
+impl Debug for HmacKey {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HmacKey").finish_non_exhaustive()
+    }
+}
+
+/// Checks `initData` signatures against one bot token.
+#[derive(Debug, Clone)]
 pub struct InitDataVerifier {
-    /// HMAC keyed with the secret derived from the bot token, cloned per check.
-    mac: HmacSha256,
+    key: HmacKey,
 }
 
 impl InitDataVerifier {
     /// Verify `initData` signed for the bot with `bot_token`.
     pub fn new(bot_token: &str) -> Self {
-        let secret_key = hmac_sha256(b"WebAppData")
-            .chain_update(bot_token)
-            .finalize()
-            .into_bytes();
         Self {
-            mac: hmac_sha256(&secret_key),
+            key: HmacKey::derive(b"WebAppData", bot_token),
         }
     }
 
@@ -108,10 +132,7 @@ impl InitDataVerifier {
             .map(|(key, value)| format!("{key}={value}"))
             .collect::<Vec<_>>()
             .join("\n");
-        self.mac
-            .clone()
-            .chain_update(data_check_string)
-            .verify_slice(&tag)?;
+        self.key.verify(&data_check_string, &tag)?;
 
         let field = |name: &str| {
             fields
@@ -136,17 +157,11 @@ impl InitDataVerifier {
     }
 }
 
-impl Debug for InitDataVerifier {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_struct("InitDataVerifier").finish_non_exhaustive()
-    }
-}
-
 /// HMAC-SHA256 keyed with `key`, which must fit in one 64-byte SHA-256 block.
 ///
 /// HMAC pads shorter keys with zeros (RFC 2104), so this equals
 /// `new_from_slice` without its error, which HMAC never returns.
-pub fn hmac_sha256(key: &[u8]) -> HmacSha256 {
+fn hmac_sha256(key: &[u8]) -> HmacSha256 {
     debug_assert!(key.len() <= 64, "HMAC-SHA256 key longer than a block");
     let mut padded = Key::<HmacSha256>::default();
     padded

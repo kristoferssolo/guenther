@@ -7,7 +7,7 @@ mod wrap;
 
 pub use crate::font::LINE_GAP;
 pub use crate::{
-    draw::{Rect, draw_line, fill_rect},
+    draw::{Rect, blend_rgb, draw_line, fill_rect},
     font::{Font, Size, Weight},
     wrap::wrap_text,
 };

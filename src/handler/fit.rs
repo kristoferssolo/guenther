@@ -110,55 +110,59 @@ fn scale_filter(side: u32) -> String {
     )
 }
 
+fn ffmpeg_args(input: &Path, middle: &[&str], output: &Path) -> Vec<OsString> {
+    let mut args = Vec::with_capacity(middle.len().saturating_add(3));
+    args.push(OsString::from("-i"));
+    args.push(input.into());
+    args.extend(middle.iter().map(OsString::from));
+    args.push(output.into());
+    args
+}
+
 fn video_args(input: &Path, output: &Path, video_kbps: u32) -> Vec<OsString> {
+    let scale = scale_filter(max_video_side(video_kbps));
     let bitrate = format!("{video_kbps}k");
     let bufsize = format!("{}k", video_kbps.saturating_mul(2));
     let audio_bitrate = format!("{AUDIO_KBPS}k");
-    [
-        "-i".into(),
-        input.into(),
-        "-map".into(),
-        "0:v:0".into(),
-        "-map".into(),
-        "0:a:0?".into(),
-        "-vf".into(),
-        scale_filter(max_video_side(video_kbps)).into(),
-        "-c:v".into(),
-        "libx264".into(),
-        "-preset".into(),
-        "veryfast".into(),
-        "-b:v".into(),
-        bitrate.clone().into(),
-        "-maxrate".into(),
-        bitrate.into(),
-        "-bufsize".into(),
-        bufsize.into(),
-        "-pix_fmt".into(),
-        "yuv420p".into(),
-        "-c:a".into(),
-        "aac".into(),
-        "-b:a".into(),
-        audio_bitrate.into(),
-        "-movflags".into(),
-        "+faststart".into(),
-        output.into(),
-    ]
-    .into()
+    ffmpeg_args(
+        input,
+        &[
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-vf",
+            &scale,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-b:v",
+            &bitrate,
+            "-maxrate",
+            &bitrate,
+            "-bufsize",
+            &bufsize,
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            &audio_bitrate,
+            "-movflags",
+            "+faststart",
+        ],
+        output,
+    )
 }
 
 fn image_args(input: &Path, output: &Path) -> Vec<OsString> {
-    [
-        "-i".into(),
-        input.into(),
-        "-frames:v".into(),
-        "1".into(),
-        "-vf".into(),
-        scale_filter(MAX_IMAGE_SIDE).into(),
-        "-q:v".into(),
-        "3".into(),
-        output.into(),
-    ]
-    .into()
+    let scale = scale_filter(MAX_IMAGE_SIDE);
+    ffmpeg_args(
+        input,
+        &["-frames:v", "1", "-vf", &scale, "-q:v", "3"],
+        output,
+    )
 }
 
 #[derive(Debug, Error)]
@@ -294,18 +298,19 @@ mod tests {
     use rstest::rstest;
 
     #[rstest]
-    #[case::video_at_limit(MediaKind::Video, 50_000_000, true)]
-    #[case::video_over_limit(MediaKind::Video, 50_000_001, false)]
-    #[case::photo_at_limit(MediaKind::Image, 10_000_000, true)]
-    #[case::photo_over_photo_limit(MediaKind::Image, 10_000_001, false)]
-    fn cloud_size_decision(#[case] kind: MediaKind, #[case] size: u64, #[case] fits: bool) {
-        assert_eq!(UploadLimits::CLOUD.fits(kind, size), fits);
-    }
-
-    #[test]
-    fn local_server_raises_only_the_file_limit() {
-        assert!(UploadLimits::LOCAL.fits(MediaKind::Video, 1_500_000_000));
-        assert!(!UploadLimits::LOCAL.fits(MediaKind::Image, 10_000_001));
+    #[case::cloud_video_at_limit(UploadLimits::CLOUD, MediaKind::Video, 50_000_000, true)]
+    #[case::cloud_video_over_limit(UploadLimits::CLOUD, MediaKind::Video, 50_000_001, false)]
+    #[case::cloud_photo_at_limit(UploadLimits::CLOUD, MediaKind::Image, 10_000_000, true)]
+    #[case::cloud_photo_over_limit(UploadLimits::CLOUD, MediaKind::Image, 10_000_001, false)]
+    #[case::local_video_raised(UploadLimits::LOCAL, MediaKind::Video, 1_500_000_000, true)]
+    #[case::local_photo_unchanged(UploadLimits::LOCAL, MediaKind::Image, 10_000_001, false)]
+    fn size_decision(
+        #[case] limits: UploadLimits,
+        #[case] kind: MediaKind,
+        #[case] size: u64,
+        #[case] fits: bool,
+    ) {
+        assert_eq!(limits.fits(kind, size), fits);
     }
 
     #[rstest]

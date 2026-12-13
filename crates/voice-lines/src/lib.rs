@@ -8,8 +8,11 @@ use std::{
 };
 #[cfg(feature = "capture")]
 use std::{fs::OpenOptions, io::Write};
-#[cfg(feature = "capture")]
-use teloxide::RequestError;
+use teloxide::{
+    RequestError,
+    prelude::*,
+    types::{FileId, InlineQuery, InlineQueryResult, InlineQueryResultCachedVoice},
+};
 #[cfg(feature = "capture")]
 use tempfile::NamedTempFile;
 use thiserror::Error;
@@ -24,51 +27,41 @@ const DEFAULT_FFMPEG_BIN: &str = "ffmpeg";
 
 #[cfg(feature = "capture")]
 mod capture;
-pub mod inline;
 
 #[derive(Debug, Error)]
 pub enum VoiceLinesError {
-    #[error("Failed to read the voice lines file: {0}")]
-    Read(#[source] io::Error),
+    #[error("Failed to {context}: {source}")]
+    Io {
+        context: &'static str,
+        #[source]
+        source: io::Error,
+    },
 
     #[error("Failed to parse the voice lines file: {0}")]
     Parse(#[from] toml::de::Error),
+
+    #[error("Failed to {context}: {source}")]
+    Telegram {
+        context: &'static str,
+        #[source]
+        source: RequestError,
+    },
 
     #[cfg(feature = "capture")]
     #[error("Failed to serialize the voice lines file: {0}")]
     Serialize(#[from] toml::ser::Error),
 
     #[cfg(feature = "capture")]
-    #[error("Failed to write the voice lines file: {0}")]
-    Write(#[source] io::Error),
-
-    #[cfg(feature = "capture")]
     #[error("Voice lines save task failed: {0}")]
     SaveTask(#[from] JoinError),
-
-    #[cfg(feature = "capture")]
-    #[error("Failed to fetch Telegram file metadata for incoming audio: {0}")]
-    FetchAudioFile(#[source] RequestError),
-
-    #[cfg(feature = "capture")]
-    #[error("Failed to prepare a temporary file for audio conversion: {0}")]
-    PrepareAudio(#[source] io::Error),
 
     #[cfg(feature = "capture")]
     #[error("Failed to download incoming audio from Telegram: {0}")]
     DownloadAudio(#[from] TelegramFileError),
 
     #[cfg(feature = "capture")]
-    #[error("Failed to run ffmpeg to convert audio into Telegram voice format: {0}")]
-    RunFfmpeg(#[source] io::Error),
-
-    #[cfg(feature = "capture")]
     #[error("ffmpeg failed to convert audio: {0}")]
     Ffmpeg(String),
-
-    #[cfg(feature = "capture")]
-    #[error("Failed to upload the converted voice message to Telegram: {0}")]
-    UploadVoice(#[source] RequestError),
 
     #[cfg(feature = "capture")]
     #[error("Telegram did not return a voice message after send_voice")]
@@ -139,14 +132,51 @@ impl VoiceLines {
         let voice_lines = load_voice_lines_file(&self.path).await?.voice_lines;
         let needle = query.trim();
 
-        let lines = voice_lines
+        Ok(voice_lines
             .into_iter()
             .filter(|line| needle.is_empty() || matches_query(line, needle))
             .take(MAX_INLINE_RESULTS)
-            .collect();
-
-        Ok(lines)
+            .collect())
     }
+}
+
+/// Answer an inline query with the voice lines that match its text,
+/// returning how many were offered.
+///
+/// # Errors
+///
+/// Returns an error if the voice lines cannot be searched or Telegram rejects the answer.
+pub async fn answer_inline_query(
+    bot: Bot,
+    query: InlineQuery,
+    voice_lines: &VoiceLines,
+) -> Result<usize> {
+    let results: Vec<InlineQueryResult> = voice_lines
+        .search(&query.query)
+        .await?
+        .into_iter()
+        .map(|line| {
+            let trimmed = line.title.trim();
+            let title = if trimmed.is_empty() {
+                line.id.clone()
+            } else {
+                trimmed.to_owned()
+            };
+            InlineQueryResultCachedVoice::new(line.id, FileId(line.file_id), title).into()
+        })
+        .collect();
+    let count = results.len();
+
+    bot.answer_inline_query(query.id, results)
+        .cache_time(0)
+        .is_personal(true)
+        .await
+        .map_err(|source| VoiceLinesError::Telegram {
+            context: "answer inline query",
+            source,
+        })?;
+
+    Ok(count)
 }
 
 fn env_path(key: &str, default: &str) -> Arc<Path> {
@@ -159,7 +189,10 @@ async fn load_voice_lines_file(path: &Path) -> Result<VoiceLinesFile> {
     match fs::read_to_string(path).await {
         Ok(content) => Ok(toml::from_str(&content)?),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(VoiceLinesFile::default()),
-        Err(err) => Err(VoiceLinesError::Read(err)),
+        Err(source) => Err(VoiceLinesError::Io {
+            context: "read the voice lines file",
+            source,
+        }),
     }
 }
 
@@ -172,9 +205,11 @@ async fn save_voice_lines_file(path: &Path, file: &VoiceLinesFile) -> Result<()>
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
         .to_owned();
-    fs::create_dir_all(&directory)
-        .await
-        .map_err(VoiceLinesError::Write)?;
+    let write_err = |source| VoiceLinesError::Io {
+        context: "write the voice lines file",
+        source,
+    };
+    fs::create_dir_all(&directory).await.map_err(write_err)?;
 
     let path = path.to_owned();
     task::spawn_blocking(move || -> io::Result<()> {
@@ -190,7 +225,7 @@ async fn save_voice_lines_file(path: &Path, file: &VoiceLinesFile) -> Result<()>
         Ok(())
     })
     .await?
-    .map_err(VoiceLinesError::Write)
+    .map_err(write_err)
 }
 
 fn matches_query(line: &VoiceLine, needle: &str) -> bool {
@@ -203,14 +238,11 @@ fn matches_query(line: &VoiceLine, needle: &str) -> bool {
 }
 
 fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
-    if needle.len() > haystack.len() {
-        return false;
-    }
-
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+    needle.len() <= haystack.len()
+        && haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
 #[cfg(test)]
@@ -243,15 +275,15 @@ mod tests {
     }
 
     #[test]
-    fn matches_by_title() {
-        let line = sample_line("line_1", "This is not acceptable", &["angry"]);
-        assert!(matches_query(&line, "acceptable"));
-    }
-
-    #[test]
-    fn matches_by_tag() {
-        let line = sample_line("line_2", "We look like amateurs", &["team", "mess"]);
-        assert!(matches_query(&line, "mess"));
+    fn matches_by_title_and_tag() {
+        assert!(matches_query(
+            &sample_line("line_1", "This is not acceptable", &["angry"]),
+            "acceptable"
+        ));
+        assert!(matches_query(
+            &sample_line("line_2", "We look like amateurs", &["team", "mess"]),
+            "mess"
+        ));
     }
 
     #[test]
@@ -287,10 +319,8 @@ file_id = "telegram-file"
 tags = ["pit"]
 "#,
         ));
-        let voice_lines = voice_lines_at(path);
 
-        let matches = assert_ok!(voice_lines.search("PIT").await);
-
+        let matches = assert_ok!(voice_lines_at(path).search("PIT").await);
         assert_eq!(matches.len(), 1);
         assert_eq!(
             matches.first().map(|line| line.id.as_str()),
@@ -331,9 +361,10 @@ tags = ["pit"]
         ));
 
         assert_ok!(save_voice_lines_file(&path, &VoiceLinesFile::default()).await);
-
-        let mode = assert_ok!(path.metadata()).permissions().mode();
-        assert_eq!(mode & 0o777, 0o644);
+        assert_eq!(
+            assert_ok!(path.metadata()).permissions().mode() & 0o777,
+            0o644
+        );
     }
 
     #[cfg(feature = "capture")]
@@ -345,7 +376,6 @@ tags = ["pit"]
         assert_ok!(std::fs::write(&reference, ""));
 
         assert_ok!(save_voice_lines_file(&path, &VoiceLinesFile::default()).await);
-
         assert_eq!(
             assert_ok!(path.metadata()).permissions(),
             assert_ok!(reference.metadata()).permissions()

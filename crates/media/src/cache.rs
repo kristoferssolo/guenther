@@ -65,7 +65,10 @@ impl MediaCache {
             .into_iter()
             .map(|row| {
                 Ok(CachedMedia {
-                    kind: media_kind_from_db(&row.kind)?,
+                    kind: row
+                        .kind
+                        .parse()
+                        .map_err(|_| CacheError::InvalidMediaKind(row.kind))?,
                     file_id: row.file_id,
                 })
             })
@@ -241,30 +244,11 @@ pub struct CacheCount {
     pub items: i64,
 }
 
-/// Only `video` and `image` pass the table's `CHECK` constraint; anything else
-/// means the stored row is corrupt and should surface as an error.
-fn media_kind_from_db(kind: &str) -> Result<MediaKind> {
-    kind.parse()
-        .map_err(|_| CacheError::InvalidMediaKind(kind.to_owned()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{cache, media};
     use claims::{assert_none, assert_ok, assert_ok_eq, assert_some, assert_some_eq};
-    use guenther_core::db;
-
-    async fn cache() -> MediaCache {
-        let pool = assert_ok!(db::connect("sqlite::memory:").await);
-        MediaCache::new(pool)
-    }
-
-    fn media(file_id: &str, kind: MediaKind) -> CachedMedia {
-        CachedMedia {
-            kind,
-            file_id: file_id.to_owned(),
-        }
-    }
 
     #[tokio::test]
     async fn unknown_url_is_not_cached() {
@@ -359,24 +343,17 @@ mod tests {
 
         let counts = assert_ok!(cache.platform_counts().await);
 
+        let count = |platform, links, items| CacheCount {
+            platform,
+            links,
+            items,
+        };
         assert_eq!(
             counts,
             [
-                CacheCount {
-                    platform: Some(Platform::Instagram),
-                    links: 2,
-                    items: 3,
-                },
-                CacheCount {
-                    platform: Some(Platform::Youtube),
-                    links: 1,
-                    items: 1,
-                },
-                CacheCount {
-                    platform: None,
-                    links: 2,
-                    items: 2,
-                },
+                count(Some(Platform::Instagram), 2, 3),
+                count(Some(Platform::Youtube), 1, 1),
+                count(None, 2, 2),
             ]
         );
     }

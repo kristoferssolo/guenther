@@ -657,171 +657,124 @@ mod tests {
         }
     }
 
-    #[test]
-    fn detects_text_reply_to_bot_text() {
-        let msg = message(
-            &person(),
-            &json!({
-                "text": "why box now?",
-                "reply_to_message": bot_message(&json!({ "text": "Box. Now." })),
-            }),
-        );
-
-        assert_some_eq!(
-            BotReply::detect(&msg, BOT_ID, BOT_NAME),
-            expected_reply(Some("Box. Now."), None)
-        );
+    fn detect(content: &Value) -> Option<BotReply> {
+        BotReply::detect(&message(&person(), content), BOT_ID, BOT_NAME)
     }
 
-    #[test]
-    fn detects_reply_to_bot_sticker_by_its_emoji() {
-        let msg = message(
-            &person(),
-            &json!({
-                "text": "why box now?",
-                "reply_to_message": bot_message(&json!({
-                    "sticker": {
-                        "file_id": "angry-sticker",
-                        "file_unique_id": "angry",
-                        "type": "regular",
-                        "width": 512,
-                        "height": 512,
-                        "is_animated": false,
-                        "is_video": false,
-                        "emoji": "😡\u{FE0F}",
-                    },
-                })),
-            }),
-        );
-
-        assert_some_eq!(
-            BotReply::detect(&msg, BOT_ID, BOT_NAME),
-            expected_reply(Some("(sticker 😡)"), None)
-        );
-    }
-
-    fn member_sticker() -> Value {
+    fn sticker_json(file_id: &str, emoji: &str) -> Value {
         json!({
-            "file_id": "scream-sticker", "file_unique_id": "scream", "type": "regular",
+            "file_id": file_id, "file_unique_id": file_id, "type": "regular",
             "width": 512, "height": 512, "is_animated": false, "is_video": false,
-            "emoji": "😱",
+            "emoji": emoji,
         })
     }
 
-    #[test]
-    fn detects_sticker_reply_to_bot_by_its_emoji() {
-        let msg = message(
-            &person(),
-            &json!({
-                "sticker": member_sticker(),
-                "reply_to_message": bot_message(&json!({ "text": "Box. Now." })),
-            }),
-        );
+    fn photo_json(file_id: &str, width: u32, height: u32) -> Value {
+        json!({ "file_id": file_id, "file_unique_id": file_id, "file_size": 1, "width": width, "height": height })
+    }
 
+    fn topic_fields() -> Value {
+        json!({
+            "message_thread_id": 5,
+            "is_topic_message": true,
+            "reply_to_message": bot_message(&json!({
+                "message_id": 5,
+                "message_thread_id": 5,
+                "is_topic_message": true,
+                "forum_topic_created": { "name": "Race day", "icon_color": 7_322_096 },
+            })),
+        })
+    }
+
+    #[rstest]
+    #[case::text(
+        json!({ "text": "why box now?" }),
+        json!({ "text": "Box. Now." }),
+        "why box now?",
+        Some("Box. Now."),
+        None,
+    )]
+    #[case::bot_sticker(
+        json!({ "text": "why box now?" }),
+        json!({ "sticker": sticker_json("angry-sticker", "😡\u{FE0F}") }),
+        "why box now?",
+        Some("(sticker 😡)"),
+        None,
+    )]
+    #[case::member_sticker(
+        json!({ "sticker": sticker_json("scream-sticker", "😱") }),
+        json!({ "text": "Box. Now." }),
+        "(sticker 😱)",
+        Some("Box. Now."),
+        None,
+    )]
+    #[case::photo_largest_size(
+        json!({ "text": "why box now?" }),
+        json!({
+            "caption": "We look like wankers.",
+            "photo": [photo_json("small", 90, 60), photo_json("large", 1280, 853)],
+        }),
+        "why box now?",
+        Some("We look like wankers."),
+        Some(CachedMedia { kind: MediaKind::Image, file_id: "large".to_owned() }),
+    )]
+    #[case::video(
+        json!({ "text": "why box now?" }),
+        json!({
+            "video": {
+                "file_id": "clip", "file_unique_id": "c", "file_size": 3,
+                "width": 720, "height": 1280, "duration": 12, "mime_type": "video/mp4",
+            },
+        }),
+        "why box now?",
+        None,
+        Some(CachedMedia { kind: MediaKind::Video, file_id: "clip".to_owned() }),
+    )]
+    fn detects_reply_to_bot_message(
+        #[case] mut content: Value,
+        #[case] bot_content: Value,
+        #[case] reply_text: &str,
+        #[case] bot_text: Option<&str>,
+        #[case] bot_media: Option<CachedMedia>,
+    ) {
+        extend(
+            &mut content,
+            &json!({ "reply_to_message": bot_message(&bot_content) }),
+        );
         assert_some_eq!(
-            BotReply::detect(&msg, BOT_ID, BOT_NAME),
+            detect(&content),
             BotReply {
-                reply_text: "(sticker 😱)".to_owned(),
-                ..expected_reply(Some("Box. Now."), None)
+                reply_text: reply_text.to_owned(),
+                ..expected_reply(bot_text, bot_media)
             }
-        );
-    }
-
-    #[test]
-    fn detects_reply_to_bot_photo_with_largest_size() {
-        let msg = message(
-            &person(),
-            &json!({
-                "text": "why box now?",
-                "reply_to_message": bot_message(&json!({
-                    "caption": "We look like wankers.",
-                    "photo": [
-                        { "file_id": "small", "file_unique_id": "s", "file_size": 1, "width": 90, "height": 60 },
-                        { "file_id": "large", "file_unique_id": "l", "file_size": 2, "width": 1280, "height": 853 },
-                    ],
-                })),
-            }),
-        );
-
-        assert_some_eq!(
-            BotReply::detect(&msg, BOT_ID, BOT_NAME),
-            expected_reply(
-                Some("We look like wankers."),
-                Some(CachedMedia {
-                    kind: MediaKind::Image,
-                    file_id: "large".to_owned(),
-                })
-            )
-        );
-    }
-
-    #[test]
-    fn detects_reply_to_bot_video() {
-        let msg = message(
-            &person(),
-            &json!({
-                "text": "why box now?",
-                "reply_to_message": bot_message(&json!({
-                    "video": {
-                        "file_id": "clip", "file_unique_id": "c", "file_size": 3,
-                        "width": 720, "height": 1280, "duration": 12, "mime_type": "video/mp4",
-                    },
-                })),
-            }),
-        );
-
-        assert_some_eq!(
-            BotReply::detect(&msg, BOT_ID, BOT_NAME),
-            expected_reply(
-                None,
-                Some(CachedMedia {
-                    kind: MediaKind::Video,
-                    file_id: "clip".to_owned(),
-                })
-            )
         );
     }
 
     #[rstest]
     #[case::standalone("u here @guenther_steiner_bot ?", 7, json!({}))]
     #[case::any_case("@Guenther_Steiner_Bot box?", 0, json!({}))]
-    #[case::plain_message_in_a_topic("@guenther_steiner_bot box?", 0, json!({
-        "message_thread_id": 5,
-        "is_topic_message": true,
-        "reply_to_message": bot_message(&json!({
-            "message_id": 5,
-            "message_thread_id": 5,
-            "is_topic_message": true,
-            "forum_topic_created": { "name": "Race day", "icon_color": 7_322_096 },
-        })),
-    }))]
+    #[case::plain_message_in_a_topic("@guenther_steiner_bot box?", 0, topic_fields())]
     fn detects_mention_of_the_bot(#[case] text: &str, #[case] offset: usize, #[case] extra: Value) {
         let mut content = json!({
             "text": text,
             "entities": [{ "type": "mention", "offset": offset, "length": 21 }],
         });
         extend(&mut content, &extra);
-        let msg = message(&person(), &content);
 
-        let reply = assert_some!(BotReply::detect(&msg, BOT_ID, BOT_NAME));
+        let reply = assert_some!(detect(&content));
         assert_eq!(reply.target, ReplyTarget::Mention);
     }
 
     #[test]
     fn mention_in_reply_to_a_members_photo_analyses_it() {
-        let msg = message(
-            &person(),
-            &json!({
-                "text": "@guenther_steiner_bot thoughts?",
-                "entities": [{ "type": "mention", "offset": 0, "length": 21 }],
-                "reply_to_message": bot_message(&json!({
-                    "from": { "id": 8, "is_bot": false, "first_name": "Janis" },
-                    "photo": [{ "file_id": "p", "file_unique_id": "p", "file_size": 1, "width": 90, "height": 60 }],
-                })),
-            }),
-        );
-
-        let reply = assert_some!(BotReply::detect(&msg, BOT_ID, BOT_NAME));
+        let reply = assert_some!(detect(&json!({
+            "text": "@guenther_steiner_bot thoughts?",
+            "entities": [mention_entity()],
+            "reply_to_message": bot_message(&json!({
+                "from": { "id": 8, "is_bot": false, "first_name": "Janis" },
+                "photo": [photo_json("p", 90, 60)],
+            })),
+        })));
 
         assert_eq!(reply.message_id, MessageId(2));
         assert_eq!(
@@ -857,18 +810,18 @@ mod tests {
         "text": "seen https://example.com/haas ?",
         "entities": [url_entity(5, 24)],
         "reply_to_message": bot_message(&json!({ "text": "Box. Now." })),
-    }), "https://example.com/haas")]
+    }), Some("https://example.com/haas"))]
     #[case::bare_domain_in_mention(json!({
         "text": "@guenther_steiner_bot example.com/haas",
         "entities": [mention_entity(), url_entity(22, 16)],
-    }), "https://example.com/haas")]
+    }), Some("https://example.com/haas"))]
     #[case::hidden_text_link(json!({
         "text": "@guenther_steiner_bot read this",
         "entities": [
             mention_entity(),
             { "type": "text_link", "offset": 22, "length": 9, "url": "https://example.com/haas" },
         ],
-    }), "https://example.com/haas")]
+    }), Some("https://example.com/haas"))]
     #[case::mention_on_another_members_link(json!({
         "text": "@guenther_steiner_bot thoughts?",
         "entities": [mention_entity()],
@@ -876,9 +829,9 @@ mod tests {
             "from": user(8, false),
             "caption": "look https://example.com/haas",
             "caption_entities": [url_entity(5, 24)],
-            "photo": [{ "file_id": "p", "file_unique_id": "p", "file_size": 1, "width": 90, "height": 60 }],
+            "photo": [photo_json("p", 90, 60)],
         })),
-    }), "https://example.com/haas")]
+    }), Some("https://example.com/haas"))]
     #[case::own_link_wins(json!({
         "text": "@guenther_steiner_bot https://example.com/haas",
         "entities": [mention_entity(), url_entity(22, 24)],
@@ -887,44 +840,28 @@ mod tests {
             "text": "https://example.com/other",
             "entities": [url_entity(0, 25)],
         })),
-    }), "https://example.com/haas")]
-    fn detects_linked_page(#[case] content: Value, #[case] expected: &str) {
-        let reply = assert_some!(BotReply::detect(
-            &message(&person(), &content),
-            BOT_ID,
-            BOT_NAME
-        ));
-
-        assert_some_eq!(reply.link.as_ref().map(Url::as_str), expected);
-    }
-
-    #[rstest]
+    }), Some("https://example.com/haas"))]
     #[case::no_link(json!({
         "text": "@guenther_steiner_bot box?",
         "entities": [mention_entity()],
-    }))]
+    }), None)]
     #[case::non_web_text_link(json!({
         "text": "@guenther_steiner_bot ask Kristofers",
         "entities": [
             mention_entity(),
             { "type": "text_link", "offset": 26, "length": 10, "url": "tg://user?id=7" },
         ],
-    }))]
+    }), None)]
     #[case::link_in_the_bots_message(json!({
         "text": "why?",
         "reply_to_message": bot_message(&json!({
             "text": "https://example.com/haas",
             "entities": [url_entity(0, 24)],
         })),
-    }))]
-    fn ignores_messages_without_a_web_link(#[case] content: Value) {
-        let reply = assert_some!(BotReply::detect(
-            &message(&person(), &content),
-            BOT_ID,
-            BOT_NAME
-        ));
-
-        assert_none!(reply.link);
+    }), None)]
+    fn detects_linked_page(#[case] content: Value, #[case] expected: Option<&str>) {
+        let reply = assert_some!(detect(&content));
+        assert_eq!(reply.link.as_ref().map(Url::as_str), expected);
     }
 
     #[rstest]
@@ -937,17 +874,11 @@ mod tests {
         "text": "why box now?",
         "reply_to_message": bot_message(&json!({ "from": user(8, false), "text": "Box. Now." })),
     }))]
-    #[case::plain_message_in_a_bot_created_topic(person(), json!({
-        "message_thread_id": 5,
-        "is_topic_message": true,
-        "text": "why box now?",
-        "reply_to_message": bot_message(&json!({
-            "message_id": 5,
-            "message_thread_id": 5,
-            "is_topic_message": true,
-            "forum_topic_created": { "name": "Race day", "icon_color": 7_322_096 },
-        })),
-    }))]
+    #[case::plain_message_in_a_bot_created_topic(person(), {
+        let mut content = topic_fields();
+        extend(&mut content, &json!({ "text": "why box now?" }));
+        content
+    })]
     #[case::blank_text(person(), json!({
         "text": "   ",
         "reply_to_message": bot_message(&json!({ "text": "Box. Now." })),
@@ -959,12 +890,12 @@ mod tests {
     #[case::name_without_mention_entity(person(), json!({ "text": "@guenther_steiner_bot box?" }))]
     #[case::media_without_text(person(), json!({
         "caption": "why box now?",
-        "photo": [{ "file_id": "p", "file_unique_id": "p", "file_size": 1, "width": 90, "height": 60 }],
+        "photo": [photo_json("p", 90, 60)],
         "reply_to_message": bot_message(&json!({ "text": "Box. Now." })),
     }))]
-    #[case::sticker_not_a_reply(person(), json!({ "sticker": member_sticker() }))]
+    #[case::sticker_not_a_reply(person(), json!({ "sticker": sticker_json("scream-sticker", "😱") }))]
     #[case::sticker_reply_to_another_user(person(), json!({
-        "sticker": member_sticker(),
+        "sticker": sticker_json("scream-sticker", "😱"),
         "reply_to_message": bot_message(&json!({ "from": user(8, false), "text": "Box. Now." })),
     }))]
     fn ignores_messages_not_addressed_to_the_bot(#[case] from: Value, #[case] content: Value) {
@@ -1032,19 +963,19 @@ mod tests {
         #[case] kind: MediaKind,
         #[case] file_id: &str,
     ) {
+        let mut sticker = sticker_json("sticker", "🚬");
+        extend(
+            &mut sticker,
+            &json!({
+                "is_animated": is_animated,
+                "is_video": is_video,
+                "thumbnail": photo_json("thumb", 128, 128),
+            }),
+        );
         let msg = analysis_command(&json!({
             "reply_to_message": bot_message(&json!({
                 "from": user(8, false),
-                "sticker": {
-                    "file_id": "sticker", "file_unique_id": "s", "type": "regular",
-                    "width": 512, "height": 512,
-                    "is_animated": is_animated, "is_video": is_video,
-                    "thumbnail": {
-                        "file_id": "thumb", "file_unique_id": "t", "file_size": 1,
-                        "width": 128, "height": 128,
-                    },
-                    "emoji": "🚬",
-                },
+                "sticker": sticker,
             })),
         }));
 
@@ -1116,16 +1047,7 @@ mod tests {
     #[case::from_a_bot(user(9, true), json!({
         "reply_to_message": bot_message(&json!({ "text": "Box. Now." })),
     }))]
-    #[case::plain_message_in_a_topic(person(), json!({
-        "message_thread_id": 5,
-        "is_topic_message": true,
-        "reply_to_message": bot_message(&json!({
-            "message_id": 5,
-            "message_thread_id": 5,
-            "is_topic_message": true,
-            "forum_topic_created": { "name": "Race day", "icon_color": 7_322_096 },
-        })),
-    }))]
+    #[case::plain_message_in_a_topic(person(), topic_fields())]
     fn analysis_needs_a_replied_to_message(#[case] from: Value, #[case] content: Value) {
         let mut command = json!({ "text": "/analysis" });
         extend(&mut command, &content);
@@ -1157,92 +1079,48 @@ mod tests {
         assert!(cooldown.try_start(CHAT_ID, now));
     }
 
-    /// One request the fake Bot API received.
-    #[derive(Debug)]
-    struct ApiCall {
-        method: String,
-        body: String,
-    }
-
-    /// A bot whose Bot API records every call and answers it with a
-    /// message numbered from 9 by call, or `true` for `setMessageReaction`.
-    async fn fake_bot_api() -> (Bot, Arc<Mutex<Vec<ApiCall>>>) {
+    /// A bot whose Bot API records every `(method, body)` call and answers with
+    /// a message numbered from 9 by call, or `true` for `setMessageReaction`.
+    async fn fake_bot_api() -> (Bot, Arc<Mutex<Vec<(String, String)>>>) {
         let listener = assert_ok!(tokio::net::TcpListener::bind("127.0.0.1:0").await);
         let addr = assert_ok!(listener.local_addr());
         let calls = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&calls);
+        let app =
+            axum::Router::new().fallback(move |uri: axum::http::Uri, body: axum::body::Bytes| {
+                let recorded = Arc::clone(&recorded);
+                async move {
+                    let method = uri
+                        .path()
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    let result = if method == "setmessagereaction" {
+                        json!(true)
+                    } else {
+                        let message_id = assert_ok!(recorded.lock()).len().saturating_add(9);
+                        let mut sent = bot_message(&json!({ "text": "sent" }));
+                        extend(&mut sent, &json!({ "message_id": message_id }));
+                        sent
+                    };
+                    assert_ok!(recorded.lock())
+                        .push((method, String::from_utf8_lossy(&body).into_owned()));
+                    axum::Json(json!({ "ok": true, "result": result }))
+                }
+            });
         tokio::spawn(async move {
-            while let Ok((mut socket, _)) = listener.accept().await {
-                let call = read_call(&mut socket).await;
-                let result = if call.method.eq_ignore_ascii_case("setMessageReaction") {
-                    json!(true)
-                } else {
-                    let message_id = assert_ok!(recorded.lock()).len().saturating_add(9);
-                    let mut sent = bot_message(&json!({ "text": "sent" }));
-                    extend(&mut sent, &json!({ "message_id": message_id }));
-                    sent
-                };
-                assert_ok!(recorded.lock()).push(call);
-                let body = json!({ "ok": true, "result": result }).to_string();
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len(),
-                );
-                assert_ok!(
-                    tokio::io::AsyncWriteExt::write_all(&mut socket, response.as_bytes()).await
-                );
-            }
+            let _ = axum::serve(listener, app).await;
         });
         let api_url = assert_ok!(Url::parse(&format!("http://{addr}")));
         (Bot::new("1:token").set_api_url(api_url), calls)
     }
 
-    /// Read one HTTP request with a `Content-Length` or chunked body.
-    async fn read_call(socket: &mut tokio::net::TcpStream) -> ApiCall {
-        let mut request = Vec::new();
-        let mut buffer = [0u8; 4096];
-        loop {
-            let read = assert_ok!(tokio::io::AsyncReadExt::read(socket, &mut buffer).await);
-            request.extend(buffer.iter().take(read));
-            let text = String::from_utf8_lossy(&request).into_owned();
-            let Some((head, body)) = text.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let head = head.to_ascii_lowercase();
-            let length = head
-                .lines()
-                .find_map(|line| line.strip_prefix("content-length:"))
-                .and_then(|length| length.trim().parse::<usize>().ok());
-            let complete = length.map_or_else(
-                || body.ends_with("0\r\n\r\n"),
-                |length| body.len() >= length,
-            );
-            if complete || read == 0 {
-                let path = head.split_whitespace().nth(1).unwrap_or_default();
-                return ApiCall {
-                    method: path.rsplit('/').next().unwrap_or_default().to_owned(),
-                    body: body.to_owned(),
-                };
-            }
-        }
-    }
-
-    fn calls(calls: &Mutex<Vec<ApiCall>>) -> Vec<(String, String)> {
-        assert_ok!(calls.lock())
-            .iter()
-            .map(|call| (call.method.to_ascii_lowercase(), call.body.clone()))
-            .collect()
-    }
-
     fn mention() -> BotReply {
         BotReply {
-            chat_id: CHAT_ID,
-            message_id: MessageId(2),
-            replier_id: UserId(7),
-            replier_name: "Kristofers".to_owned(),
             reply_text: "@guenther_steiner_bot box?".to_owned(),
             target: ReplyTarget::Mention,
-            link: None,
+            ..expected_reply(None, None)
         }
     }
 
@@ -1251,16 +1129,7 @@ mod tests {
             "name": "Guenther_Steiner",
             "title": "Guenther Steiner",
             "sticker_type": "regular",
-            "stickers": [{
-                "file_id": "angry-sticker",
-                "file_unique_id": "angry",
-                "type": "regular",
-                "width": 512,
-                "height": 512,
-                "is_animated": false,
-                "is_video": false,
-                "emoji": "😡",
-            }],
+            "stickers": [sticker_json("angry-sticker", "😡")],
         })));
         Stickers::new(set, 0.0)
     }
@@ -1290,8 +1159,7 @@ mod tests {
         assert_eq!(sent.message.id, MessageId(9));
         assert_eq!(sent.text, "(sticker 😡)");
         assert_none!(sent.sticker);
-        let calls = calls(&api);
-        let [(method, body)] = assert_ok!(<[_; 1]>::try_from(calls));
+        let [(method, body)] = assert_ok!(<[_; 1]>::try_from(assert_ok!(api.lock()).clone()));
         assert_eq!(method, "sendsticker");
         assert!(body.contains("angry-sticker"), "{body}");
         assert!(body.contains("reply_parameters"), "{body}");
@@ -1314,8 +1182,8 @@ mod tests {
         assert_eq!(sent.message.id, MessageId(9));
         assert_eq!(sent.text, "Box. Now.");
         assert_some_eq!(sent.sticker, (MessageId(10), "(sticker 😡)".to_owned()));
-        let calls = calls(&api);
-        let [(first, text_body), (second, sticker_body)] = assert_ok!(<[_; 2]>::try_from(calls));
+        let [(first, text_body), (second, sticker_body)] =
+            assert_ok!(<[_; 2]>::try_from(assert_ok!(api.lock()).clone()));
         assert_eq!(
             (first.as_str(), second.as_str()),
             ("sendmessage", "sendsticker")
@@ -1336,9 +1204,9 @@ mod tests {
             Err(ReplyError::MissingSticker)
         );
 
-        let methods = calls(&api)
-            .into_iter()
-            .map(|(method, _)| method)
+        let methods = assert_ok!(api.lock())
+            .iter()
+            .map(|(method, _)| method.clone())
             .collect::<Vec<_>>();
         assert_eq!(methods, ["sendmessage"]);
     }
@@ -1349,8 +1217,7 @@ mod tests {
 
         react(&bot, &mention(), "🤡").await;
 
-        let calls = calls(&api);
-        let [(method, body)] = assert_ok!(<[_; 1]>::try_from(calls));
+        let [(method, body)] = assert_ok!(<[_; 1]>::try_from(assert_ok!(api.lock()).clone()));
         assert_eq!(method, "setmessagereaction");
         let body: Value = assert_ok!(serde_json::from_str(&body));
         assert_some_eq!(body.get("message_id"), &json!(2));

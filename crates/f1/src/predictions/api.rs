@@ -1,12 +1,12 @@
 use crate::{
+    API_BASE_URL,
     error::{F1Error, Result},
+    fetch_jolpica, fetch_races,
     predictions::scoring::Podium,
 };
 use reqwest::Client;
 use serde::Deserialize;
 use std::{collections::HashSet, future::Future};
-
-const API_BASE_URL: &str = "https://api.jolpi.ca/ergast/f1";
 
 /// Official podium for one completed Grand Prix
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,13 +15,6 @@ pub struct RaceResult {
     pub round: u32,
     pub race_name: String,
     pub podium: Podium,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct DriversResponse {
-    #[serde(rename = "MRData")]
-    mr_data: DriversMrData,
 }
 
 #[derive(Debug, Deserialize)]
@@ -42,25 +35,6 @@ struct ApiDriver {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct QualifyingResponse {
-    #[serde(rename = "MRData")]
-    mr_data: QualifyingMrData,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct QualifyingMrData {
-    race_table: QualifyingRaceTable,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct QualifyingRaceTable {
-    races: Vec<QualifyingRace>,
-}
-
-#[derive(Debug, Deserialize)]
 struct QualifyingRace {
     #[serde(rename = "QualifyingResults")]
     qualifying_results: Vec<QualifyingEntry>,
@@ -70,25 +44,6 @@ struct QualifyingRace {
 struct QualifyingEntry {
     #[serde(rename = "Driver")]
     driver: ApiDriver,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct ResultsResponse {
-    #[serde(rename = "MRData")]
-    mr_data: ResultsMrData,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct ResultsMrData {
-    race_table: ResultsRaceTable,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct ResultsRaceTable {
-    races: Vec<ResultRace>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -160,18 +115,8 @@ where
 
 async fn fetch_season_drivers(client: &Client, season: u32) -> Result<HashSet<String>> {
     let url = format!("{API_BASE_URL}/{season}/drivers.json?limit=100");
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(F1Error::FetchDrivers)?
-        .error_for_status()
-        .map_err(F1Error::FetchDrivers)?
-        .json::<DriversResponse>()
-        .await
-        .map_err(F1Error::DecodeDrivers)?;
-
-    Ok(extract_driver_codes(response))
+    let data = fetch_jolpica::<DriversMrData>(client, &url, "the F1 drivers").await?;
+    Ok(normalize_driver_codes(data.driver_table.drivers))
 }
 
 async fn fetch_round_qualifying_drivers(
@@ -180,18 +125,13 @@ async fn fetch_round_qualifying_drivers(
     round: u32,
 ) -> Result<HashSet<String>> {
     let url = format!("{API_BASE_URL}/{season}/{round}/qualifying.json?limit=100");
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(F1Error::FetchDrivers)?
-        .error_for_status()
-        .map_err(F1Error::FetchDrivers)?
-        .json::<QualifyingResponse>()
-        .await
-        .map_err(F1Error::DecodeDrivers)?;
-
-    Ok(extract_qualifying_driver_codes(response))
+    let races = fetch_races::<QualifyingRace>(client, &url, "the F1 drivers").await?;
+    Ok(normalize_driver_codes(
+        races
+            .into_iter()
+            .flat_map(|race| race.qualifying_results)
+            .map(|entry| entry.driver),
+    ))
 }
 
 /// Fetch the official podium for `season` round `round` from Jolpica
@@ -208,25 +148,12 @@ pub async fn fetch_race_result(
     round: u32,
 ) -> Result<Option<RaceResult>> {
     let url = format!("{API_BASE_URL}/{season}/{round}/results.json?limit=3");
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(F1Error::FetchResults)?
-        .error_for_status()
-        .map_err(F1Error::FetchResults)?
-        .json::<ResultsResponse>()
-        .await
-        .map_err(F1Error::DecodeResults)?;
-
-    Ok(extract_race_result(season, round, response))
+    let races = fetch_races::<ResultRace>(client, &url, "F1 race results").await?;
+    Ok(extract_race_result(season, round, races))
 }
 
-fn extract_driver_codes(response: DriversResponse) -> HashSet<String> {
-    response
-        .mr_data
-        .driver_table
-        .drivers
+fn normalize_driver_codes(drivers: impl IntoIterator<Item = ApiDriver>) -> HashSet<String> {
+    drivers
         .into_iter()
         .filter_map(|driver| driver.code)
         .map(|code| code.trim().to_ascii_uppercase())
@@ -234,24 +161,9 @@ fn extract_driver_codes(response: DriversResponse) -> HashSet<String> {
         .collect()
 }
 
-fn extract_qualifying_driver_codes(response: QualifyingResponse) -> HashSet<String> {
-    response
-        .mr_data
-        .race_table
-        .races
-        .into_iter()
-        .flat_map(|race| race.qualifying_results)
-        .filter_map(|entry| entry.driver.code)
-        .map(|code| code.trim().to_ascii_uppercase())
-        .filter(|code| !code.is_empty())
-        .collect()
-}
-
-fn extract_race_result(season: u32, round: u32, response: ResultsResponse) -> Option<RaceResult> {
-    let race = response.mr_data.race_table.races.into_iter().next()?;
-    let mut p1 = None;
-    let mut p2 = None;
-    let mut p3 = None;
+fn extract_race_result(season: u32, round: u32, races: Vec<ResultRace>) -> Option<RaceResult> {
+    let race = races.into_iter().next()?;
+    let (mut p1, mut p2, mut p3) = (None, None, None);
 
     for entry in race.results {
         let Some(code) = entry.driver.code else {
@@ -277,51 +189,55 @@ fn extract_race_result(season: u32, round: u32, response: ResultsResponse) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{JolpicaResponse, RaceTableData};
     use claims::{assert_err, assert_none, assert_ok, assert_some};
+
+    fn codes(items: &[&str]) -> HashSet<String> {
+        items.iter().map(|&code| code.to_owned()).collect()
+    }
 
     #[test]
     fn decodes_jolpica_drivers_and_normalizes_codes() {
-        let response = assert_ok!(serde_json::from_str::<DriversResponse>(
+        let response = assert_ok!(serde_json::from_str::<JolpicaResponse<DriversMrData>>(
             r#"{
-                "MRData": {
-                    "DriverTable": {
-                        "season": "2026",
-                        "Drivers": [
-                            { "driverId": "max_verstappen", "code": "ver" },
-                            { "driverId": "norris", "code": "NOR" },
-                            { "driverId": "reserve" }
-                        ]
-                    }
-                }
+                "MRData": { "DriverTable": { "season": "2026", "Drivers": [
+                    { "driverId": "max_verstappen", "code": "ver" },
+                    { "driverId": "norris", "code": "NOR" },
+                    { "driverId": "reserve" }
+                ] } }
             }"#,
         ));
 
-        let codes = extract_driver_codes(response);
-        assert_eq!(codes, HashSet::from(["VER".to_owned(), "NOR".to_owned()]));
+        assert_eq!(
+            normalize_driver_codes(response.mr_data.driver_table.drivers),
+            codes(&["VER", "NOR"])
+        );
     }
 
     #[test]
     fn decodes_jolpica_qualifying_drivers() {
-        let response = assert_ok!(serde_json::from_str::<QualifyingResponse>(
+        let response = assert_ok!(serde_json::from_str::<
+            JolpicaResponse<RaceTableData<QualifyingRace>>,
+        >(
             r#"{
-                "MRData": {
-                    "RaceTable": {
-                        "season": "2026",
-                        "round": "1",
-                        "Races": [{
-                            "QualifyingResults": [
-                                { "Driver": { "code": "rus" } },
-                                { "Driver": { "code": "ANT" } },
-                                { "Driver": {} }
-                            ]
-                        }]
-                    }
-                }
+                "MRData": { "RaceTable": { "season": "2026", "round": "1", "Races": [{
+                    "QualifyingResults": [
+                        { "Driver": { "code": "rus" } },
+                        { "Driver": { "code": "ANT" } },
+                        { "Driver": {} }
+                    ]
+                }] } }
             }"#,
         ));
 
-        let codes = extract_qualifying_driver_codes(response);
-        assert_eq!(codes, HashSet::from(["RUS".to_owned(), "ANT".to_owned()]));
+        let drivers = response
+            .mr_data
+            .race_table
+            .races
+            .into_iter()
+            .flat_map(|race| race.qualifying_results)
+            .map(|entry| entry.driver);
+        assert_eq!(normalize_driver_codes(drivers), codes(&["RUS", "ANT"]));
     }
 
     #[tokio::test]
@@ -331,17 +247,13 @@ mod tests {
                 2026,
                 |year| async move {
                     assert_eq!(year, 2026);
-                    Ok(HashSet::from(["VER".to_owned(), "NOR".to_owned()]))
+                    Ok(codes(&["VER", "NOR"]))
                 },
-                || async { Ok(HashSet::from(["NOR".to_owned(), "COL".to_owned()])) },
+                || async { Ok(codes(&["NOR", "COL"])) },
             )
             .await
         );
-
-        assert_eq!(
-            roster,
-            HashSet::from(["VER".to_owned(), "NOR".to_owned(), "COL".to_owned()])
-        );
+        assert_eq!(roster, codes(&["VER", "NOR", "COL"]));
     }
 
     #[tokio::test]
@@ -350,18 +262,17 @@ mod tests {
             resolve_driver_roster(
                 2027,
                 |year| async move {
-                    if year == 2026 {
-                        Ok(HashSet::from(["VER".to_owned(), "LEC".to_owned()]))
+                    Ok(if year == 2026 {
+                        codes(&["VER", "LEC"])
                     } else {
-                        Ok(HashSet::new())
-                    }
+                        HashSet::new()
+                    })
                 },
                 || async { Ok(HashSet::new()) },
             )
             .await
         );
-
-        assert_eq!(roster, HashSet::from(["VER".to_owned(), "LEC".to_owned()]));
+        assert_eq!(roster, codes(&["VER", "LEC"]));
     }
 
     #[tokio::test]
@@ -379,28 +290,26 @@ mod tests {
 
     #[test]
     fn decodes_jolpica_race_podium_results() {
-        let response = assert_ok!(serde_json::from_str::<ResultsResponse>(
+        let response = assert_ok!(serde_json::from_str::<
+            JolpicaResponse<RaceTableData<ResultRace>>,
+        >(
             r#"{
-                "MRData": {
-                    "RaceTable": {
-                        "season": "2026",
-                        "round": "1",
-                        "Races": [{
-                            "season": "2026",
-                            "round": "1",
-                            "raceName": "Australian Grand Prix",
-                            "Results": [
-                                { "position": "1", "Driver": { "code": "RUS" } },
-                                { "position": "2", "Driver": { "code": "ANT" } },
-                                { "position": "3", "Driver": { "code": "LEC" } }
-                            ]
-                        }]
-                    }
-                }
+                "MRData": { "RaceTable": { "season": "2026", "round": "1", "Races": [{
+                    "season": "2026", "round": "1", "raceName": "Australian Grand Prix",
+                    "Results": [
+                        { "position": "1", "Driver": { "code": "RUS" } },
+                        { "position": "2", "Driver": { "code": "ANT" } },
+                        { "position": "3", "Driver": { "code": "LEC" } }
+                    ]
+                }] } }
             }"#,
         ));
 
-        let result = assert_some!(extract_race_result(2026, 1, response));
+        let result = assert_some!(extract_race_result(
+            2026,
+            1,
+            response.mr_data.race_table.races
+        ));
         assert_eq!(result.season, 2026);
         assert_eq!(result.round, 1);
         assert_eq!(result.race_name, "Australian Grand Prix");
@@ -409,18 +318,15 @@ mod tests {
 
     #[test]
     fn returns_none_when_race_has_no_results_yet() {
-        let response = assert_ok!(serde_json::from_str::<ResultsResponse>(
-            r#"{
-                "MRData": {
-                    "RaceTable": {
-                        "season": "2026",
-                        "round": "24",
-                        "Races": []
-                    }
-                }
-            }"#,
+        let response = assert_ok!(serde_json::from_str::<
+            JolpicaResponse<RaceTableData<ResultRace>>,
+        >(
+            r#"{ "MRData": { "RaceTable": { "season": "2026", "round": "24", "Races": [] } } }"#,
         ));
-
-        assert_none!(extract_race_result(2026, 24, response));
+        assert_none!(extract_race_result(
+            2026,
+            24,
+            response.mr_data.race_table.races
+        ));
     }
 }

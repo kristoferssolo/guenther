@@ -19,9 +19,7 @@ pub struct Weekend {
 
 impl Weekend {
     fn of(race: &ScheduledRace, time_zone: &TimeZone) -> Result<Self> {
-        let race_day = to_jiff(race.start)?
-            .to_zoned_datetime(time_zone.clone())
-            .date();
+        let race_day = zoned(race.start, time_zone)?.date();
         let since_friday = race_day.weekday().since(Weekday::Friday);
         let friday = race_day.checked_sub(i64::from(since_friday).days())?;
         let monday = friday.checked_add(3.days())?;
@@ -110,7 +108,7 @@ impl Season {
 ///
 /// Returns an error when `now` is out of range.
 pub fn current_year(time_zone: &TimeZone, now: DateTime<Utc>) -> Result<u32> {
-    let year = to_jiff(now)?.to_zoned_datetime(time_zone.clone()).year();
+    let year = zoned(now, time_zone)?.year();
     u32::try_from(year).map_err(|_| WrappedError::TimeOutOfRange)
 }
 
@@ -138,20 +136,12 @@ fn to_chrono(time: Timestamp) -> Result<DateTime<Utc>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::utc;
     use claims::{assert_ok, assert_some};
     use rstest::rstest;
 
-    fn utc(rfc3339: &str) -> DateTime<Utc> {
-        assert_ok!(DateTime::parse_from_rfc3339(rfc3339)).with_timezone(&Utc)
-    }
-
     fn race(round: u32, start: &str) -> ScheduledRace {
-        ScheduledRace {
-            season: 2026,
-            round,
-            name: format!("Round {round}"),
-            start: utc(start),
-        }
+        crate::test_support::race(round, format!("Round {round}"), start)
     }
 
     fn riga() -> TimeZone {

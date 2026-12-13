@@ -10,13 +10,13 @@
 use crate::{
     MiniApp,
     api::{self, ApiError},
-    init_data::hmac_sha256,
+    init_data::HmacKey,
 };
 use axum::{
     Json,
     extract::{Path, RawQuery, State},
     http::{
-        HeaderMap, HeaderValue, StatusCode,
+        HeaderMap, StatusCode,
         header::{CACHE_CONTROL, CONTENT_TYPE, HOST},
     },
     response::{IntoResponse, Response},
@@ -24,18 +24,13 @@ use axum::{
 use chrono::{DateTime, TimeDelta, Utc};
 use guenther_core::telemetry::ErrorChain;
 use guenther_wrapped::album;
-use hmac::Mac;
 use serde::Serialize;
-use sha2::Sha256;
-use std::fmt::{self, Debug, Formatter};
 use teloxide::{
     prelude::*,
     types::{InlineQueryResult, InlineQueryResultPhoto},
 };
 use tracing::{error, info};
 use url::Url;
-
-type HmacSha256 = hmac::Hmac<Sha256>;
 
 /// How long a cover link works; Telegram fetches it when the message is sent.
 const COVER_LINK_AGE: TimeDelta = TimeDelta::hours(24);
@@ -55,32 +50,22 @@ impl Cover {
 }
 
 /// Signs and checks cover links.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct CoverSigner {
-    mac: HmacSha256,
+    key: HmacKey,
 }
 
 impl CoverSigner {
     /// Sign links with a key derived from `bot_token`.
     pub fn new(bot_token: &str) -> Self {
-        let key = hmac_sha256(b"WrappedCover")
-            .chain_update(bot_token)
-            .finalize()
-            .into_bytes();
         Self {
-            mac: hmac_sha256(&key),
+            key: HmacKey::derive(b"WrappedCover", bot_token),
         }
     }
 
     /// The hex signature of `cover`.
     pub fn sign(&self, cover: Cover) -> String {
-        hex::encode(
-            self.mac
-                .clone()
-                .chain_update(cover.message())
-                .finalize()
-                .into_bytes(),
-        )
+        self.key.sign_hex(&cover.message())
     }
 
     /// Whether `signature` signs `cover` and the link has not expired at
@@ -90,17 +75,7 @@ impl CoverSigner {
         if cover.expires < now.timestamp() || hex::decode_to_slice(signature, &mut tag).is_err() {
             return false;
         }
-        self.mac
-            .clone()
-            .chain_update(cover.message())
-            .verify_slice(&tag)
-            .is_ok()
-    }
-}
-
-impl Debug for CoverSigner {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CoverSigner").finish_non_exhaustive()
+        self.key.verify(&cover.message(), &tag).is_ok()
     }
 }
 
@@ -117,13 +92,11 @@ pub async fn share(
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
-    let mut response = prepare(&app, &headers, query.as_deref(), Utc::now())
-        .await
-        .unwrap_or_else(IntoResponse::into_response);
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    api::no_store(
+        prepare(&app, &headers, query.as_deref(), Utc::now())
+            .await
+            .unwrap_or_else(IntoResponse::into_response),
+    )
 }
 
 async fn prepare(
@@ -134,11 +107,7 @@ async fn prepare(
 ) -> Result<Response, ApiError> {
     let (report, user) = api::caller_report(app, headers, query, now).await?;
     let season = report.season;
-    let person = report
-        .people
-        .iter()
-        .find(|person| person.user_id == user.id)
-        .ok_or(ApiError::NotAMember)?;
+    let person = report.person(user.id).ok_or(ApiError::NotAMember)?;
     let origin = headers
         .get(HOST)
         .and_then(|host| host.to_str().ok())
@@ -195,10 +164,7 @@ pub async fn cover(
         Err(err) => return err.into_response(),
     };
     let rendered = tokio::task::spawn_blocking(move || {
-        let person = report
-            .people
-            .iter()
-            .find(|person| person.user_id == user_id)?;
+        let person = report.person(user_id)?;
         Some(album::render_cover_jpeg(&report, person))
     })
     .await;

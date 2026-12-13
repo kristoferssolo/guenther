@@ -1,4 +1,5 @@
-use guenther_core::telegram_file::TelegramFileError;
+use guenther_core::{telegram_file::TelegramFileError, utils::UserIdOutOfRange};
+use std::fmt;
 use thiserror::Error;
 
 pub type Result<T> = std::result::Result<T, BingoError>;
@@ -41,20 +42,11 @@ pub enum BingoError {
     #[error("The center cell is marked automatically and cannot be changed")]
     FreeCell,
 
-    #[error("Telegram user ID {0} does not fit in the database")]
-    UserIdOutOfRange(u64),
+    #[error(transparent)]
+    UserIdOutOfRange(#[from] UserIdOutOfRange),
 
-    #[error("Database contains invalid Telegram user ID {0}")]
-    InvalidStoredUserId(i64),
-
-    #[error("Database contains invalid bingo entry number {0}")]
-    InvalidStoredEntryNumber(i64),
-
-    #[error("Database contains unknown game state `{0}`")]
-    InvalidStoredGameState(String),
-
-    #[error("Database contains invalid bingo cell position {0}")]
-    InvalidStoredCellPosition(i64),
+    #[error("Database contains invalid {field} `{value}`")]
+    InvalidStored { field: &'static str, value: String },
 }
 
 impl BingoError {
@@ -70,5 +62,12 @@ impl BingoError {
                 | Self::FreeCell
                 | Self::UserIdOutOfRange(_)
         )
+    }
+
+    pub fn invalid_stored(field: &'static str, value: &(impl fmt::Display + ?Sized)) -> Self {
+        Self::InvalidStored {
+            field,
+            value: value.to_string(),
+        }
     }
 }

@@ -3,10 +3,11 @@ mod predictions;
 mod schedule;
 mod standings;
 
-use crate::{error::Result, predictions::RacePredictions};
+use crate::{error::Result, predictions::PredictionStore};
 use chrono::{DateTime, Utc};
 use guenther_core::config::F1Config;
 use reqwest::Client;
+use serde::Deserialize;
 use sqlx::SqlitePool;
 use teloxide::types::ChatId;
 
@@ -14,12 +15,76 @@ pub use crate::error::F1Error;
 pub use crate::predictions::{PredictionUser, StandingRow};
 pub use crate::schedule::{ScheduleView, ScheduledRace};
 
+pub(crate) const API_BASE_URL: &str = "https://api.jolpi.ca/ergast/f1";
+
+/// Shared outer envelope for Jolpica Ergast JSON responses.
+#[derive(Debug, Deserialize)]
+pub(crate) struct JolpicaResponse<T> {
+    #[serde(rename = "MRData")]
+    pub(crate) mr_data: T,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(crate) struct RaceTableData<T> {
+    pub(crate) race_table: RaceTable<T>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(crate) struct RaceTable<T> {
+    pub(crate) races: Vec<T>,
+}
+
+pub(crate) async fn fetch_jolpica<T>(
+    client: &Client,
+    url: &str,
+    resource: &'static str,
+) -> Result<T>
+where
+    T: for<'de> Deserialize<'de>,
+{
+    client
+        .get(url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|source| F1Error::Fetch { resource, source })?
+        .json::<JolpicaResponse<T>>()
+        .await
+        .map(|response| response.mr_data)
+        .map_err(|source| F1Error::Decode { resource, source })
+}
+
+pub(crate) async fn fetch_races<T>(
+    client: &Client,
+    url: &str,
+    resource: &'static str,
+) -> Result<Vec<T>>
+where
+    T: for<'de> Deserialize<'de>,
+{
+    Ok(fetch_jolpica::<RaceTableData<T>>(client, url, resource)
+        .await?
+        .race_table
+        .races)
+}
+
+pub(crate) const fn position_medal(position: usize) -> &'static str {
+    match position {
+        1 => "🥇 ",
+        2 => "🥈 ",
+        3 => "🥉 ",
+        _ => "",
+    }
+}
+
 /// Fetches and formats Formula 1 data using one reusable HTTP client
 #[derive(Debug, Clone)]
 pub struct F1 {
     http: Client,
     config: F1Config,
-    predictions: RacePredictions,
+    predictions: PredictionStore,
 }
 
 impl F1 {
@@ -35,7 +100,7 @@ impl F1 {
         Ok(Self {
             http,
             config,
-            predictions: RacePredictions::new(pool, config.utc_offset),
+            predictions: PredictionStore::new(pool),
         })
     }
 
@@ -87,9 +152,16 @@ impl F1 {
         input: &str,
         now: DateTime<Utc>,
     ) -> Result<String> {
-        self.predictions
-            .predict(&self.http, chat_id, user, input, now)
-            .await
+        predictions::predict(
+            &self.predictions,
+            &self.http,
+            self.config.utc_offset,
+            chat_id,
+            user,
+            input,
+            now,
+        )
+        .await
     }
 
     /// Fetch any newly available race results and format this chat's prediction standings
@@ -98,7 +170,7 @@ impl F1 {
     ///
     /// Returns an error if Jolpica or SQLite fails.
     pub async fn predictions(&self, chat_id: ChatId, now: DateTime<Utc>) -> Result<Vec<String>> {
-        self.predictions.standings(&self.http, chat_id, now).await
+        predictions::standings(&self.predictions, &self.http, chat_id, now).await
     }
 
     /// Fetch any newly available race results and rank this chat's predictions for `season`
@@ -112,8 +184,6 @@ impl F1 {
         season: u32,
         now: DateTime<Utc>,
     ) -> Result<Vec<StandingRow>> {
-        self.predictions
-            .season_standings(&self.http, chat_id, season, now)
-            .await
+        predictions::season_standings(&self.predictions, &self.http, chat_id, season, now).await
     }
 }

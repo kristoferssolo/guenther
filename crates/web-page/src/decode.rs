@@ -61,18 +61,12 @@ mod tests {
         "text/html",
         "<meta http-equiv=\"Content-Type\" content=\"text/html; charset=windows-1251\">"
     )]
+    #[case::header_wins_over_meta(
+        "text/html; charset=windows-1251",
+        "<meta charset=\"iso-8859-1\">"
+    )]
     fn decodes_declared_charset(#[case] content_type: &str, #[case] head: &str) {
         let html = decode_html(&page(head, CYRILLIC_1251), content_type);
-
-        assert!(html.contains("<p>Привет</p>"), "{html}");
-    }
-
-    #[test]
-    fn header_charset_wins_over_meta() {
-        let html = decode_html(
-            &page("<meta charset=\"iso-8859-1\">", CYRILLIC_1251),
-            "text/html; charset=windows-1251",
-        );
 
         assert!(html.contains("<p>Привет</p>"), "{html}");
     }

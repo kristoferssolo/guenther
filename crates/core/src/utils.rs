@@ -1,6 +1,6 @@
 use std::{ffi::OsStr, path::Path};
 use strum::{Display, EnumString, IntoStaticStr};
-use teloxide::types::{Chat, LinkPreviewOptions, Message};
+use teloxide::types::{Chat, LinkPreviewOptions, Message, UserId};
 use thiserror::Error;
 use tokio::{fs::File, io::AsyncReadExt};
 use tracing::warn;
@@ -103,6 +103,15 @@ pub struct MessageSender {
 #[error("Telegram user id `{0}` does not fit in the database")]
 pub struct UserIdOutOfRange(pub u64);
 
+/// Convert a Telegram [`UserId`] into SQLite's signed 64-bit integer.
+///
+/// # Errors
+///
+/// Returns [`UserIdOutOfRange`] when the id exceeds `i64::MAX`.
+pub fn user_id_to_i64(id: UserId) -> Result<i64, UserIdOutOfRange> {
+    i64::try_from(id.0).map_err(|_| UserIdOutOfRange(id.0))
+}
+
 impl MessageSender {
     /// The sender of `msg`.
     ///
@@ -114,7 +123,7 @@ impl MessageSender {
         let sender = match (&msg.sender_chat, &msg.from) {
             (Some(chat), _) => Self::chat(chat),
             (None, Some(user)) => Self {
-                id: i64::try_from(user.id.0).map_err(|_| UserIdOutOfRange(user.id.0))?,
+                id: user_id_to_i64(user.id)?,
                 name: user.full_name(),
                 is_bot: user.is_bot,
             },
@@ -223,7 +232,6 @@ fn split_message_with_budget(text: &str, max_units: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use claims::{assert_none, assert_some_eq};
     use rstest::rstest;
 
     #[rstest]
@@ -234,29 +242,14 @@ mod tests {
         assert_eq!(detect_from_mime(mime_type), expected);
     }
 
-    #[test]
-    fn detect_media_kind_by_extension() {
-        assert_some_eq!(
-            detect_from_extension(Path::new("video.mp4")),
-            MediaKind::Video
-        );
-        assert_some_eq!(
-            detect_from_extension(Path::new("image.jpg")),
-            MediaKind::Image
-        );
-        assert_none!(detect_from_extension(Path::new("unknown.txt")));
-    }
-
-    #[test]
-    fn media_kind_case_insensitive() {
-        assert_some_eq!(
-            detect_from_extension(Path::new("VIDEO.MP4")),
-            MediaKind::Video
-        );
-        assert_some_eq!(
-            detect_from_extension(Path::new("IMAGE.JPG")),
-            MediaKind::Image
-        );
+    #[rstest]
+    #[case("video.mp4", Some(MediaKind::Video))]
+    #[case("VIDEO.MP4", Some(MediaKind::Video))]
+    #[case("image.jpg", Some(MediaKind::Image))]
+    #[case("IMAGE.JPG", Some(MediaKind::Image))]
+    #[case("unknown.txt", None)]
+    fn detect_media_kind_by_extension(#[case] name: &str, #[case] expected: Option<MediaKind>) {
+        assert_eq!(detect_from_extension(Path::new(name)), expected);
     }
 
     #[test]

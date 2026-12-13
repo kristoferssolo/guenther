@@ -218,8 +218,7 @@ impl WrappedStore {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Seat, Wrapped};
-    use chrono::{DateTime, Utc};
+    use crate::{Seat, Wrapped, test_support::utc};
     use claims::{assert_ok, assert_some};
     use jiff::tz::TimeZone;
     use sqlx::SqlitePool;
@@ -233,10 +232,6 @@ mod tests {
     const BOT: i64 = 5;
     /// Opted back in with message 50 at 2026-02-10 12:00:00.
     const EVE: i64 = 6;
-
-    fn utc(rfc3339: &str) -> DateTime<Utc> {
-        assert_ok!(DateTime::parse_from_rfc3339(rfc3339)).with_timezone(&Utc)
-    }
 
     async fn insert_text(
         pool: &SqlitePool,
@@ -264,31 +259,6 @@ mod tests {
         );
     }
 
-    async fn insert_message(
-        pool: &SqlitePool,
-        chat_id: ChatId,
-        message_id: i64,
-        sender_id: i64,
-        is_bot: bool,
-        created_at: &str,
-    ) {
-        insert_text(
-            pool, chat_id, message_id, sender_id, is_bot, created_at, "hi",
-        )
-        .await;
-    }
-
-    async fn insert_link(
-        pool: &SqlitePool,
-        message_id: i64,
-        sender_id: i64,
-        is_bot: bool,
-        created_at: &str,
-        text: &str,
-    ) {
-        insert_text(pool, CHAT, message_id, sender_id, is_bot, created_at, text).await;
-    }
-
     async fn opt_out(pool: &SqlitePool, user_id: i64, since: Option<&str>) {
         assert_ok!(
             sqlx::query(
@@ -308,73 +278,71 @@ mod tests {
     #[tokio::test]
     async fn reports_leave_out_bots_chat_senders_and_opted_out_users() {
         let pool = assert_ok!(guenther_core::db::connect("sqlite::memory:").await);
-        insert_message(&pool, CHAT, 1, ALICE, false, "2026-02-01 10:00:00").await;
-        insert_message(&pool, CHAT, 2, BOT, true, "2026-02-01 10:00:01").await;
-        insert_message(&pool, CHAT, 3, CHAT.0, false, "2026-02-01 10:00:02").await;
-        // Stored before the opt-out command, which deletes rows like these.
-        insert_message(&pool, CHAT, 4, DAVE, false, "2026-02-01 10:00:03").await;
-        insert_message(&pool, CHAT, 5, EVE, false, "2026-02-05 10:00:00").await;
-        insert_message(&pool, CHAT, 49, EVE, false, "2026-02-10 12:00:00").await;
-        insert_message(&pool, CHAT, 51, EVE, false, "2026-02-10 12:00:00").await;
-        insert_message(&pool, CHAT, 60, ALICE, false, "2027-01-01 00:00:00").await;
-        insert_message(&pool, OTHER_CHAT, 1, ALICE, false, "2026-02-01 10:00:00").await;
+        // Stored before the opt-out command, which deletes rows like Dave's and Eve's earlier ones.
+        for (chat, id, sender, is_bot, at, text) in [
+            (CHAT, 1, ALICE, false, "2026-02-01 10:00:00", "hi"),
+            (CHAT, 2, BOT, true, "2026-02-01 10:00:01", "hi"),
+            (CHAT, 3, CHAT.0, false, "2026-02-01 10:00:02", "hi"),
+            (CHAT, 4, DAVE, false, "2026-02-01 10:00:03", "hi"),
+            (CHAT, 5, EVE, false, "2026-02-05 10:00:00", "hi"),
+            (CHAT, 49, EVE, false, "2026-02-10 12:00:00", "hi"),
+            (CHAT, 51, EVE, false, "2026-02-10 12:00:00", "hi"),
+            (CHAT, 60, ALICE, false, "2027-01-01 00:00:00", "hi"),
+            (OTHER_CHAT, 1, ALICE, false, "2026-02-01 10:00:00", "hi"),
+            // Last season's post makes this season's post of the video a repost.
+            (
+                CHAT,
+                70,
+                ALICE,
+                false,
+                "2025-12-01 10:00:00",
+                "https://youtu.be/a",
+            ),
+            (
+                CHAT,
+                71,
+                ALICE,
+                false,
+                "2026-02-02 10:00:00",
+                "https://www.youtube.com/watch?v=a and https://formula1.com/x",
+            ),
+            (
+                CHAT,
+                72,
+                BOT,
+                true,
+                "2026-02-02 10:00:01",
+                "https://bot.example",
+            ),
+            (
+                CHAT,
+                73,
+                DAVE,
+                false,
+                "2026-02-02 10:00:02",
+                "https://dave.example",
+            ),
+            (
+                CHAT,
+                74,
+                EVE,
+                false,
+                "2026-02-02 10:00:03",
+                "https://eve.example",
+            ),
+            (
+                CHAT,
+                75,
+                EVE,
+                false,
+                "2026-02-11 10:00:00",
+                "https://eve.example/a",
+            ),
+        ] {
+            insert_text(&pool, chat, id, sender, is_bot, at, text).await;
+        }
         opt_out(&pool, DAVE, None).await;
         opt_out(&pool, EVE, Some("2026-02-10 12:00:00")).await;
-        // Last season's post makes this season's post of the video a repost.
-        insert_link(
-            &pool,
-            70,
-            ALICE,
-            false,
-            "2025-12-01 10:00:00",
-            "https://youtu.be/a",
-        )
-        .await;
-        insert_link(
-            &pool,
-            71,
-            ALICE,
-            false,
-            "2026-02-02 10:00:00",
-            "https://www.youtube.com/watch?v=a and https://formula1.com/x",
-        )
-        .await;
-        insert_link(
-            &pool,
-            72,
-            BOT,
-            true,
-            "2026-02-02 10:00:01",
-            "https://bot.example",
-        )
-        .await;
-        insert_link(
-            &pool,
-            73,
-            DAVE,
-            false,
-            "2026-02-02 10:00:02",
-            "https://dave.example",
-        )
-        .await;
-        insert_link(
-            &pool,
-            74,
-            EVE,
-            false,
-            "2026-02-02 10:00:03",
-            "https://eve.example",
-        )
-        .await;
-        insert_link(
-            &pool,
-            75,
-            EVE,
-            false,
-            "2026-02-11 10:00:00",
-            "https://eve.example/a",
-        )
-        .await;
 
         let wrapped = assert_ok!(Wrapped::new(pool, TimeZone::UTC));
         let season = assert_ok!(wrapped.season(2026, &[], utc("2027-02-01T00:00:00Z")));

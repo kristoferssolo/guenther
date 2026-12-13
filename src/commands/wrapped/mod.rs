@@ -29,16 +29,19 @@ pub(super) async fn answer_wrapped(
     if argument.eq_ignore_ascii_case("album") {
         return send_wrapped_album(bot, message, context, rest).await;
     }
-    let Some(command) = WrappedAdminCommand::parse(argument, rest) else {
+    let Ok(command) = argument.parse::<WrappedAdminCommand>() else {
         let usage = if is_admin_chat(message.chat.id, context.admin.chat_id) {
             USAGE_ADMIN
         } else {
             USAGE
         };
-        send_wrapped_setting(bot, message, context.chat_messages, input, usage).await?;
+        let reply = wrapped_setting_reply(message, context.chat_messages, input, usage).await;
+        bot.send_message(message.chat.id, reply)
+            .reply_parameters(ReplyParameters::new(message.id))
+            .await?;
         return Ok(());
     };
-    admin::answer(bot, message.chat.id, command, context).await
+    admin::answer(bot, message.chat.id, command, rest, context).await
 }
 
 const USAGE: &str = "Usage: /wrapped album|optout|optin";
@@ -135,6 +138,15 @@ async fn send_wrapped_album(
     Ok(())
 }
 
+/// The personal sender of `message`, excluding anonymous admins and channels
+/// whose placeholder `from` user is accompanied by `sender_chat`.
+fn sender(message: &Message) -> Option<&teloxide::types::User> {
+    message
+        .from
+        .as_ref()
+        .filter(|_| message.sender_chat.is_none())
+}
+
 /// The album of the sender of `message` for the `[season]` in `input`, or a
 /// reply saying why there is none.
 async fn wrapped_album(
@@ -143,11 +155,7 @@ async fn wrapped_album(
     input: &str,
     now: DateTime<Utc>,
 ) -> Result<album::Album, String> {
-    // Anonymous admins and channels send with a placeholder `from` user.
-    let user_id = message
-        .from
-        .as_ref()
-        .filter(|_| message.sender_chat.is_none())
+    let user_id = sender(message)
         .and_then(|user| i64::try_from(user.id.0).ok())
         .ok_or("Send /wrapped album from your own account.")?;
     let year =
@@ -158,12 +166,16 @@ async fn wrapped_album(
             "Wrapped albums are sent in the Wrapped chat or in a private chat with me.".to_owned(),
         );
     }
-    let (sticker, gif) = match report
+    let Some(person_index) = report
         .people
         .iter()
-        .find(|person| person.user_id == user_id)
-        .map(|person| &person.seat)
-    {
+        .position(|person| person.user_id == user_id)
+    else {
+        return Err(format!(
+            "Nothing of yours was recorded in the {year} season."
+        ));
+    };
+    let (sticker, gif) = match report.people.get(person_index).map(|person| &person.seat) {
         Some(Seat::Race(stats)) => {
             let media = context.wrapped_media;
             tokio::join!(
@@ -174,23 +186,20 @@ async fn wrapped_album(
         _ => (None, None),
     };
     let rendered = tokio::task::spawn_blocking(move || {
-        let person = report
-            .people
-            .iter()
-            .find(|person| person.user_id == user_id)?;
+        let Some(person) = report.people.get(person_index) else {
+            return Err(format!(
+                "Nothing of yours was recorded in the {year} season."
+            ));
+        };
         let pit_wall = album::PitWall::decode(sticker.as_deref(), gif.as_deref());
-        Some(album::render(&report, person, &pit_wall))
+        album::render(&report, person, &pit_wall).map_err(|err| {
+            warn!(error = %ErrorChain(&err), "Failed to render a Wrapped album");
+            "Failed to render your Wrapped album.".to_owned()
+        })
     })
     .await;
     match rendered {
-        Ok(Some(Ok(album))) => Ok(album),
-        Ok(None) => Err(format!(
-            "Nothing of yours was recorded in the {year} season."
-        )),
-        Ok(Some(Err(err))) => {
-            warn!(error = %ErrorChain(&err), "Failed to render a Wrapped album");
-            Err("Failed to render your Wrapped album.".to_owned())
-        }
+        Ok(result) => result,
         Err(err) => {
             warn!(error = %ErrorChain(&err), "Wrapped album rendering stopped");
             Err("Failed to render your Wrapped album.".to_owned())
@@ -218,20 +227,6 @@ enum WrappedSetting {
     OptIn,
 }
 
-/// Answer `/wrapped` with a reply to the command.
-async fn send_wrapped_setting(
-    bot: &Bot,
-    message: &Message,
-    chat_messages: &ChatMessages,
-    input: &str,
-    usage: &'static str,
-) -> ResponseResult<Message> {
-    let reply = wrapped_setting_reply(message, chat_messages, input, usage).await;
-    bot.send_message(message.chat.id, reply)
-        .reply_parameters(ReplyParameters::new(message.id))
-        .await
-}
-
 /// Apply `/wrapped optout` or `/wrapped optin` for the sender of `message`
 /// in its chat, and describe the outcome; `usage` for any other `input`.
 async fn wrapped_setting_reply(
@@ -250,12 +245,7 @@ async fn wrapped_setting_reply(
     if message.forward_origin().is_some() {
         return "Send /wrapped yourself instead of forwarding it.";
     }
-    // Anonymous admins and channels send with a placeholder `from` user.
-    let Some(user) = message
-        .from
-        .as_ref()
-        .filter(|_| message.sender_chat.is_none())
-    else {
+    let Some(user) = sender(message) else {
         return "Send /wrapped from your own account.";
     };
     let chat_id = message.chat.id;

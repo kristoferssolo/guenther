@@ -20,7 +20,7 @@ use guenther_media::{
     cache::MediaCache, download::platform::Downloader, link::MediaLink, media_posts::MediaPosts,
 };
 use guenther_mini_app::{MediaFiles, MiniApp};
-use guenther_voice_lines::{VoiceLines, inline::answer_inline_query};
+use guenther_voice_lines::{VoiceLines, answer_inline_query};
 use guenther_wrapped::{FinalePost, VerdictStore, Wrapped};
 use std::{net::SocketAddr, sync::Arc, time::Instant};
 use teloxide::{
@@ -112,24 +112,31 @@ async fn main() -> color_eyre::Result<()> {
         .wrap_err("Failed to build the Wrapped Mini App link")?;
     finale_post.start(&bot, &f1, &wrapped);
 
-    let downloader = Downloader::new(config.cobalt.clone())?;
+    let ffmpeg = Ffmpeg::new(&config.ffmpeg);
     let handlers = MediaHandlers::new(
         &config.platforms,
-        downloader,
-        MediaFitter::new(Ffmpeg::new(&config.ffmpeg), upload_limits),
+        Downloader::new(config.cobalt.clone())?,
+        MediaFitter::new(ffmpeg.clone(), upload_limits),
         comments.clone(),
     )?
     .with_stickers(load_stickers(&bot, &config).await);
     #[cfg(feature = "llm-captions")]
-    let (handlers, replies, verdicts) =
-        enable_llm(handlers, &config, &comments, &telegram_files, &pool, &me)?;
+    let (handlers, replies, verdicts) = enable_llm(
+        handlers,
+        &config,
+        &ffmpeg,
+        &comments,
+        &telegram_files,
+        &pool,
+        &me,
+    )?;
     log_enabled_platforms(&handlers);
 
     let mini_app = MiniApp::new(
         bot.clone(),
         telegram_files.clone(),
         StoredMedia::new(&config.wrapped_media_dir),
-        Ffmpeg::new(&config.ffmpeg),
+        ffmpeg,
         wrapped.clone(),
         f1.clone(),
     )?;
@@ -137,12 +144,6 @@ async fn main() -> color_eyre::Result<()> {
     let mini_app = mini_app.with_verdicts(verdicts);
     let wrapped_media = mini_app.media().clone();
     start_mini_app(config.http_addr, mini_app).await?;
-    let wrapped_verdicts = VerdictStore::new(pool.clone());
-
-    let status = Arc::new(BotStatus::new(handlers.clone(), media_cache.clone()));
-
-    #[cfg(feature = "bingo")]
-    let bingo_store = BingoStore::new(pool);
 
     let state = AppState {
         bot_name,
@@ -154,21 +155,22 @@ async fn main() -> color_eyre::Result<()> {
         chat_messages,
         wrapped,
         finale_post,
-        wrapped_verdicts,
+        wrapped_verdicts: VerdictStore::new(pool.clone()),
         wrapped_media,
         #[cfg(feature = "bingo")]
         telegram_files,
         #[cfg(feature = "llm-captions")]
         replies,
-        status,
+        status: Arc::new(BotStatus::new(handlers.clone(), media_cache.clone())),
     };
 
     #[cfg_attr(not(feature = "bingo"), allow(unused_mut))]
     let mut deps = dptree::deps![handlers, state, media_cache];
     #[cfg(feature = "bingo")]
-    deps.insert(bingo_store);
-    #[cfg(feature = "bingo")]
-    deps.insert(AdminCache::default());
+    {
+        deps.insert(BingoStore::new(pool));
+        deps.insert(AdminCache::default());
+    }
 
     Dispatcher::builder(bot, schema())
         .dependencies(deps)
@@ -261,6 +263,7 @@ fn schema() -> UpdateHandler<color_eyre::Report> {
 fn enable_llm(
     handlers: MediaHandlers,
     config: &Config,
+    ffmpeg: &Ffmpeg,
     comments: &Arc<Comments>,
     files: &TelegramFiles,
     pool: &SqlitePool,
@@ -280,7 +283,7 @@ fn enable_llm(
     let owner = config.chat_id.map(ChatId).and_then(ChatId::as_user);
     let captioner = Captioner::new(
         openrouter,
-        Ffmpeg::new(&config.ffmpeg),
+        ffmpeg.clone(),
         comments.clone(),
         PromptStore::new(pool.clone()),
         owner,

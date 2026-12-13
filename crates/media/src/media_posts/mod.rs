@@ -1,10 +1,6 @@
-mod period;
 mod report;
 
-pub use crate::media_posts::{
-    period::StatsPeriod,
-    report::{LinkStats, ShareCount},
-};
+pub use crate::media_posts::report::{LinkStats, ShareCount, StatsPeriod};
 
 use crate::link::MediaLink;
 use chrono::{DateTime, Utc};
@@ -208,10 +204,11 @@ async fn platform_counts(
     chat_id: ChatId,
     since: Option<&str>,
 ) -> Result<Vec<ShareCount>> {
-    let rows = sqlx::query!(
+    Ok(sqlx::query_as!(
+        ShareCount,
         r#"
         SELECT
-            platform,
+            platform AS "label",
             COUNT(*) AS "count!: i64"
         FROM
             media_posts
@@ -231,14 +228,7 @@ async fn platform_counts(
         since,
     )
     .fetch_all(connection)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| ShareCount {
-            label: row.platform,
-            count: row.count,
-        })
-        .collect())
+    .await?)
 }
 
 /// Links shared more than once, grouped by cache key so URL variants of the
@@ -290,10 +280,11 @@ async fn top_links(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
-    use claims::{assert_ok, assert_ok_eq, assert_some};
+    use crate::test_support::utc;
+    use claims::{assert_ok, assert_ok_eq};
     use guenther_core::config::Platform;
-    use serde_json::json;
+    use rstest::rstest;
+    use serde_json::{Value, json};
 
     const CHAT: ChatId = ChatId(-100);
     const OTHER_CHAT: ChatId = ChatId(-200);
@@ -303,7 +294,7 @@ mod tests {
     }
 
     fn at(day: u32) -> DateTime<Utc> {
-        assert_some!(Utc.with_ymd_and_hms(2026, 11, day, 12, 0, 0).single())
+        utc(2026, 11, day)
     }
 
     fn link(platform: Platform, cache_key: &str, url: &str) -> MediaLink {
@@ -432,35 +423,33 @@ mod tests {
         assert_eq!(stats.total(), 2);
     }
 
-    fn message(sender_chat: Option<&serde_json::Value>) -> Message {
-        assert_ok!(serde_json::from_value(json!({
+    #[rstest]
+    #[case::user(None, false, 7, "Alice Smith")]
+    #[case::sender_chat(
+        Some(json!({ "id": -300, "type": "channel", "title": "News" })),
+        true,
+        -300,
+        "News"
+    )]
+    fn resolves_post_sender(
+        #[case] sender_chat: Option<Value>,
+        #[case] cache_hit: bool,
+        #[case] expected_id: i64,
+        #[case] expected_name: &str,
+    ) {
+        let msg: Message = assert_ok!(serde_json::from_value(json!({
             "message_id": 5,
             "date": 1_763_035_200,
             "chat": { "id": CHAT.0, "type": "supergroup", "title": "Group" },
             "from": { "id": 7, "is_bot": false, "first_name": "Alice", "last_name": "Smith" },
             "sender_chat": sender_chat,
             "text": "https://www.tiktok.com/@a/video/1",
-        })))
-    }
-
-    #[test]
-    fn sender_is_the_user_with_their_full_name() {
-        let post = assert_ok!(MediaPost::new(&message(None), &tiktok(), false));
+        })));
+        let post = assert_ok!(MediaPost::new(&msg, &tiktok(), cache_hit));
         assert_eq!(
             (post.sender_id, post.sender_name.as_str()),
-            (7, "Alice Smith")
+            (expected_id, expected_name)
         );
         assert_eq!((post.chat_id, post.message_id), (CHAT, MessageId(5)));
-    }
-
-    #[test]
-    fn sender_chat_takes_precedence_over_the_placeholder_user() {
-        let sender_chat = json!({ "id": -300, "type": "channel", "title": "News" });
-        let post = assert_ok!(MediaPost::new(
-            &message(Some(&sender_chat)),
-            &tiktok(),
-            true
-        ));
-        assert_eq!((post.sender_id, post.sender_name.as_str()), (-300, "News"));
     }
 }

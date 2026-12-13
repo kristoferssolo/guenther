@@ -1,10 +1,7 @@
 use crate::{
     error::{BingoError, Result},
     model::KnownUser,
-    store::{
-        BingoStore,
-        id::{db_user_id, user_id_from_db},
-    },
+    store::{BingoStore, db_user_id, user_id_from_db},
 };
 use teloxide::types::{ChatId, UserId};
 
@@ -75,13 +72,7 @@ impl BingoStore {
         )
         .fetch_optional(&self.pool)
         .await?
-        .map(|row| -> Result<KnownUser> {
-            Ok(KnownUser {
-                user_id: user_id_from_db(row.user_id)?,
-                username: row.username,
-                display_name: row.display_name,
-            })
-        })
+        .map(|row| decode_user(row.user_id, row.username, row.display_name))
         .transpose()?
         .ok_or_else(|| {
             BingoError::NotFound(format!("User `{user_id}` has not been seen in this chat"))
@@ -112,13 +103,7 @@ impl BingoStore {
         )
         .fetch_optional(&self.pool)
         .await?
-        .map(|row| -> Result<KnownUser> {
-            Ok(KnownUser {
-                user_id: user_id_from_db(row.user_id)?,
-                username: row.username,
-                display_name: row.display_name,
-            })
-        })
+        .map(|row| decode_user(row.user_id, row.username, row.display_name))
         .transpose()?
         .ok_or_else(|| {
             BingoError::NotFound(format!(
@@ -126,4 +111,12 @@ impl BingoStore {
             ))
         })
     }
+}
+
+fn decode_user(user_id: i64, username: Option<String>, display_name: String) -> Result<KnownUser> {
+    Ok(KnownUser {
+        user_id: user_id_from_db(user_id)?,
+        username,
+        display_name,
+    })
 }

@@ -4,25 +4,31 @@ use regex::{Error as RegexError, Regex};
 use std::{collections::HashSet, sync::Arc};
 use url::Url;
 
-const URL_PATTERNS: [(Platform, &str); 5] = [
+/// `(platform, literal pre-filter needle, URL regex)`.
+const URL_PATTERNS: [(Platform, &str, &str); 5] = [
     (
         Platform::Instagram,
+        "instagr",
         r"(?P<url>https?://(?:www\.)?(?:instagram\.com|instagr\.am)/(?:reel|tv|(?:[A-Za-z0-9._]+/)?p)/[A-Za-z0-9_-]+/?(?:\?[^\s#]*)?(?:#[^\s]*)?)(?:[^\w/?#-]|$)",
     ),
     (
         Platform::Youtube,
+        "youtube.com/shorts/",
         r"https?://(?:www\.)?youtube\.com\/shorts\/[A-Za-z0-9_-]+(?:\?[^\s]*)?",
     ),
     (
         Platform::Twitter,
+        "/status/",
         r"https?://(?:www\.)?(?:twitter\.com|x\.com)/([A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)?)/status/(\d{1,20})",
     ),
     (
         Platform::Tiktok,
+        "tiktok.com/",
         r"https?://(?:(?:www\.)?tiktok\.com/@[A-Za-z0-9._-]+/video/\d+(?:\?[^\s]*)?|(?:vm|vt|tt|tik)\.tiktok\.com/[A-Za-z0-9_-]+[/?#]?)",
     ),
     (
         Platform::Reddit,
+        "redd",
         r"https?://(?:(?:[a-z]+\.)?reddit\.com/(?:(?:r|user)/[A-Za-z0-9_-]+/comments/[A-Za-z0-9]+(?:/[^\s?#]*)?|r/[A-Za-z0-9_-]+/s/[A-Za-z0-9]+)(?:\?[^\s]*)?|v\.redd\.it/[A-Za-z0-9]+)",
     ),
 ];
@@ -50,13 +56,17 @@ impl LinkExtractor {
     pub fn new(platforms: &PlatformConfig) -> Result<Self, RegexError> {
         let patterns = URL_PATTERNS
             .into_iter()
-            .map(|(platform, pattern)| LinkPattern::new(platform, pattern))
+            .filter(|(platform, _, _)| platforms.is_enabled(*platform))
+            .map(|(platform, needle, pattern)| {
+                Ok(LinkPattern {
+                    platform,
+                    needle,
+                    regex: Regex::new(pattern)?,
+                })
+            })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
-            patterns: patterns
-                .into_iter()
-                .filter(|pattern| platforms.is_enabled(pattern.platform))
-                .collect(),
+            patterns: patterns.into(),
         })
     }
 
@@ -75,7 +85,7 @@ impl LinkExtractor {
                 links.extend(
                     self.patterns
                         .iter()
-                        .filter(|pattern| may_contain_platform(source, pattern.platform))
+                        .filter(|pattern| source.contains(pattern.needle))
                         .flat_map(|pattern| pattern.find_all(source, source_offset)),
                 );
             }
@@ -91,32 +101,14 @@ impl LinkExtractor {
     }
 }
 
-/// Each case-sensitive pattern in `URL_PATTERNS` requires its platform's literal
-fn may_contain_platform(source: &str, platform: Platform) -> bool {
-    let needle = match platform {
-        Platform::Instagram => "instagr",
-        Platform::Youtube => "youtube.com/shorts/",
-        Platform::Twitter => "/status/",
-        Platform::Tiktok => "tiktok.com/",
-        Platform::Reddit => "redd",
-    };
-    source.contains(needle)
-}
-
 #[derive(Debug)]
 struct LinkPattern {
     platform: Platform,
+    needle: &'static str,
     regex: Regex,
 }
 
 impl LinkPattern {
-    fn new(platform: Platform, pattern: &str) -> Result<Self, RegexError> {
-        Ok(Self {
-            platform,
-            regex: Regex::new(pattern)?,
-        })
-    }
-
     /// Links matched in `text`, positioned `source_offset` bytes into the
     /// message.
     fn find_all<'a>(
@@ -153,7 +145,7 @@ fn normalize_cache_key(platform: Platform, original_url: &str) -> String {
         Platform::Instagram => instagram_media_key(&url),
         Platform::Reddit => reddit_post_key(&url),
         Platform::Tiktok => tiktok_video_key(&url),
-        Platform::Twitter => twitter_status_key(&url),
+        Platform::Twitter => twitter_status_id(&url).map(|id| format!("twitter:status:{id}")),
         Platform::Youtube => youtube_video_key(&url),
     };
     stable_key.unwrap_or_else(|| format!("{platform}:url:{}", canonical_url(&url)))
@@ -203,31 +195,27 @@ fn tiktok_video_key(url: &Url) -> Option<String> {
     }
 
     let host = url.host_str()?.to_ascii_lowercase();
-    if matches!(
+    matches!(
         host.as_str(),
         "vm.tiktok.com" | "vt.tiktok.com" | "tt.tiktok.com" | "tik.tiktok.com"
-    ) {
-        return path_segments(url)
+    )
+    .then(|| {
+        path_segments(url)
             .next()
-            .map(|identifier| format!("tiktok:short:{identifier}"));
-    }
-
-    None
-}
-
-fn twitter_status_key(url: &Url) -> Option<String> {
-    twitter_status_id(url).map(|identifier| format!("twitter:status:{identifier}"))
+            .map(|identifier| format!("tiktok:short:{identifier}"))
+    })
+    .flatten()
 }
 
 fn youtube_video_key(url: &Url) -> Option<String> {
     let mut segments = path_segments(url);
-    match (segments.next(), segments.next()) {
-        (Some("shorts"), Some(identifier)) => Some(format!("youtube:shorts:{identifier}")),
-        _ => None,
-    }
+    (segments.next() == Some("shorts"))
+        .then(|| segments.next())
+        .flatten()
+        .map(|identifier| format!("youtube:shorts:{identifier}"))
 }
 
-fn path_segments(url: &Url) -> impl Iterator<Item = &str> {
+pub(crate) fn path_segments(url: &Url) -> impl Iterator<Item = &str> {
     url.path_segments().into_iter().flatten()
 }
 
@@ -236,23 +224,15 @@ fn canonical_url(url: &Url) -> String {
     url.set_query(None);
     url.set_fragment(None);
     let path = url.path().trim_end_matches('/').to_owned();
-    if path.is_empty() {
-        url.set_path("/");
-    } else {
-        url.set_path(&path);
-    }
+    url.set_path(if path.is_empty() { "/" } else { &path });
     url.to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use claims::assert_ok;
+    use crate::test_support::links as extractor;
     use rstest::rstest;
-
-    fn extractor() -> LinkExtractor {
-        assert_ok!(LinkExtractor::new(&PlatformConfig::default()))
-    }
 
     fn original_urls(text: &str) -> Vec<String> {
         extractor()
@@ -263,80 +243,55 @@ mod tests {
     }
 
     #[test]
-    fn extracts_tiktok_profile_video_url_with_query() {
-        let url = "https://www.tiktok.com/@apple/video/7673917526358641950?is_from_webapp=1&sender_device=pc";
-
-        assert_eq!(original_urls(url), [url]);
-    }
-
-    #[rstest]
-    #[case::share("https://www.reddit.com/r/formuladank/s/TyBtJCUyRz")]
-    #[case::post("https://www.reddit.com/r/formuladank/comments/1y23htn/hear_me_out/")]
-    #[case::post_with_query(
-        "https://www.reddit.com/r/formuladank/comments/1y23htn/hear_me_out/?share_id=x&utm_source=share"
-    )]
-    #[case::old_reddit("https://old.reddit.com/r/formula1/comments/abc123")]
-    #[case::user("https://www.reddit.com/user/someone/comments/abc123/title/")]
-    #[case::video("https://v.redd.it/abc123")]
-    fn extracts_reddit_post_urls(#[case] url: &str) {
-        assert_eq!(original_urls(url), [url]);
-    }
-
-    #[rstest]
-    #[case::subreddit("https://www.reddit.com/r/formuladank/")]
-    #[case::user("https://www.reddit.com/user/someone")]
-    #[case::wiki("https://www.reddit.com/r/formula1/wiki/index")]
-    #[case::other_domain("https://notreddit.com/r/formula1/comments/abc123")]
-    #[case::bare_post("https://reddit.com/comments/abc123")]
-    fn rejects_non_post_reddit_urls(#[case] url: &str) {
-        assert_eq!(original_urls(url), Vec::<String>::new());
-    }
-
-    #[test]
-    fn extracts_instagram_post_urls() {
+    fn extracts_supported_urls() {
         for url in [
+            "https://www.tiktok.com/@apple/video/7673917526358641950?is_from_webapp=1&sender_device=pc",
+            "https://www.reddit.com/r/formuladank/s/TyBtJCUyRz",
+            "https://www.reddit.com/r/formuladank/comments/1y23htn/hear_me_out/",
+            "https://www.reddit.com/r/formuladank/comments/1y23htn/hear_me_out/?share_id=x&utm_source=share",
+            "https://old.reddit.com/r/formula1/comments/abc123",
+            "https://www.reddit.com/user/someone/comments/abc123/title/",
+            "https://v.redd.it/abc123",
             "https://instagram.com/p/ABC123",
             "https://instagr.am/p/ABC123",
             "https://www.instagram.com/f1/p/DcyZobPjRyI/",
             "https://www.instagram.com/p/Dfevru5oYgb/?xtok=dHpmODA1ampua2lp",
-        ] {
-            assert_eq!(original_urls(url), [url]);
-        }
-    }
-
-    #[test]
-    fn existing_instagram_reel_and_tv_urls_still_match_with_query_and_fragment() {
-        for url in [
             "https://www.instagram.com/reel/ABC123/?utm_source=share#carousel",
             "https://instagr.am/tv/ABC123?utm_source=share#tv",
         ] {
-            assert_eq!(original_urls(url), [url]);
+            assert_eq!(original_urls(url), [url], "failed for {url}");
         }
     }
 
     #[test]
-    fn rejects_non_instagram_paths_and_malformed_urls() {
+    fn rejects_unsupported_urls() {
         for url in [
+            "https://www.reddit.com/r/formuladank/",
+            "https://www.reddit.com/user/someone",
+            "https://www.reddit.com/r/formula1/wiki/index",
+            "https://notreddit.com/r/formula1/comments/abc123",
+            "https://reddit.com/comments/abc123",
             "https://www.instagram.com/photographer",
             "https://www.instagram.com/stories/photographer/123",
             "https://www.instagram.com/accounts/login",
             "https://www.instagram.com/reel/",
             "https://www.instagram.com/tv/ABC123/extra",
         ] {
-            assert_eq!(original_urls(url), Vec::<String>::new());
+            assert_eq!(
+                original_urls(url),
+                Vec::<String>::new(),
+                "unexpected match for {url}"
+            );
         }
     }
 
     #[test]
     fn preserves_textual_order_across_platforms() {
-        let extractor = extractor();
         let text = concat!(
             "https://x.com/driver/status/123 before ",
             "https://instagram.com/reel/abc123 after"
         );
-
-        let links = extractor.extract(Some(text), None);
-
+        let links = extractor().extract(Some(text), None);
         assert_eq!(
             links.iter().map(|link| link.platform).collect::<Vec<_>>(),
             vec![Platform::Twitter, Platform::Instagram]
@@ -345,14 +300,11 @@ mod tests {
 
     #[test]
     fn deduplicates_tracking_variants_by_cache_key() {
-        let extractor = extractor();
         let text = concat!(
             "https://www.youtube.com/shorts/video-123?si=first ",
             "https://youtube.com/shorts/video-123?feature=share#comments"
         );
-
-        let links = extractor.extract(Some(text), None);
-
+        let links = extractor().extract(Some(text), None);
         assert_eq!(links.len(), 1);
         assert_eq!(
             links.first().map(|link| link.original_url.as_str()),
@@ -361,22 +313,16 @@ mod tests {
     }
 
     #[test]
-    fn extracts_links_from_captions() {
-        let extractor = extractor();
-
-        let links = extractor.extract(None, Some("A caption with https://x.com/driver/status/123"));
-
+    fn extracts_links_from_captions_and_counts_byte_offsets() {
+        let links =
+            extractor().extract(None, Some("A caption with https://x.com/driver/status/123"));
         assert_eq!(links.len(), 1);
         assert_eq!(
             links.first().map(|link| link.platform),
             Some(Platform::Twitter)
         );
-    }
 
-    #[test]
-    fn caption_offsets_count_plain_text_in_bytes() {
-        let text = "🏁 No link";
-        let links = extractor().extract(Some(text), Some("🔗 https://instagr.am/p/ABC/"));
+        let links = extractor().extract(Some("🏁 No link"), Some("🔗 https://instagr.am/p/ABC/"));
         assert_eq!(
             links.first().map(|link| link.source_position),
             Some("🏁 No link 🔗 ".len())
@@ -385,69 +331,76 @@ mod tests {
 
     #[test]
     fn cache_key_normalizes_equivalent_url_variants() {
-        assert_eq!(
-            normalize_cache_key(
+        for (platform, url, expected) in [
+            (
                 Platform::Twitter,
-                "https://twitter.com/driver/status/123?utm_source=telegram#replies"
+                "https://twitter.com/driver/status/123?utm_source=telegram#replies",
+                "twitter:status:123",
             ),
-            normalize_cache_key(Platform::Twitter, "https://x.com/another-name/status/123")
-        );
-        assert_eq!(
-            normalize_cache_key(
+            (
+                Platform::Twitter,
+                "https://x.com/another-name/status/123",
+                "twitter:status:123",
+            ),
+            (
                 Platform::Youtube,
-                "https://www.youtube.com/shorts/video-123?si=tracking#comments"
+                "https://www.youtube.com/shorts/video-123?si=tracking#comments",
+                "youtube:shorts:video-123",
             ),
-            "youtube:shorts:video-123"
-        );
-        for url in [
-            "https://www.reddit.com/r/formuladank/comments/1y23htn/hear_me_out/?share_id=x",
-            "https://old.reddit.com/r/formuladank/comments/1y23htn/",
-        ] {
-            assert_eq!(
-                normalize_cache_key(Platform::Reddit, url),
-                "reddit:post:1y23htn"
-            );
-        }
-        assert_eq!(
-            normalize_cache_key(
+            (
                 Platform::Reddit,
-                "https://www.reddit.com/r/formuladank/s/TyBtJCUyRz"
+                "https://www.reddit.com/r/formuladank/comments/1y23htn/hear_me_out/?share_id=x",
+                "reddit:post:1y23htn",
             ),
-            "reddit:share:TyBtJCUyRz"
-        );
-        assert_eq!(
-            normalize_cache_key(Platform::Reddit, "https://v.redd.it/abc123"),
-            "reddit:video:abc123"
-        );
-        assert_eq!(
-            normalize_cache_key(
+            (
+                Platform::Reddit,
+                "https://old.reddit.com/r/formuladank/comments/1y23htn/",
+                "reddit:post:1y23htn",
+            ),
+            (
+                Platform::Reddit,
+                "https://www.reddit.com/r/formuladank/s/TyBtJCUyRz",
+                "reddit:share:TyBtJCUyRz",
+            ),
+            (
+                Platform::Reddit,
+                "https://v.redd.it/abc123",
+                "reddit:video:abc123",
+            ),
+            (
                 Platform::Instagram,
-                "https://www.instagram.com/reel/reel-123?utm_source=share#comments"
+                "https://www.instagram.com/reel/reel-123?utm_source=share#comments",
+                "instagram:post:reel-123",
             ),
-            "instagram:post:reel-123"
-        );
-        for url in [
-            "https://www.instagram.com/p/post-123/?xtok=tracking",
-            "https://www.instagram.com/f1/p/post-123",
-            "https://www.instagram.com/reel/post-123",
+            (
+                Platform::Instagram,
+                "https://www.instagram.com/p/post-123/?xtok=tracking",
+                "instagram:post:post-123",
+            ),
+            (
+                Platform::Instagram,
+                "https://www.instagram.com/f1/p/post-123",
+                "instagram:post:post-123",
+            ),
+            (
+                Platform::Instagram,
+                "https://www.instagram.com/reel/post-123",
+                "instagram:post:post-123",
+            ),
         ] {
-            assert_eq!(
-                normalize_cache_key(Platform::Instagram, url),
-                "instagram:post:post-123"
-            );
+            assert_eq!(normalize_cache_key(platform, url), expected);
         }
     }
 
     #[test]
     fn ignores_messages_without_supported_urls() {
-        let extractor = extractor();
-
-        let links = extractor.extract(
-            Some("No media here"),
-            Some("https://example.com/not-supported"),
+        assert_eq!(
+            extractor().extract(
+                Some("No media here"),
+                Some("https://example.com/not-supported"),
+            ),
+            Vec::<MediaLink>::new()
         );
-
-        assert_eq!(links, Vec::<MediaLink>::new());
     }
 
     #[rstest]

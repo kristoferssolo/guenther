@@ -1,6 +1,6 @@
 use guenther::handler::UploadLimits;
 use guenther_core::{
-    config::{Config, Platform, StickerConfig},
+    config::{Config, DEFAULT_STORED_MEDIA_DIR, Platform, StickerConfig},
     db::DEFAULT_DATABASE_URL,
 };
 use rstest::rstest;
@@ -11,36 +11,37 @@ use url::Url;
 
 const DEFAULT_COBALT_API_URL: &str = "http://127.0.0.1:9000/";
 
-fn with_clean_config_env<T>(f: impl FnOnce() -> T) -> T {
-    with_vars(
-        [
-            ("CHAT_ID", None::<&str>),
-            ("COBALT_API_URL", None),
-            ("COBALT_API_KEY", None),
-            ("ENABLED_PLATFORMS", None),
-            ("F1_UTC_OFFSET", None),
-            ("TIME_ZONE", None),
-            ("HTTP_ADDR", None),
-            ("MINI_APP_SHORT_NAME", None),
-            ("DATABASE_URL", None),
-            ("OPENROUTER_API_KEY", None),
-            ("OPENROUTER_MODEL", None),
-            ("OPENROUTER_VIDEO_INPUT", None),
-            ("OPENROUTER_CAPTION_WAIT_SECS", None),
-            ("FFMPEG_BIN", None),
-            ("FFPROBE_BIN", None),
-            ("TELEGRAM_API_URL", None),
-            ("TELEGRAM_API_LOCAL", None),
-            ("TELEGRAM_API_DIR", None),
-            ("STICKER_SET", None),
-            ("STICKER_CHANCE", None),
-        ],
-        f,
-    )
-}
+const CONFIG_ENV_KEYS: &[&str] = &[
+    "CHAT_ID",
+    "COBALT_API_URL",
+    "COBALT_API_KEY",
+    "ENABLED_PLATFORMS",
+    "F1_UTC_OFFSET",
+    "TIME_ZONE",
+    "HTTP_ADDR",
+    "MINI_APP_SHORT_NAME",
+    "WRAPPED_MEDIA_DIR",
+    "DATABASE_URL",
+    "OPENROUTER_API_KEY",
+    "OPENROUTER_MODEL",
+    "OPENROUTER_VIDEO_INPUT",
+    "OPENROUTER_CAPTION_WAIT_SECS",
+    "OPENROUTER_REPLY_COOLDOWN_SECS",
+    "FFMPEG_BIN",
+    "FFPROBE_BIN",
+    "TELEGRAM_API_URL",
+    "TELEGRAM_API_LOCAL",
+    "TELEGRAM_API_DIR",
+    "STICKER_SET",
+    "STICKER_CHANCE",
+];
 
 fn config_with(vars: &[(&str, Option<&str>)]) -> Config {
-    with_clean_config_env(|| with_vars(vars, Config::from_env))
+    let cleared: Vec<_> = CONFIG_ENV_KEYS
+        .iter()
+        .map(|&key| (key, None::<&str>))
+        .collect();
+    with_vars(&cleared, || with_vars(vars, Config::from_env))
 }
 
 #[rstest]
@@ -52,31 +53,48 @@ fn chat_id(#[case] raw: Option<&str>, #[case] expected: Option<i64>) {
     assert_eq!(config_with(&[("CHAT_ID", raw)]).chat_id, expected);
 }
 
-#[rstest]
-#[case::set(
-    Some("https://cobalt.example/"),
-    Some("secret-key"),
-    "https://cobalt.example/",
-    Some("secret-key")
-)]
-#[case::defaults(None, None, DEFAULT_COBALT_API_URL, None)]
-#[case::whitespace_key(None, Some("  "), DEFAULT_COBALT_API_URL, None)]
-fn cobalt(
-    #[case] url: Option<&str>,
-    #[case] key: Option<&str>,
-    #[case] expected_url: &str,
-    #[case] expected_key: Option<&str>,
-) {
-    let cobalt = config_with(&[("COBALT_API_URL", url), ("COBALT_API_KEY", key)]).cobalt;
-    assert_eq!(cobalt.api_url, expected_url);
-    assert_eq!(cobalt.api_key.as_deref(), expected_key);
-}
+#[test]
+fn string_and_path_env_defaults_and_overrides() {
+    let defaults = config_with(&[]);
+    assert_eq!(defaults.cobalt.api_url, DEFAULT_COBALT_API_URL);
+    assert_eq!(defaults.cobalt.api_key, None);
+    assert_eq!(defaults.database_url, DEFAULT_DATABASE_URL);
+    assert_eq!(defaults.mini_app_short_name, "wrapped");
+    assert_eq!(
+        defaults.wrapped_media_dir,
+        Path::new(DEFAULT_STORED_MEDIA_DIR)
+    );
+    assert_eq!(defaults.ffmpeg.ffmpeg, Path::new("ffmpeg"));
+    assert_eq!(defaults.ffmpeg.ffprobe, Path::new("ffprobe"));
 
-#[rstest]
-#[case::set(Some("sqlite://custom.sqlite3"), "sqlite://custom.sqlite3")]
-#[case::default(None, DEFAULT_DATABASE_URL)]
-fn database_url(#[case] raw: Option<&str>, #[case] expected: &str) {
-    assert_eq!(config_with(&[("DATABASE_URL", raw)]).database_url, expected);
+    let blank = config_with(&[
+        ("COBALT_API_KEY", Some("  ")),
+        ("MINI_APP_SHORT_NAME", Some(" ")),
+        ("FFMPEG_BIN", Some("")),
+        ("FFPROBE_BIN", Some("  ")),
+    ]);
+    assert_eq!(blank.cobalt.api_url, DEFAULT_COBALT_API_URL);
+    assert_eq!(blank.cobalt.api_key, None);
+    assert_eq!(blank.mini_app_short_name, "wrapped");
+    assert_eq!(blank.ffmpeg.ffmpeg, Path::new("ffmpeg"));
+    assert_eq!(blank.ffmpeg.ffprobe, Path::new("ffprobe"));
+
+    let custom = config_with(&[
+        ("COBALT_API_URL", Some("https://cobalt.example/")),
+        ("COBALT_API_KEY", Some("secret-key")),
+        ("DATABASE_URL", Some("sqlite://custom.sqlite3")),
+        ("MINI_APP_SHORT_NAME", Some(" season_wrapped ")),
+        ("WRAPPED_MEDIA_DIR", Some(" /srv/wrapped ")),
+        ("FFMPEG_BIN", Some("/opt/ffmpeg")),
+        ("FFPROBE_BIN", Some(" /opt/ffprobe ")),
+    ]);
+    assert_eq!(custom.cobalt.api_url, "https://cobalt.example/");
+    assert_eq!(custom.cobalt.api_key.as_deref(), Some("secret-key"));
+    assert_eq!(custom.database_url, "sqlite://custom.sqlite3");
+    assert_eq!(custom.mini_app_short_name, "season_wrapped");
+    assert_eq!(custom.wrapped_media_dir, Path::new("/srv/wrapped"));
+    assert_eq!(custom.ffmpeg.ffmpeg, Path::new("/opt/ffmpeg"));
+    assert_eq!(custom.ffmpeg.ffprobe, Path::new("/opt/ffprobe"));
 }
 
 #[rstest]
@@ -112,8 +130,10 @@ fn f1_utc_offset(#[case] raw: Option<&str>, #[case] expected_seconds: i32) {
 #[case::invalid(Some("Mars/Olympus"), "UTC")]
 #[case::missing(None, "UTC")]
 fn time_zone(#[case] raw: Option<&str>, #[case] expected: &str) {
-    let time_zone = config_with(&[("TIME_ZONE", raw)]).time_zone;
-    assert_eq!(time_zone.iana_name(), Some(expected));
+    assert_eq!(
+        config_with(&[("TIME_ZONE", raw)]).time_zone.iana_name(),
+        Some(expected)
+    );
 }
 
 #[rstest]
@@ -121,17 +141,10 @@ fn time_zone(#[case] raw: Option<&str>, #[case] expected: &str) {
 #[case::invalid(Some("localhost"), "0.0.0.0:8080")]
 #[case::missing(None, "0.0.0.0:8080")]
 fn http_addr(#[case] raw: Option<&str>, #[case] expected: &str) {
-    let http_addr = config_with(&[("HTTP_ADDR", raw)]).http_addr;
-    assert_eq!(http_addr.to_string(), expected);
-}
-
-#[rstest]
-#[case::set(Some(" season_wrapped "), "season_wrapped")]
-#[case::blank(Some(" "), "wrapped")]
-#[case::missing(None, "wrapped")]
-fn mini_app_short_name(#[case] raw: Option<&str>, #[case] expected: &str) {
-    let config = config_with(&[("MINI_APP_SHORT_NAME", raw)]);
-    assert_eq!(config.mini_app_short_name, expected);
+    assert_eq!(
+        config_with(&[("HTTP_ADDR", raw)]).http_addr.to_string(),
+        expected
+    );
 }
 
 #[rstest]
@@ -156,90 +169,87 @@ fn stickers(
 }
 
 #[rstest]
-#[case::defaults(None, None, "ffmpeg", "ffprobe")]
-#[case::set(
-    Some("/opt/ffmpeg"),
-    Some(" /opt/ffprobe "),
-    "/opt/ffmpeg",
-    "/opt/ffprobe"
-)]
-#[case::blank(Some(""), Some("  "), "ffmpeg", "ffprobe")]
-fn ffmpeg_binaries(
-    #[case] ffmpeg: Option<&str>,
-    #[case] ffprobe: Option<&str>,
-    #[case] expected_ffmpeg: &str,
-    #[case] expected_ffprobe: &str,
-) {
-    let config = config_with(&[("FFMPEG_BIN", ffmpeg), ("FFPROBE_BIN", ffprobe)]).ffmpeg;
-    assert_eq!(config.ffmpeg, Path::new(expected_ffmpeg));
-    assert_eq!(config.ffprobe, Path::new(expected_ffprobe));
-}
-
-#[rstest]
-#[case::unset(None, None)]
-#[case::local_server(
+#[case::cloud(None, None, None, None, None, UploadLimits::CLOUD)]
+#[case::invalid_url(Some("not a url"), None, None, None, None, UploadLimits::CLOUD)]
+#[case::empty_url(Some(" "), None, None, None, None, UploadLimits::CLOUD)]
+#[case::proxy(
     Some("http://telegram-bot-api:8081/"),
-    Some("http://telegram-bot-api:8081/")
-)]
-#[case::invalid(Some("not a url"), None)]
-#[case::empty(Some(" "), None)]
-fn telegram_api_url(#[case] raw: Option<&str>, #[case] expected: Option<&str>) {
-    let api_url = config_with(&[("TELEGRAM_API_URL", raw)]).telegram.api_url;
-    assert_eq!(api_url.as_ref().map(Url::as_str), expected);
-}
-
-#[rstest]
-#[case::cloud(None, None, UploadLimits::CLOUD)]
-#[case::proxy_or_cloud_mode_server(Some("http://telegram-bot-api:8081"), None, UploadLimits::CLOUD)]
-#[case::local_server(
-    Some("http://telegram-bot-api:8081"),
-    Some("true"),
-    UploadLimits::LOCAL
-)]
-#[case::local_flag_off(
-    Some("http://telegram-bot-api:8081"),
-    Some("false"),
+    None,
+    None,
+    Some("http://telegram-bot-api:8081/"),
+    None,
     UploadLimits::CLOUD
 )]
-#[case::local_flag_without_url(None, Some("true"), UploadLimits::CLOUD)]
-fn upload_limits_need_an_explicit_local_server(
+#[case::local_default_dir(
+    Some("http://telegram-bot-api:8081"),
+    Some("true"),
+    None,
+    Some("http://telegram-bot-api:8081/"),
+    Some("/var/lib/telegram-bot-api"),
+    UploadLimits::LOCAL
+)]
+#[case::local_custom_dir(
+    Some("http://telegram-bot-api:8081"),
+    Some("true"),
+    Some("/srv/bot-api"),
+    Some("http://telegram-bot-api:8081/"),
+    Some("/srv/bot-api"),
+    UploadLimits::LOCAL
+)]
+#[case::local_blank_dir(
+    Some("http://telegram-bot-api:8081"),
+    Some("true"),
+    Some(" "),
+    Some("http://telegram-bot-api:8081/"),
+    Some("/var/lib/telegram-bot-api"),
+    UploadLimits::LOCAL
+)]
+#[case::local_off(
+    Some("http://telegram-bot-api:8081"),
+    Some("false"),
+    Some("/srv/bot-api"),
+    Some("http://telegram-bot-api:8081/"),
+    None,
+    UploadLimits::CLOUD
+)]
+#[case::local_without_url(
+    None,
+    Some("true"),
+    Some("/srv/bot-api"),
+    None,
+    None,
+    UploadLimits::CLOUD
+)]
+fn telegram_config(
     #[case] api_url: Option<&str>,
     #[case] local: Option<&str>,
-    #[case] expected: UploadLimits,
-) {
-    let telegram =
-        config_with(&[("TELEGRAM_API_URL", api_url), ("TELEGRAM_API_LOCAL", local)]).telegram;
-    assert_eq!(telegram.is_local(), expected == UploadLimits::LOCAL);
-    assert_eq!(UploadLimits::for_telegram(&telegram), expected);
-}
-
-#[rstest]
-#[case::default(Some("true"), None, Some("/var/lib/telegram-bot-api"))]
-#[case::custom(Some("true"), Some("/srv/bot-api"), Some("/srv/bot-api"))]
-#[case::blank(Some("true"), Some(" "), Some("/var/lib/telegram-bot-api"))]
-#[case::cloud_mode_server(Some("false"), Some("/srv/bot-api"), None)]
-fn local_dir_is_set_only_in_local_mode(
-    #[case] local: Option<&str>,
     #[case] dir: Option<&str>,
-    #[case] expected: Option<&str>,
+    #[case] expected_url: Option<&str>,
+    #[case] expected_dir: Option<&str>,
+    #[case] expected_limits: UploadLimits,
 ) {
     let telegram = config_with(&[
-        ("TELEGRAM_API_URL", Some("http://telegram-bot-api:8081")),
+        ("TELEGRAM_API_URL", api_url),
         ("TELEGRAM_API_LOCAL", local),
         ("TELEGRAM_API_DIR", dir),
     ])
     .telegram;
-    assert_eq!(telegram.local_dir.as_deref(), expected.map(Path::new));
+    assert_eq!(telegram.api_url.as_ref().map(Url::as_str), expected_url);
+    assert_eq!(telegram.local_dir.as_deref(), expected_dir.map(Path::new));
+    assert_eq!(telegram.is_local(), expected_limits == UploadLimits::LOCAL);
+    assert_eq!(UploadLimits::for_telegram(&telegram), expected_limits);
 }
 
-#[test]
-fn local_dir_needs_an_api_url() {
-    let telegram = config_with(&[
-        ("TELEGRAM_API_LOCAL", Some("true")),
-        ("TELEGRAM_API_DIR", Some("/srv/bot-api")),
-    ])
-    .telegram;
-    assert_eq!(telegram.local_dir, None);
+#[cfg(feature = "llm-captions")]
+fn openrouter_with(
+    extra: &[(&str, Option<&str>)],
+) -> Option<guenther_core::config::OpenRouterConfig> {
+    let mut vars = vec![
+        ("OPENROUTER_API_KEY", Some("sk-or-key")),
+        ("OPENROUTER_MODEL", Some("z-ai/glm-5.3-flash")),
+    ];
+    vars.extend_from_slice(extra);
+    config_with(&vars).openrouter
 }
 
 #[cfg(feature = "llm-captions")]
@@ -273,23 +283,14 @@ fn openrouter_needs_key_and_model(
 #[case::garbage(Some("maybe"), false)]
 #[case::unset(None, false)]
 fn openrouter_video_input_flag(#[case] raw: Option<&str>, #[case] expected: bool) {
-    let openrouter = config_with(&[
-        ("OPENROUTER_API_KEY", Some("sk-or-key")),
-        ("OPENROUTER_MODEL", Some("z-ai/glm-5.3-flash")),
-        ("OPENROUTER_VIDEO_INPUT", raw),
-    ])
-    .openrouter;
+    let openrouter = openrouter_with(&[("OPENROUTER_VIDEO_INPUT", raw)]);
     assert_eq!(openrouter.map(|config| config.video_input), Some(expected));
 }
 
 #[cfg(feature = "llm-captions")]
 #[test]
 fn openrouter_debug_redacts_api_key() {
-    let openrouter = config_with(&[
-        ("OPENROUTER_API_KEY", Some("sk-or-secret")),
-        ("OPENROUTER_MODEL", Some("z-ai/glm-5.3-flash")),
-    ])
-    .openrouter;
+    let openrouter = openrouter_with(&[("OPENROUTER_API_KEY", Some("sk-or-secret"))]);
     let debug = format!("{openrouter:?}");
     assert!(!debug.contains("sk-or-secret"));
     assert!(debug.contains("z-ai/glm-5.3-flash"));
@@ -302,12 +303,7 @@ fn openrouter_debug_redacts_api_key() {
 #[case::zero_sends_immediately(Some("0"), 0)]
 #[case::not_a_number(Some("soon"), 8)]
 fn openrouter_caption_wait(#[case] raw: Option<&str>, #[case] expected_secs: u64) {
-    let openrouter = config_with(&[
-        ("OPENROUTER_API_KEY", Some("sk-or-key")),
-        ("OPENROUTER_MODEL", Some("z-ai/glm-5.3-flash")),
-        ("OPENROUTER_CAPTION_WAIT_SECS", raw),
-    ])
-    .openrouter;
+    let openrouter = openrouter_with(&[("OPENROUTER_CAPTION_WAIT_SECS", raw)]);
     assert_eq!(
         openrouter.map(|config| config.caption_wait),
         Some(std::time::Duration::from_secs(expected_secs))

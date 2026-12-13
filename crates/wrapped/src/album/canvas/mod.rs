@@ -42,13 +42,6 @@ pub enum Align {
     Center,
 }
 
-/// Where the masthead says the slide sits in its album.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Position {
-    pub index: usize,
-    pub count: usize,
-}
-
 pub struct Slide {
     image: RgbaImage,
     pub theme: Theme,
@@ -60,8 +53,13 @@ pub struct Slide {
 }
 
 impl Slide {
-    /// A slide with the masthead, its `position` in the album, and a footer.
-    pub fn new(theme: Theme, season: u32, position: Position, footer: (&str, &str)) -> Self {
+    /// A slide with the masthead, its `(index, count)` in the album, and a footer.
+    pub fn new(
+        theme: Theme,
+        season: u32,
+        (index, count): (usize, usize),
+        footer: (&str, &str),
+    ) -> Self {
         let mut slide = Self {
             image: RgbaImage::from_pixel(WIDTH, HEIGHT, Rgba(theme.background)),
             theme,
@@ -80,7 +78,7 @@ impl Slide {
             FULL,
         );
         slide.draw(
-            &format!("{}/{}", position.index, position.count),
+            &format!("{index}/{count}"),
             (RIGHT, 48),
             BODY,
             ink,
@@ -134,11 +132,10 @@ impl Slide {
     pub fn heading_with_figure(&mut self, text: &str, figure: &str, max_scale: u32) {
         let ink = self.theme.ink;
         let font = fitted(figure, HEADING, max_scale, CONTENT_WIDTH / 2);
-        let figure_top = self.y;
-        let title_top = figure_top.saturating_add(font.height().saturating_sub(HEADING.height()));
-        self.y = title_top;
-        self.text(text, MARGIN, HEADING, ink, Align::Left);
-        self.y = figure_top;
+        let title_top = self
+            .y
+            .saturating_add(font.height().saturating_sub(HEADING.height()));
+        self.text_at(text, (MARGIN, title_top), HEADING, ink, Align::Left);
         self.text(figure, RIGHT, font, ink, Align::Right);
         self.gap(font.height().saturating_add(24));
     }
@@ -227,32 +224,33 @@ impl Slide {
 
     /// Two body texts on one line, at the left and the right.
     pub fn split_line(&mut self, left: &str, right: &str, colors: (Color, Color)) {
-        let right_width = BODY.text_width(right);
-        let left = ellipsize(
-            left,
-            BODY,
-            CONTENT_WIDTH.saturating_sub(right_width).saturating_sub(24),
-        );
-        self.text(&left, MARGIN, BODY, colors.0, Align::Left);
-        self.text(right, RIGHT, BODY, colors.1, Align::Right);
-        self.gap(ROW);
+        self.labelled_line(left, right, (BODY, BODY), colors);
     }
 
     /// Labelled values: dim labels at the left, bold values at the right.
     pub fn rows(&mut self, rows: &[(String, String)]) {
-        let dim = self.theme.dim;
-        let ink = self.theme.ink;
+        let colors = (self.theme.dim, self.theme.ink);
         for (label, value) in rows {
-            let value_width = BODY_BOLD.text_width(value);
-            let label = ellipsize(
-                label,
-                BODY,
-                CONTENT_WIDTH.saturating_sub(value_width).saturating_sub(24),
-            );
-            self.text(&label, MARGIN, BODY, dim, Align::Left);
-            self.text(value, RIGHT, BODY_BOLD, ink, Align::Right);
-            self.gap(ROW);
+            self.labelled_line(label, value, (BODY, BODY_BOLD), colors);
         }
+    }
+
+    fn labelled_line(
+        &mut self,
+        left: &str,
+        right: &str,
+        fonts: (Font, Font),
+        colors: (Color, Color),
+    ) {
+        let right_width = fonts.1.text_width(right);
+        let left = ellipsize(
+            left,
+            fonts.0,
+            CONTENT_WIDTH.saturating_sub(right_width).saturating_sub(24),
+        );
+        self.text(&left, MARGIN, fonts.0, colors.0, Align::Left);
+        self.text(right, RIGHT, fonts.1, colors.1, Align::Right);
+        self.gap(ROW);
     }
 
     /// Two columns of labelled values under their titles.
@@ -308,8 +306,12 @@ impl Slide {
 
     /// Draw `text` on the current line, clipped to the content area.
     fn text(&mut self, text: &str, x: u32, font: Font, color: Color, align: Align) {
-        let y = self.y;
-        self.draw(text, (x, y), font, color, align, CONTENT);
+        self.text_at(text, (x, self.y), font, color, align);
+    }
+
+    /// Draw `text` at `(x, y)`, clipped to the content area.
+    fn text_at(&mut self, text: &str, pos: (u32, u32), font: Font, color: Color, align: Align) {
+        self.draw(text, pos, font, color, align, CONTENT);
     }
 
     fn draw(

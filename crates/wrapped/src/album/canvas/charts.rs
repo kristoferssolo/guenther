@@ -90,10 +90,8 @@ impl Slide {
                 *color,
             );
             let center = x.saturating_add(slot / 2);
-            let top = self.y;
-            self.y = top.saturating_add(height).saturating_add(10);
-            self.text(label, center, SMALL, *color, Align::Center);
-            self.y = top;
+            let label_y = self.y.saturating_add(height).saturating_add(10);
+            self.text_at(label, (center, label_y), SMALL, *color, Align::Center);
             x = x.saturating_add(slot);
         }
         self.gap(height.saturating_add(40));
@@ -119,19 +117,18 @@ impl Slide {
             self.fill(Rect::new(x, bottom, width.saturating_add(1), 1), rule);
             self.fill(Rect::new(x, y, 1, cell_height), rule);
             self.fill(Rect::new(right, y, 1, cell_height), rule);
-            self.y = y.saturating_add(12);
             let inner = width.saturating_sub(24);
-            self.text(
+            let text_x = x.saturating_add(12);
+            self.text_at(
                 &ellipsize(label, SMALL_BOLD, inner),
-                x.saturating_add(12),
+                (text_x, y.saturating_add(12)),
                 SMALL_BOLD,
                 *color,
                 Align::Left,
             );
-            self.y = y.saturating_add(38);
-            self.text(
+            self.text_at(
                 &ellipsize(value, BODY_BOLD, inner),
-                x.saturating_add(12),
+                (text_x, y.saturating_add(38)),
                 BODY_BOLD,
                 *color,
                 Align::Left,
@@ -182,7 +179,9 @@ impl Slide {
     pub fn strip(&mut self, cells: &[(String, Color, Color)], height: u32) {
         let count = u32::try_from(cells.len()).unwrap_or(u32::MAX).max(1);
         let slot = div(CONTENT_WIDTH, count);
-        let top = self.y;
+        let label_y = self
+            .y
+            .saturating_add(height.saturating_sub(BODY_BOLD.height()) / 2);
         let mut x = MARGIN;
         for (label, fill, ink) in cells {
             self.fill_block(
@@ -192,15 +191,13 @@ impl Slide {
                 height,
                 *fill,
             );
-            self.y = top.saturating_add(height.saturating_sub(BODY_BOLD.height()) / 2);
-            self.text(
+            self.text_at(
                 label,
-                x.saturating_add(slot / 2),
+                (x.saturating_add(slot / 2), label_y),
                 BODY_BOLD,
                 *ink,
                 Align::Center,
             );
-            self.y = top;
             x = x.saturating_add(slot);
         }
         self.gap(height.saturating_add(20));
