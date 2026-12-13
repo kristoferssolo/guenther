@@ -173,7 +173,7 @@ mod tests {
     use super::*;
     use claims::{assert_none, assert_ok, assert_some_eq};
     use guenther_core::db;
-    use guenther_wrapped::{Attendance, DriverStats, KindCounts, PartsSupplier, Teammate};
+    use guenther_wrapped::Attendance;
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::sync::{Notify, oneshot};
 
@@ -192,34 +192,14 @@ mod tests {
                 weekends: 1,
                 rounds: 3,
             },
-            driver: None,
-            team: None,
-            livery: None,
             seat,
+            ..PersonReport::default()
         }
     }
 
     #[test]
     fn only_people_above_the_thresholds_get_a_verdict() {
-        let stats = DriverStats {
-            kinds: KindCounts::default(),
-            voice_seconds: 0,
-            grand_prix: None,
-            teammate: Teammate {
-                replies_to: None,
-                replied_by: None,
-            },
-            top_sticker: None,
-            top_gif: None,
-            parts_supplier: PartsSupplier {
-                links: 0,
-                platforms: Vec::new(),
-                reposts: 0,
-            },
-            predictions: None,
-            most_reacted: None,
-        };
-        let race = person(Seat::Race(Box::new(stats)));
+        let race = person(Seat::Race(Box::default()));
 
         assert_some_eq!(verdict_key(KEY.chat_id, KEY.season, &race), KEY);
         assert_none!(verdict_key(KEY.chat_id, KEY.season, &person(Seat::Reserve)));

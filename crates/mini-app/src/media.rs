@@ -146,9 +146,8 @@ impl MediaFiles {
         if videos == Videos::Any || media.media_type != MediaType::Mp4 {
             return Ok(media);
         }
-        let key = format!("{}.webm", file.id);
-        let _converting = self.converting.lock().await;
-        self.cached(&key, || self.to_webm(&media)).await
+        self.cached_converted(&format!("{}.webm", file.id), || self.to_webm(&media))
+            .await
     }
 
     /// The first frame of `file` as a PNG, for drawing on the Wrapped album.
@@ -162,9 +161,20 @@ impl MediaFiles {
         if media.media_type == MediaType::Png {
             return Ok(media);
         }
-        let key = format!("{}.png", file.id);
+        self.cached_converted(&format!("{}.png", file.id), || self.to_png(&media))
+            .await
+    }
+
+    async fn cached_converted<F>(
+        &self,
+        key: &str,
+        convert: impl FnOnce() -> F,
+    ) -> Result<Media, MediaError>
+    where
+        F: Future<Output = Result<CachedFile, MediaError>>,
+    {
         let _converting = self.converting.lock().await;
-        self.cached(&key, || self.to_png(&media)).await
+        self.cached(key, convert).await
     }
 
     /// The file cached under `key`, or the result of `load`, cached when it
@@ -412,122 +422,119 @@ mod tests {
             id: id.to_owned(),
             file_id: file_id.map(str::to_owned),
             stored,
-            sticker_emoji: None,
-            sticker_set_name: None,
             uses: 3,
+            ..TopFile::default()
         }
     }
 
-    /// Media for `bot` with files stored in `dir`, converted with `ffmpeg`
-    fn media_files_with(bot: Bot, dir: &Path, ffmpeg: &Path) -> MediaFiles {
-        let config = FfmpegConfig {
-            ffmpeg: ffmpeg.to_owned(),
-            ..FfmpegConfig::default()
-        };
-        MediaFiles::new(
-            bot,
-            TelegramFiles::default(),
-            StoredMedia::new(dir),
-            Ffmpeg::new(&config),
-        )
+    struct TestEnv {
+        dir: tempfile::TempDir,
+        media: MediaFiles,
+        calls: Arc<AtomicUsize>,
     }
 
-    /// Media for `bot` with files stored in `dir`
-    fn media_files(bot: Bot, dir: &Path) -> MediaFiles {
-        media_files_with(bot, dir, &FfmpegConfig::default().ffmpeg)
-    }
+    impl TestEnv {
+        async fn with_ffmpeg(body: &'static [u8], ffmpeg: &Path) -> Self {
+            let (bot, calls) = fake_bot_api(body).await;
+            let dir = assert_ok!(tempfile::tempdir());
+            let config = FfmpegConfig {
+                ffmpeg: ffmpeg.to_owned(),
+                ..FfmpegConfig::default()
+            };
+            let media = MediaFiles::new(
+                bot,
+                TelegramFiles::default(),
+                StoredMedia::new(dir.path()),
+                Ffmpeg::new(&config),
+            );
+            Self { dir, media, calls }
+        }
 
-    /// `bytes` stored in `dir`, and the top file that refers to them
-    async fn stored_file(dir: &Path, bytes: &[u8]) -> TopFile {
-        let hash = content_hash(bytes);
-        assert!(assert_ok!(StoredMedia::new(dir).store(&hash, bytes).await));
-        top_file(&hash, None, true)
+        async fn new(body: &'static [u8]) -> Self {
+            Self::with_ffmpeg(body, &FfmpegConfig::default().ffmpeg).await
+        }
+
+        async fn store(&self, bytes: &[u8]) -> TopFile {
+            let hash = content_hash(bytes);
+            assert!(assert_ok!(
+                StoredMedia::new(self.dir.path()).store(&hash, bytes).await
+            ));
+            top_file(&hash, None, true)
+        }
     }
 
     #[tokio::test]
     async fn fetches_a_sticker_once() {
-        let (bot, calls) = fake_bot_api(WEBP).await;
-        let dir = assert_ok!(tempfile::tempdir());
-        let media = media_files(bot, dir.path());
+        let env = TestEnv::new(WEBP).await;
         let sticker = top_file("unique", Some("file"), false);
 
         for _ in 0..2 {
-            let fetched = assert_ok!(media.get(&sticker, Videos::Any).await);
+            let fetched = assert_ok!(env.media.get(&sticker, Videos::Any).await);
             assert_eq!(fetched.media_type, MediaType::Webp);
             assert_eq!(fetched.bytes, WEBP);
         }
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(env.calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
     async fn animated_stickers_are_unsupported_and_not_refetched() {
-        let (bot, calls) = fake_bot_api(TGS).await;
-        let dir = assert_ok!(tempfile::tempdir());
-        let media = media_files(bot, dir.path());
+        let env = TestEnv::new(TGS).await;
         let sticker = top_file("unique", Some("file"), false);
 
         for _ in 0..2 {
             assert_matches!(
-                media.get(&sticker, Videos::Any).await,
+                env.media.get(&sticker, Videos::Any).await,
                 Err(MediaError::Unsupported)
             );
         }
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(env.calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
     async fn imported_files_come_from_the_stored_copy() {
-        let (bot, calls) = fake_bot_api(TGS).await;
-        let dir = assert_ok!(tempfile::tempdir());
-        let stored = StoredMedia::new(dir.path());
-        let hash = content_hash(WEBP);
-        assert!(assert_ok!(stored.store(&hash, WEBP).await));
-        let media = media_files(bot, dir.path());
+        let env = TestEnv::new(TGS).await;
+        let stored_sticker = env.store(WEBP).await;
 
-        let fetched = assert_ok!(media.get(&top_file(&hash, None, true), Videos::Any).await);
+        let fetched = assert_ok!(env.media.get(&stored_sticker, Videos::Any).await);
         assert_eq!(fetched.media_type, MediaType::Webp);
         assert_eq!(fetched.bytes, WEBP);
         let missing = content_hash(b"not stored");
         assert_matches!(
-            media
+            env.media
                 .get(&top_file(&missing, None, true), Videos::Any)
                 .await,
             Err(MediaError::Unsupported)
         );
         assert_matches!(
-            media
+            env.media
                 .get(&top_file("unique", None, false), Videos::Any)
                 .await,
             Err(MediaError::Unsupported)
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(env.calls.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
     async fn exported_png_stickers_are_shown() {
-        let (bot, _) = fake_bot_api(TGS).await;
-        let dir = assert_ok!(tempfile::tempdir());
-        let sticker = stored_file(dir.path(), PNG).await;
-        let media = media_files(bot, dir.path());
+        let env = TestEnv::new(TGS).await;
+        let sticker = env.store(PNG).await;
 
-        let fetched = assert_ok!(media.get(&sticker, Videos::Any).await);
+        let fetched = assert_ok!(env.media.get(&sticker, Videos::Any).await);
         assert_eq!(fetched.media_type, MediaType::Png);
         assert_eq!(fetched.bytes, PNG);
     }
 
     #[tokio::test]
     async fn gifs_stay_mp4_for_clients_that_play_it() {
-        let (bot, _) = fake_bot_api(TGS).await;
-        let dir = assert_ok!(tempfile::tempdir());
-        let gif = stored_file(dir.path(), H264_GIF).await;
         // Without ffmpeg, any conversion would fail
-        let media = media_files_with(bot, dir.path(), Path::new("/nonexistent/ffmpeg"));
+        let env = TestEnv::with_ffmpeg(TGS, Path::new("/nonexistent/ffmpeg")).await;
+        let gif = env.store(H264_GIF).await;
 
-        let fetched = assert_ok!(media.get(&gif, Videos::Any).await);
+        let fetched = assert_ok!(env.media.get(&gif, Videos::Any).await);
         assert_eq!(fetched.media_type, MediaType::Mp4);
         assert_eq!(fetched.bytes, H264_GIF);
         assert_matches!(
-            media.get(&gif, Videos::WebmOnly).await,
+            env.media.get(&gif, Videos::WebmOnly).await,
             Err(MediaError::Convert(_))
         );
     }
@@ -536,27 +543,23 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires ffmpeg"]
     async fn gifs_are_converted_to_webm_for_clients_without_h264() {
-        let (bot, _) = fake_bot_api(TGS).await;
-        let dir = assert_ok!(tempfile::tempdir());
-        let gif = stored_file(dir.path(), H264_GIF).await;
-        let media = media_files(bot, dir.path());
+        let env = TestEnv::new(TGS).await;
+        let gif = env.store(H264_GIF).await;
 
-        let webm = assert_ok!(media.get(&gif, Videos::WebmOnly).await);
+        let webm = assert_ok!(env.media.get(&gif, Videos::WebmOnly).await);
         assert_eq!(webm.media_type, MediaType::Webm);
         assert_eq!(MediaType::sniff(&webm.bytes), Some(MediaType::Webm));
-        let mp4 = assert_ok!(media.get(&gif, Videos::Any).await);
+        let mp4 = assert_ok!(env.media.get(&gif, Videos::Any).await);
         assert_eq!(mp4.bytes, H264_GIF);
     }
 
     #[tokio::test]
     async fn png_stickers_are_their_own_still() {
-        let (bot, _) = fake_bot_api(TGS).await;
-        let dir = assert_ok!(tempfile::tempdir());
-        let sticker = stored_file(dir.path(), PNG).await;
         // Without ffmpeg, any conversion would fail
-        let media = media_files_with(bot, dir.path(), Path::new("/nonexistent/ffmpeg"));
+        let env = TestEnv::with_ffmpeg(TGS, Path::new("/nonexistent/ffmpeg")).await;
+        let sticker = env.store(PNG).await;
 
-        let still = assert_ok!(media.still(&sticker).await);
+        let still = assert_ok!(env.media.still(&sticker).await);
         assert_eq!(still.media_type, MediaType::Png);
         assert_eq!(still.bytes, PNG);
     }
@@ -565,12 +568,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires ffmpeg"]
     async fn gif_stills_are_their_first_frame_as_png() {
-        let (bot, _) = fake_bot_api(TGS).await;
-        let dir = assert_ok!(tempfile::tempdir());
-        let gif = stored_file(dir.path(), H264_GIF).await;
-        let media = media_files(bot, dir.path());
+        let env = TestEnv::new(TGS).await;
+        let gif = env.store(H264_GIF).await;
 
-        let still = assert_ok!(media.still(&gif).await);
+        let still = assert_ok!(env.media.still(&gif).await);
         assert_eq!(still.media_type, MediaType::Png);
         let frame = assert_ok!(image::load_from_memory_with_format(
             &still.bytes,

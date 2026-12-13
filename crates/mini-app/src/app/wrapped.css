@@ -104,20 +104,18 @@ button {
   text-underline-offset: 3px;
   cursor: pointer;
 }
-h2 {
-  font:
-    700 16px/1.3 "Noto Sans Mono",
-    ui-monospace,
-    monospace;
-  text-transform: uppercase;
+h2,
+h3 {
+  font-weight: 700;
+  line-height: 1.3;
   margin: 0;
 }
+h2 {
+  font-size: 16px;
+  text-transform: uppercase;
+}
 h3 {
-  font:
-    700 14px/1.3 "Noto Sans Mono",
-    ui-monospace,
-    monospace;
-  margin: 0;
+  font-size: 14px;
 }
 .hd {
   display: flex;
@@ -544,128 +542,6 @@ h3 {
   box-shadow: 0 0 14px #ff2a2a;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .anim.rvc > *,
-  .anim .rvc > * {
-    opacity: 0;
-    transform: translateY(18px);
-  }
-  .anim.in.rvc > *,
-  .anim.in .rvc > * {
-    opacity: 1;
-    transform: none;
-    transition:
-      opacity 0.45s ease var(--d, 0s),
-      transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) var(--d, 0s);
-  }
-  .anim.in.rvc > .xl,
-  .anim.in .rvc > .xl {
-    transition:
-      opacity 0.45s ease var(--d, 0s),
-      transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) var(--d, 0s),
-      clip-path 0.8s cubic-bezier(0.7, 0, 0.2, 1) calc(var(--d, 0s) + 0.05s);
-  }
-  .anim .xl {
-    clip-path: inset(-10% 100% -10% 0);
-  }
-  .anim.in .xl {
-    clip-path: inset(-10% -2% -10% 0);
-  }
-  .rvc > :nth-child(2) {
-    --d: 0.08s;
-  }
-  .rvc > :nth-child(3) {
-    --d: 0.16s;
-  }
-  .rvc > :nth-child(4) {
-    --d: 0.24s;
-  }
-  .rvc > :nth-child(5) {
-    --d: 0.32s;
-  }
-  .rvc > :nth-child(6) {
-    --d: 0.4s;
-  }
-  .rvc > :nth-child(7) {
-    --d: 0.48s;
-  }
-  .rvc > :nth-child(8) {
-    --d: 0.56s;
-  }
-  .rvc > :nth-child(n + 9) {
-    --d: 0.64s;
-  }
-  .anim .br i,
-  .anim .stack span {
-    transform: scaleX(0);
-    transform-origin: left;
-  }
-  .anim.in .br i {
-    transform: none;
-    transition: transform 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) calc(0.3s + var(--i, 0) * 70ms);
-  }
-  .anim.in .stack span {
-    transform: none;
-    transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) calc(0.25s + var(--i, 0) * 90ms);
-  }
-  .anim .strip b {
-    transform: scaleY(0);
-    transform-origin: bottom;
-  }
-  .anim.in .strip b {
-    transform: none;
-    transition: transform 0.7s cubic-bezier(0.3, 1.35, 0.5, 1) calc(0.25s + var(--i, 0) * 30ms);
-  }
-  .anim .att div {
-    opacity: 0;
-    transform: scale(0.6);
-  }
-  .anim.in .att div {
-    opacity: 1;
-    transform: none;
-    transition:
-      opacity 0.3s ease,
-      transform 0.45s cubic-bezier(0.3, 1.5, 0.5, 1);
-    transition-delay: calc(0.25s + var(--i, 0) * 30ms);
-  }
-  .anim .lead span {
-    opacity: 0;
-    transform: translateY(-10px);
-  }
-  .anim.in .lead span {
-    opacity: 1;
-    transform: none;
-    transition:
-      opacity 0.3s ease,
-      transform 0.35s ease;
-    transition-delay: calc(0.35s + var(--i, 0) * 45ms);
-  }
-  .anim .t tr {
-    opacity: 0;
-    transform: translateX(-14px);
-  }
-  .anim.in .t tr {
-    opacity: 1;
-    transform: none;
-    transition:
-      opacity 0.35s ease,
-      transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
-    transition-delay: calc(0.2s + var(--i, 0) * 45ms);
-  }
-  .anim .vd .w {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  .anim.in .vd .w {
-    opacity: 1;
-    transform: none;
-    transition:
-      opacity 0.3s ease,
-      transform 0.4s ease;
-    transition-delay: calc(0.45s + var(--i, 0) * 70ms);
-  }
-}
-
 /* Status and error card */
 .status {
   min-height: 100vh;
@@ -705,9 +581,6 @@ body.story-mode {
   scrollbar-width: none;
   outline: none;
 }
-.deck::-webkit-scrollbar {
-  display: none;
-}
 .s {
   position: relative;
   height: 100%;
@@ -733,6 +606,7 @@ body.story-mode {
   justify-content: safe center;
   container-type: inline-size;
 }
+.deck::-webkit-scrollbar,
 .body::-webkit-scrollbar {
   display: none;
 }
@@ -778,39 +652,9 @@ body.story-mode {
   margin-top: 0.15em;
 }
 @media (max-height: 720px) {
-  .s {
-    gap: 12px;
-  }
+  .s,
   .body {
     gap: 12px;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .deck {
-    scroll-behavior: smooth;
-  }
-  .s.tone::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: -20%;
-    width: 140%;
-    background: #15151e;
-    transform: translateX(0) skewX(-12deg);
-    z-index: 3;
-    pointer-events: none;
-  }
-  .s.tone.in::after {
-    transform: translateX(105%) skewX(-12deg);
-    transition: transform 0.75s cubic-bezier(0.7, 0, 0.2, 1);
-  }
-  .s.tone.in .rvc > * {
-    transition-delay: calc(var(--d, 0s) + 0.45s);
-  }
-  .cover .rvc > .gantry {
-    opacity: 1;
-    transform: none;
   }
 }
 @supports (animation-timeline: view()) {
@@ -908,10 +752,7 @@ body.sheet-mode {
   height: 100%;
 }
 svg text {
-  font:
-    12px "Noto Sans Mono",
-    ui-monospace,
-    monospace;
+  font-size: 12px;
 }
 .scroll {
   overflow-x: auto;
@@ -954,15 +795,158 @@ svg text {
   stroke-dashoffset: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .deck {
+    scroll-behavior: smooth;
+  }
+  .anim.rvc > *,
+  .anim .rvc > * {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  .anim .att div {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  .anim .lead span {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  .anim .t tr {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  .anim .vd .w {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  .anim .fig .lb {
+    opacity: 0;
+  }
+  .anim.in.rvc > *,
+  .anim.in .rvc > *,
+  .anim.in .att div,
+  .anim.in .lead span,
+  .anim.in .t tr,
+  .anim.in .vd .w,
+  .cover .rvc > .gantry {
+    opacity: 1;
+    transform: none;
+  }
+  .anim.in.rvc > *,
+  .anim.in .rvc > * {
+    transition:
+      opacity 0.45s ease var(--d, 0s),
+      transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) var(--d, 0s);
+  }
+  .anim.in.rvc > .xl,
+  .anim.in .rvc > .xl {
+    transition:
+      opacity 0.45s ease var(--d, 0s),
+      transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) var(--d, 0s),
+      clip-path 0.8s cubic-bezier(0.7, 0, 0.2, 1) calc(var(--d, 0s) + 0.05s);
+  }
+  .anim .xl {
+    clip-path: inset(-10% 100% -10% 0);
+  }
+  .anim.in .xl {
+    clip-path: inset(-10% -2% -10% 0);
+  }
+  .rvc > :nth-child(2) {
+    --d: 0.08s;
+  }
+  .rvc > :nth-child(3) {
+    --d: 0.16s;
+  }
+  .rvc > :nth-child(4) {
+    --d: 0.24s;
+  }
+  .rvc > :nth-child(5) {
+    --d: 0.32s;
+  }
+  .rvc > :nth-child(6) {
+    --d: 0.4s;
+  }
+  .rvc > :nth-child(7) {
+    --d: 0.48s;
+  }
+  .rvc > :nth-child(8) {
+    --d: 0.56s;
+  }
+  .rvc > :nth-child(n + 9) {
+    --d: 0.64s;
+  }
+  .anim .br i,
+  .anim .stack span {
+    transform: scaleX(0);
+    transform-origin: left;
+  }
+  .anim .strip b {
+    transform: scaleY(0);
+    transform-origin: bottom;
+  }
+  .anim.in .br i,
+  .anim.in .stack span,
+  .anim.in .strip b {
+    transform: none;
+  }
+  .anim.in .br i {
+    transition: transform 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) calc(0.3s + var(--i, 0) * 70ms);
+  }
+  .anim.in .stack span {
+    transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) calc(0.25s + var(--i, 0) * 90ms);
+  }
+  .anim.in .strip b {
+    transition: transform 0.7s cubic-bezier(0.3, 1.35, 0.5, 1) calc(0.25s + var(--i, 0) * 30ms);
+  }
+  .anim.in .att div {
+    transition:
+      opacity 0.3s ease,
+      transform 0.45s cubic-bezier(0.3, 1.5, 0.5, 1);
+    transition-delay: calc(0.25s + var(--i, 0) * 30ms);
+  }
+  .anim.in .lead span {
+    transition:
+      opacity 0.3s ease,
+      transform 0.35s ease;
+    transition-delay: calc(0.35s + var(--i, 0) * 45ms);
+  }
+  .anim.in .t tr {
+    transition:
+      opacity 0.35s ease,
+      transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition-delay: calc(0.2s + var(--i, 0) * 45ms);
+  }
+  .anim.in .vd .w {
+    transition:
+      opacity 0.3s ease,
+      transform 0.4s ease;
+    transition-delay: calc(0.45s + var(--i, 0) * 70ms);
+  }
+  .s.tone::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -20%;
+    width: 140%;
+    background: #15151e;
+    transform: translateX(0) skewX(-12deg);
+    z-index: 3;
+    pointer-events: none;
+  }
+  .s.tone.in::after {
+    transform: translateX(105%) skewX(-12deg);
+    transition: transform 0.75s cubic-bezier(0.7, 0, 0.2, 1);
+  }
+  .s.tone.in .rvc > * {
+    transition-delay: calc(var(--d, 0s) + 0.45s);
+  }
   .anim .fig .ln {
     stroke-dashoffset: 1;
   }
   .anim.in .fig .ln {
     stroke-dashoffset: 0;
     transition: stroke-dashoffset 1.8s cubic-bezier(0.4, 0, 0.2, 1) calc(0.3s + var(--i) * 140ms);
-  }
-  .anim .fig .lb {
-    opacity: 0;
   }
   .anim.in .fig .lb {
     opacity: 1;

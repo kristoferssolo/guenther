@@ -122,8 +122,12 @@ const AUDIO_STALL_MS = 250;
     return `--bg:${color};--ink:${ink};--dim:${ink};--pb:${ink};--you:${ink};--mast:${ink};--dns-ink:${ink};--rule:${dark ? "rgba(0,0,0,.22)" : "rgba(255,255,255,.3)"};--dns:${dark ? "rgba(0,0,0,.45)" : "rgba(255,255,255,.5)"};--bar:${dark ? "rgba(0,0,0,.35)" : "rgba(255,255,255,.4)"}`;
   };
 
+  const atLeast = (version) => Boolean(tg && attempt(() => tg.isVersionAtLeast(version)));
+  const apiFetch = (path, init = {}) =>
+    fetch(path, { ...init, headers: { Authorization: `tma ${tg.initData}`, ...init.headers } });
+
   setupTelegram();
-  showStatus(COPY.loading);
+  showMessage(COPY.loading);
   load().then(
     (result) => {
       if (result.error) {
@@ -141,7 +145,6 @@ const AUDIO_STALL_MS = 250;
 
   function setupTelegram() {
     if (!tg) return;
-    const atLeast = (version) => attempt(() => tg.isVersionAtLeast(version)) ?? false;
     attempt(() => tg.ready());
     attempt(() => tg.expand());
     // Vertical story swipes must not close the app.
@@ -153,10 +156,9 @@ const AUDIO_STALL_MS = 250;
   async function load() {
     // Static preview builds inject a report here instead of calling the API.
     if (window.WRAPPED_FIXTURE) return { report: window.WRAPPED_FIXTURE };
-    const initData = tg?.initData ?? "";
-    if (!initData) return { error: "unauthorized" };
+    if (!tg?.initData) return { error: "unauthorized" };
     try {
-      const response = await fetch("/api/wrapped", { headers: { Authorization: `tma ${initData}` } });
+      const response = await apiFetch("/api/wrapped");
       if (response.ok) return { report: await response.json() };
       const body = await response.json().catch(() => null);
       return { error: body?.error ?? "failed" };
@@ -167,7 +169,7 @@ const AUDIO_STALL_MS = 250;
 
   // shareMessage arrived in Bot API 8.0 and needs the signed initData.
   function canShare() {
-    return Boolean(tg?.initData && attempt(() => tg.isVersionAtLeast("8.0")) && typeof tg.shareMessage === "function");
+    return Boolean(tg?.initData && atLeast("8.0") && typeof tg.shareMessage === "function");
   }
 
   /** Prepare the album cover as an inline message and open Telegram's chat picker for it. */
@@ -175,9 +177,8 @@ const AUDIO_STALL_MS = 250;
     if (link.getAttribute("aria-disabled") === "true") return;
     link.setAttribute("aria-disabled", "true");
     try {
-      const response = await fetch(`/api/wrapped/share?season=${encodeURIComponent(season)}`, {
+      const response = await apiFetch(`/api/wrapped/share?season=${encodeURIComponent(season)}`, {
         method: "POST",
-        headers: { Authorization: `tma ${tg.initData}` },
       });
       const body = response.ok ? await response.json() : null;
       if (!body?.id) throw new Error("no prepared message");
@@ -189,8 +190,9 @@ const AUDIO_STALL_MS = 250;
     }
   }
 
-  function showStatus(text) {
-    app.innerHTML = `<div class="status"><div class="mast"><span>GUENTHER WRAPPED</span></div><p class="msg">${esc(text)}</p></div>`;
+  function showMessage(text, big = false) {
+    if (big) document.body.className = "";
+    app.innerHTML = `<div class="status"><div class="mast"><span>GUENTHER WRAPPED</span></div><p class="msg${big ? " big" : ""}">${esc(text)}</p></div>`;
   }
 
   function showError(code) {
@@ -198,8 +200,7 @@ const AUDIO_STALL_MS = 250;
       { unauthorized: COPY.error_unauthorized, not_a_member: COPY.error_not_member, no_season: COPY.error_no_season }[
         code
       ] ?? COPY.error_failed;
-    document.body.className = "";
-    app.innerHTML = `<div class="status"><div class="mast"><span>GUENTHER WRAPPED</span></div><p class="msg big">${esc(text)}</p></div>`;
+    showMessage(text, true);
   }
 
   /** Everything the slides and the sheet need, derived from the report only. */
@@ -315,8 +316,10 @@ const AUDIO_STALL_MS = 250;
       .map(([k, v, cls]) => `<dt>${k}</dt><dd class="${cls ?? ""}">${v}</dd>`)
       .join("")}</dl>`;
   // Font size that fits `text` on one line in the container (Noto Sans Mono advance is 0.6em).
-  const fit = (text, max) =>
-    `font-size:min(${max}px,calc(100cqi / ${(Math.max(1, Array.from(text).length) * 0.6).toFixed(2)}))`;
+  const fit = (text, max, inset = 0) => {
+    const w = inset ? `(100cqi - ${inset}px)` : "100cqi";
+    return `font-size:min(${max}px,calc(${w} / ${(Math.max(1, Array.from(text).length) * 0.6).toFixed(2)}))`;
+  };
   // Each word reveals in turn.
   const words = (text) =>
     String(text)
@@ -427,12 +430,9 @@ const AUDIO_STALL_MS = 250;
   const mediaFiles = new Map();
   const mediaFile = (id, season) => {
     if (!mediaFiles.has(id)) {
-      const initData = tg?.initData ?? "";
       const video = webmOnly ? "&video=webm" : "";
-      const request = initData
-        ? fetch(`/api/wrapped/media/${encodeURIComponent(id)}?season=${season}${video}`, {
-            headers: { Authorization: `tma ${initData}` },
-          })
+      const request = tg?.initData
+        ? apiFetch(`/api/wrapped/media/${encodeURIComponent(id)}?season=${season}${video}`)
             .then((response) => (response.ok ? response.blob() : null))
             .then(
               (blob) => (blob ? { url: URL.createObjectURL(blob), video: blob.type.startsWith("video/") } : null),
@@ -719,6 +719,117 @@ const AUDIO_STALL_MS = 250;
     return `<div class="xrow"><p class="xl" style="${style}">${esc(d.id)}</p><p class="xl" style="${style}">${num(d.messages)}</p></div><div class="xrow"><span>${esc(d.name)}</span><span class="dim">mentions</span></div>`;
   }
 
+  // ---- Shared cards for story and timing sheet ----
+
+  const cardHead = (story, title, quip) => (story ? hd(title, quip) : `<h2>${title}</h2>`);
+  const emptyMsg = (story, text) => `<p${story ? ' class="big"' : ""}>${esc(text)}</p>`;
+
+  function messagesCard(ctx, story) {
+    const { me, race } = ctx;
+    const total = int(me.messages);
+    const kindRows = kinds(race);
+    return `${cardHead(story, "Messages", COPY.messages_quip)}
+      <p class="xl" style="${fit(fmt(total), story ? 56 : 48)}">${num(total)}</p>
+      ${barRows(kindRows, kindRows[0]?.[1] ?? 1, story ? "7.5em" : "8em")}
+      ${kv([race.voice_seconds ? ["Voice time", duration(race.voice_seconds)] : null, ["On race weekends", fmt(ctx.weekendMessages)]])}`;
+  }
+
+  function grandPrixCard(ctx, story) {
+    const gp = ctx.race.grand_prix;
+    if (!gp) return "";
+    const round = ctx.roundByNo.get(gp.round);
+    const result = ctx.finisher(gp.round, ctx.me.user_id);
+    return `${cardHead(story, "Your Grand Prix", COPY.grand_prix_quip)}
+      ${gpTitle(gp.name, story ? 120 : 64)}
+      ${kv([
+        [`Round ${fmt(gp.round)}${round ? `, ${ctx.day(round.weekend_end)}` : ""}`, `${fmt(gp.messages)} msgs`, "pb"],
+        result ? ["Weekend result", `P${fmt(result.position)} of ${fmt(ctx.standings.length)}`] : null,
+      ])}
+      ${myStrip(ctx, gp.round, story ? 160 : 130)}`;
+  }
+
+  function attendanceCard(ctx, story) {
+    const { me } = ctx;
+    const full = int(me.attendance?.weekends) >= int(me.attendance?.rounds);
+    return `${cardHead(story, "Grid attendance", full ? COPY.attendance_quip_full : COPY.attendance_quip_missed)}
+      <p class="xl" style="font-size:${story ? 96 : 56}px">${num(me.attendance?.weekends)}<small>/${fmt(me.attendance?.rounds)}</small></p>
+      ${attendanceGrid(ctx)}
+      ${full && !story ? "" : missedLine(ctx)}`;
+  }
+
+  function teammateCard(mate, story) {
+    if (!mate) return `${cardHead(story, "Teammate")}${emptyMsg(story, COPY.teammate_none)}`;
+    const name = String(mate.partner.name).toUpperCase();
+    return `${cardHead(story, "Teammate", COPY.teammate_quip)}
+      <p class="xl" style="${fit(name, story ? 120 : 40)}">${esc(name)}</p>
+      ${mate.columns}`;
+  }
+
+  function pitWallCard(ctx, story) {
+    const pit = pitWall(ctx);
+    return pit
+      ? `${cardHead(story, "Pit wall", COPY.pit_wall_quip)}${pit}`
+      : `${cardHead(story, "Pit wall")}${emptyMsg(story, COPY.pit_wall_none)}`;
+  }
+
+  function supplierCard(ctx, story) {
+    const supplier = ctx.race.parts_supplier;
+    if (int(supplier?.links) <= 0)
+      return `${cardHead(story, "Parts supplier")}${emptyMsg(story, COPY.parts_supplier_none)}`;
+    const groupLinks = int(ctx.report.group.links?.links);
+    return `${cardHead(story, "Parts supplier", COPY.parts_supplier_quip)}
+      <p class="xl" style="${fit(`${fmt(supplier.links)} LINKS`, story ? 64 : 48)}">${num(supplier.links)} LINKS</p>
+      ${split(arr(supplier.platforms), supplier.links, story ? 5 : undefined)}
+      ${kv([["Reposts", fmt(supplier.reposts)], groupLinks ? ["Share of chat links", pct(supplier.links, groupLinks)] : null])}`;
+  }
+
+  function driverCard(ctx, story) {
+    const rows = driverRows(ctx);
+    const body = ctx.me.driver
+      ? `${cardHead(story, "Your driver", COPY.driver_quip)}${driverHead(ctx, story ? undefined : 48)}`
+      : `${cardHead(story, "Your driver")}${emptyMsg(story, COPY.driver_none)}`;
+    return `${body}${rows.length ? kv(rows) : ""}`;
+  }
+
+  function reserveCard(ctx, story) {
+    const { me } = ctx;
+    const total = int(me.messages);
+    return `${cardHead(story, esc(COPY.reserve_title), COPY.reserve_quip)}
+      <p class="xl" style="${fit(`${fmt(total)} MSGS`, story ? 96 : 48)}">${num(total)}<small> MSGS</small></p>
+      ${kv([
+        ["Rounds attended", `${fmt(me.attendance?.weekends)}/${fmt(me.attendance?.rounds)}`],
+        me.livery ? ["Livery", `${tick(ctx.myLivery)}${esc(me.livery.name)}`] : null,
+      ])}`;
+  }
+
+  function messagesPerRoundCard(ctx, story) {
+    const loud = loudestMinute(ctx);
+    return `${cardHead(story, "Messages per round", COPY.messages_per_round_quip)}
+      <p class="xl" style="${fit(fmt(ctx.report.group.messages), story ? 56 : 48)}">${num(ctx.report.group.messages)}</p>
+      ${groupStrip(ctx, story ? 200 : 160)}
+      ${kv([
+        roundKv("Busiest", ctx.report.group.busiest_round, "pb"),
+        roundKv("Quietest", ctx.report.group.quietest_round),
+        ...(loud
+          ? story
+            ? [
+                ["Loudest minute", loud.when],
+                ["", loud.rate],
+              ]
+            : [["Loudest minute", `${loud.when}, ${loud.rate}`]]
+          : []),
+      ])}`;
+  }
+
+  function linkEconomyCard(ctx, story) {
+    const links = ctx.report.group.links;
+    return `${cardHead(story, "Link economy", COPY.link_economy_quip)}
+      <p class="xl" style="${fit(`${fmt(links.links)} LINKS`, story ? 64 : 48)}">${num(links.links)} LINKS</p>
+      ${split(arr(links.platforms), links.links, story ? 5 : undefined)}
+      ${byMember(ctx, story ? 6 : undefined)}
+      ${mostReshared(ctx)}`;
+  }
+
   // ---- Story ----
 
   function storySlides(ctx) {
@@ -727,7 +838,6 @@ const AUDIO_STALL_MS = 250;
     // `foot` sits below the scrolling body, so it stays on screen.
     const add = (group, color, html, extra = "", foot = "") => slides.push({ group, color, html, extra, foot });
     const total = int(me.messages);
-    const attendance = `${fmt(me.attendance?.weekends)}/${fmt(me.attendance?.rounds)}`;
     const name = String(me.name ?? "");
     const pos = ctx.myStanding >= 0 ? ctx.standings[ctx.myStanding] : null;
 
@@ -739,7 +849,7 @@ const AUDIO_STALL_MS = 250;
       <p class="xl" style="font-size:28px">${num(total)} MESSAGES</p>
       ${kv([
         me.livery ? ["Livery", esc(me.livery.name)] : null,
-        ["Rounds attended", attendance],
+        ["Rounds attended", `${fmt(me.attendance?.weekends)}/${fmt(me.attendance?.rounds)}`],
         myChampLine(ctx) ? ["Chat championship", myChampLine(ctx)] : null,
         pos ? ["Weekend wins", fmt(pos.wins)] : null,
       ])}
@@ -748,100 +858,16 @@ const AUDIO_STALL_MS = 250;
     );
 
     if (race) {
-      add(
-        "opening",
-        null,
-        `${hd("Messages", COPY.messages_quip)}
-        <p class="xl" style="${fit(fmt(total), 56)}">${num(total)}</p>
-        ${barRows(
-          kinds(race).map(([k, v]) => [k, v]),
-          kinds(race)[0]?.[1] ?? 1,
-          "7.5em",
-        )}
-        ${kv([race.voice_seconds ? ["Voice time", duration(race.voice_seconds)] : null, ["On race weekends", fmt(ctx.weekendMessages)]])}`,
-      );
-
-      const gp = race.grand_prix;
-      if (gp) {
-        const round = ctx.roundByNo.get(gp.round);
-        const result = ctx.finisher(gp.round, me.user_id);
-        add(
-          "personal",
-          null,
-          `${hd("Your Grand Prix", COPY.grand_prix_quip)}
-          ${gpTitle(gp.name, 120)}
-          ${kv([
-            [
-              `Round ${fmt(gp.round)}${round ? `, ${ctx.day(round.weekend_end)}` : ""}`,
-              `${fmt(gp.messages)} msgs`,
-              "pb",
-            ],
-            result ? ["Weekend result", `P${fmt(result.position)} of ${fmt(ctx.standings.length)}`] : null,
-          ])}
-          ${myStrip(ctx, gp.round, 160)}`,
-        );
-      }
-
-      const full = int(me.attendance?.weekends) >= int(me.attendance?.rounds);
-      add(
-        "personal",
-        null,
-        `${hd("Grid attendance", full ? COPY.attendance_quip_full : COPY.attendance_quip_missed)}
-        <p class="xl" style="font-size:96px">${num(me.attendance?.weekends)}<small>/${fmt(me.attendance?.rounds)}</small></p>
-        ${attendanceGrid(ctx)}
-        ${missedLine(ctx)}`,
-      );
-
+      add("opening", null, messagesCard(ctx, true));
+      if (race.grand_prix) add("personal", null, grandPrixCard(ctx, true));
+      add("personal", null, attendanceCard(ctx, true));
       const mate = teammate(ctx);
-      add(
-        "personal",
-        mate ? mate.color : null,
-        mate
-          ? `${hd("Teammate", COPY.teammate_quip)}
-            <p class="xl" style="${fit(String(mate.partner.name).toUpperCase(), 120)}">${esc(String(mate.partner.name).toUpperCase())}</p>
-            ${mate.columns}`
-          : `${hd("Teammate")}<p class="big">${esc(COPY.teammate_none)}</p>`,
-      );
-
-      const pit = pitWall(ctx);
-      add(
-        "personal",
-        null,
-        pit
-          ? `${hd("Pit wall", COPY.pit_wall_quip)}${pit}`
-          : `${hd("Pit wall")}<p class="big">${esc(COPY.pit_wall_none)}</p>`,
-      );
-
-      const supplier = race.parts_supplier;
-      const groupLinks = int(ctx.report.group.links?.links);
-      add(
-        "supplier",
-        null,
-        int(supplier?.links) > 0
-          ? `${hd("Parts supplier", COPY.parts_supplier_quip)}
-            <p class="xl" style="${fit(`${fmt(supplier.links)} LINKS`, 64)}">${num(supplier.links)} LINKS</p>
-            ${split(arr(supplier.platforms), supplier.links, 5)}
-            ${kv([["Reposts", fmt(supplier.reposts)], groupLinks ? ["Share of chat links", pct(supplier.links, groupLinks)] : null])}`
-          : `${hd("Parts supplier")}<p class="big">${esc(COPY.parts_supplier_none)}</p>`,
-      );
-
-      const rows = driverRows(ctx);
-      add(
-        music("driverGroup", me.driver?.id) ?? "supplier",
-        me.livery ? ctx.myLivery : null,
-        me.driver
-          ? `${hd("Your driver", COPY.driver_quip)}${driverHead(ctx)}${rows.length ? kv(rows) : ""}`
-          : `${hd("Your driver")}<p class="big">${esc(COPY.driver_none)}</p>${rows.length ? kv(rows) : ""}`,
-      );
+      add("personal", mate ? mate.color : null, teammateCard(mate, true));
+      add("personal", null, pitWallCard(ctx, true));
+      add("supplier", null, supplierCard(ctx, true));
+      add(music("driverGroup", me.driver?.id) ?? "supplier", me.livery ? ctx.myLivery : null, driverCard(ctx, true));
     } else {
-      const team = me.livery ? ["Livery", `${tick(ctx.myLivery)}${esc(me.livery.name)}`] : null;
-      add(
-        "personal",
-        null,
-        `${hd(esc(COPY.reserve_title), COPY.reserve_quip)}
-        <p class="xl" style="${fit(`${fmt(total)} MSGS`, 96)}">${num(total)}<small> MSGS</small></p>
-        ${kv([["Rounds attended", attendance], team])}`,
-      );
+      add("personal", null, reserveCard(ctx, true));
     }
 
     if (ctx.standings.length) {
@@ -855,35 +881,8 @@ const AUDIO_STALL_MS = 250;
       );
     }
 
-    if (race && ctx.done.length) {
-      const loud = loudestMinute(ctx);
-      add(
-        "group",
-        null,
-        `${hd("Messages per round", COPY.messages_per_round_quip)}
-        <p class="xl" style="${fit(fmt(ctx.report.group.messages), 56)}">${num(ctx.report.group.messages)}</p>
-        ${groupStrip(ctx, 200)}
-        ${kv([
-          roundKv("Busiest", ctx.report.group.busiest_round, "pb"),
-          roundKv("Quietest", ctx.report.group.quietest_round),
-          loud ? ["Loudest minute", loud.when] : null,
-          loud ? ["", loud.rate] : null,
-        ])}`,
-      );
-    }
-
-    const links = ctx.report.group.links;
-    if (race && int(links?.links) > 0) {
-      add(
-        "group",
-        null,
-        `${hd("Link economy", COPY.link_economy_quip)}
-        <p class="xl" style="${fit(`${fmt(links.links)} LINKS`, 64)}">${num(links.links)} LINKS</p>
-        ${split(arr(links.platforms), links.links, 5)}
-        ${byMember(ctx, 6)}
-        ${mostReshared(ctx)}`,
-      );
-    }
+    if (race && ctx.done.length) add("group", null, messagesPerRoundCard(ctx, true));
+    if (race && int(ctx.report.group.links?.links) > 0) add("group", null, linkEconomyCard(ctx, true));
 
     // Written by the LLM from the caller's stats; shown as text only, never parsed for numbers.
     const verdict = String(ctx.report.verdict ?? "").trim();
@@ -919,38 +918,14 @@ const AUDIO_STALL_MS = 250;
     let out = `<div class="band anim">
       <div class="mast">${title}<span>${esc(COPY.sheet_title)}</span></div>
       <div class="music-slot"></div>
-      <div class="head rvc"><div class="whobox"><p class="xl who" style="${fit(name, 128).replace("100cqi", "(100cqi - 26px)")}">${esc(name)}</p></div>
+      <div class="head rvc"><div class="whobox"><p class="xl who" style="${fit(name, 128, 26)}">${esc(name)}</p></div>
       <div class="kf" style="--kf:${figures.length}">${figures.map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join("")}</div></div>
     </div>`;
 
     if (race) {
-      const gp = race.grand_prix;
-      const kindRows = kinds(race);
-      const messages = sec(
-        `<h2>Messages</h2><p class="xl" style="${fit(fmt(me.messages), 48)}">${num(me.messages)}</p>${barRows(kindRows, kindRows[0]?.[1] ?? 1, "8em")}${kv(
-          [
-            race.voice_seconds ? ["Voice time", duration(race.voice_seconds)] : null,
-            ["On race weekends", fmt(ctx.weekendMessages)],
-          ],
-        )}`,
-      );
-      let gpHtml = "";
-      if (gp) {
-        const round = ctx.roundByNo.get(gp.round);
-        const result = ctx.finisher(gp.round, me.user_id);
-        gpHtml = sec(
-          `<h2>Your Grand Prix</h2>${gpTitle(gp.name, 64)}${kv([
-            [
-              `Round ${fmt(gp.round)}${round ? `, ${ctx.day(round.weekend_end)}` : ""}`,
-              `${fmt(gp.messages)} msgs`,
-              "pb",
-            ],
-            result ? ["Weekend result", `P${fmt(result.position)} of ${fmt(ctx.standings.length)}`] : null,
-          ])}${myStrip(ctx, gp.round, 130)}`,
-        );
-      }
-      out += band(messages, gpHtml);
+      out += band(sec(messagesCard(ctx, false)), sec(grandPrixCard(ctx, false)));
 
+      const gp = race.grand_prix;
       const gpMax = Math.max(1, ...ctx.myRounds.map((r) => int(r.result?.messages)));
       const rbr = ctx.myRounds.length
         ? sec(
@@ -969,50 +944,10 @@ const AUDIO_STALL_MS = 250;
               .join("")}</table></div>`,
           )
         : "";
-      const full = int(me.attendance?.weekends) >= int(me.attendance?.rounds);
-      const att = sec(
-        `<h2>Grid attendance</h2><p class="xl" style="font-size:56px">${num(me.attendance?.weekends)}<small>/${fmt(me.attendance?.rounds)}</small></p>${attendanceGrid(ctx)}${
-          full ? "" : missedLine(ctx)
-        }`,
-      );
-      const mate = teammate(ctx);
-      const mateHtml = sec(
-        mate
-          ? `<h2>Teammate</h2><p class="xl" style="${fit(String(mate.partner.name).toUpperCase(), 40)}">${esc(String(mate.partner.name).toUpperCase())}</p>${mate.columns}`
-          : `<h2>Teammate</h2><p>${esc(COPY.teammate_none)}</p>`,
-      );
-      const pit = pitWall(ctx);
-      const pitHtml = sec(pit ? `<h2>Pit wall</h2>${pit}` : `<h2>Pit wall</h2><p>${esc(COPY.pit_wall_none)}</p>`);
-      out += `<div class="band cols2">${rbr}<div class="col">${att}${mateHtml}${pitHtml}</div></div>`;
-
-      const supplier = race.parts_supplier;
-      const groupLinks = int(ctx.report.group.links?.links);
-      const linksHtml = sec(
-        int(supplier?.links) > 0
-          ? `<h2>Parts supplier</h2><p class="xl" style="${fit(`${fmt(supplier.links)} LINKS`, 48)}">${num(supplier.links)} LINKS</p>${split(arr(supplier.platforms), supplier.links)}${kv(
-              [
-                ["Reposts", fmt(supplier.reposts)],
-                groupLinks ? ["Share of chat links", pct(supplier.links, groupLinks)] : null,
-              ],
-            )}`
-          : `<h2>Parts supplier</h2><p>${esc(COPY.parts_supplier_none)}</p>`,
-      );
-      const rows = driverRows(ctx);
-      const driverHtml = sec(
-        `<h2>Your driver</h2>${me.driver ? driverHead(ctx, 48) : `<p>${esc(COPY.driver_none)}</p>`}${rows.length ? kv(rows) : ""}`,
-      );
-      out += band(linksHtml, driverHtml);
+      out += `<div class="band cols2">${rbr}<div class="col">${sec(attendanceCard(ctx, false))}${sec(teammateCard(teammate(ctx), false))}${sec(pitWallCard(ctx, false))}</div></div>`;
+      out += band(sec(supplierCard(ctx, false)), sec(driverCard(ctx, false)));
     } else {
-      out += band(
-        sec(
-          `<h2>${esc(COPY.reserve_title)}</h2><p class="xl" style="${fit(`${fmt(me.messages)} MSGS`, 48)}">${num(me.messages)}<small> MSGS</small></p>${kv(
-            [
-              ["Rounds attended", `${fmt(me.attendance?.weekends)}/${fmt(me.attendance?.rounds)}`],
-              me.livery ? ["Livery", `${tick(ctx.myLivery)}${esc(me.livery.name)}`] : null,
-            ],
-          )}`,
-        ),
-      );
+      out += band(sec(reserveCard(ctx, false)));
     }
 
     if (ctx.standings.length) {
@@ -1044,25 +979,8 @@ const AUDIO_STALL_MS = 250;
       </section></div>`;
     }
 
-    const loud = loudestMinute(ctx);
-    const mpr = ctx.done.length
-      ? sec(
-          `<h2>Messages per round</h2><p class="xl" style="${fit(fmt(ctx.report.group.messages), 48)}">${num(ctx.report.group.messages)}</p>${groupStrip(ctx, 160)}${kv(
-            [
-              roundKv("Busiest", ctx.report.group.busiest_round, "pb"),
-              roundKv("Quietest", ctx.report.group.quietest_round),
-              loud ? ["Loudest minute", `${loud.when}, ${loud.rate}`] : null,
-            ],
-          )}`,
-        )
-      : "";
-    const links = ctx.report.group.links;
-    const le =
-      int(links?.links) > 0
-        ? sec(
-            `<h2>Link economy</h2><p class="xl" style="${fit(`${fmt(links.links)} LINKS`, 48)}">${num(links.links)} LINKS</p>${split(arr(links.platforms), links.links)}${byMember(ctx)}${mostReshared(ctx)}`,
-          )
-        : "";
+    const mpr = ctx.done.length ? sec(messagesPerRoundCard(ctx, false)) : "";
+    const le = int(ctx.report.group.links?.links) > 0 ? sec(linkEconomyCard(ctx, false)) : "";
     out += band(mpr, le);
     return out;
   }
@@ -1133,7 +1051,7 @@ const AUDIO_STALL_MS = 250;
   function render(report) {
     const ctx = derive(report);
     const slides = storySlides(ctx);
-    const backButton = tg && tg.initData && attempt(() => tg.isVersionAtLeast("6.1")) ? tg.BackButton : null;
+    const backButton = tg?.initData && atLeast("6.1") ? tg.BackButton : null;
     const count = slides.length;
     const mast = (i) =>
       `<div class="mast"><span class="mt"><span class="g">GUENTHER </span>WRAPPED ${ctx.season}</span><span class="mr"><button type="button" class="textbtn" data-act="sheet">${esc(COPY.sheet_button)}</button><span>${i + 1}/${count}</span></span></div>`;
@@ -1432,14 +1350,18 @@ const AUDIO_STALL_MS = 250;
       tick();
     };
 
+    const fallbackToSilent = () => {
+      if (stopped || started) return;
+      clearTimeout(fallbackTimer);
+      stopAudio();
+      beginClock();
+    };
+
     // Turning the music off mutes the start lights too, while the lights finish silently.
     const onMusic = (e) => {
       if (e.detail?.state !== "off") return;
       stopAudio();
-      if (!stopped && !started) {
-        clearTimeout(fallbackTimer);
-        beginClock();
-      }
+      fallbackToSilent();
     };
 
     const startAudio = () => {
@@ -1455,25 +1377,14 @@ const AUDIO_STALL_MS = 250;
       window.addEventListener("wrapped-music", onMusic);
       ducked = true;
       music("duck", true);
-      fallbackTimer = setTimeout(() => {
-        if (!stopped && !started) {
-          stopAudio();
-          beginClock();
-        }
-      }, AUDIO_WAIT_MS);
-      const fail = () => {
-        if (stopped || started) return;
-        clearTimeout(fallbackTimer);
-        stopAudio();
-        beginClock();
-      };
+      fallbackTimer = setTimeout(fallbackToSilent, AUDIO_WAIT_MS);
       const decoded = Promise.resolve(soundFile).then((bytes) =>
         bytes && !stopped && !started && audio ? context.decodeAudioData(bytes) : null,
       );
       Promise.all([decoded, resumed])
         .then(([buffer]) => {
           if (stopped || started || !buffer || !audio || context.state !== "running") {
-            fail();
+            fallbackToSilent();
             return;
           }
           clearTimeout(fallbackTimer);
@@ -1488,7 +1399,7 @@ const AUDIO_STALL_MS = 250;
           audio.lastWall = performance.now();
           beginClock();
         })
-        .catch(fail);
+        .catch(fallbackToSilent);
       return true;
     };
 

@@ -17,7 +17,7 @@ use crate::{init_data::InitDataVerifier, music::MusicPreviews, share::CoverSigne
 use axum::{
     Router,
     http::header::{CACHE_CONTROL, CONTENT_TYPE},
-    response::{IntoResponse, Response},
+    response::IntoResponse,
     routing::{get, post},
 };
 use guenther_chat_messages::StoredMedia;
@@ -34,59 +34,31 @@ const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
 const SVG: &str = "image/svg+xml";
 const MP3: &str = "audio/mpeg";
 
-/// Files of the static app, embedded in the binary.
-const ASSETS: &[Asset] = &[
-    Asset {
-        path: "/wrapped",
-        content_type: HTML,
-        body: include_bytes!("app/index.html"),
-    },
-    Asset {
-        path: "/wrapped/wrapped.css",
-        content_type: CSS,
-        body: include_bytes!("app/wrapped.css"),
-    },
-    Asset {
-        path: "/wrapped/wrapped.js",
-        content_type: JAVASCRIPT,
-        body: include_bytes!("app/wrapped.js"),
-    },
-    Asset {
-        path: "/wrapped/music.js",
-        content_type: JAVASCRIPT,
-        body: include_bytes!("app/music.js"),
-    },
-    Asset {
-        path: "/wrapped/deezer.svg",
-        content_type: SVG,
-        body: include_bytes!("app/deezer.svg"),
-    },
-    Asset {
-        path: "/wrapped/start-lights.mp3",
-        content_type: MP3,
-        body: include_bytes!("app/start-lights.mp3"),
-    },
+/// Files of the static app, embedded in the binary: `(path, content_type, body)`.
+const ASSETS: &[(&str, &str, &[u8])] = &[
+    ("/wrapped", HTML, include_bytes!("app/index.html")),
+    (
+        "/wrapped/wrapped.css",
+        CSS,
+        include_bytes!("app/wrapped.css"),
+    ),
+    (
+        "/wrapped/wrapped.js",
+        JAVASCRIPT,
+        include_bytes!("app/wrapped.js"),
+    ),
+    (
+        "/wrapped/music.js",
+        JAVASCRIPT,
+        include_bytes!("app/music.js"),
+    ),
+    ("/wrapped/deezer.svg", SVG, include_bytes!("app/deezer.svg")),
+    (
+        "/wrapped/start-lights.mp3",
+        MP3,
+        include_bytes!("app/start-lights.mp3"),
+    ),
 ];
-
-#[derive(Debug)]
-struct Asset {
-    path: &'static str,
-    content_type: &'static str,
-    body: &'static [u8],
-}
-
-impl Asset {
-    fn response(&self) -> Response {
-        (
-            [
-                (CONTENT_TYPE, self.content_type),
-                (CACHE_CONTROL, "no-cache"),
-            ],
-            self.body,
-        )
-            .into_response()
-    }
-}
 
 /// Shared state of the Mini App server.
 #[derive(Debug, Clone)]
@@ -151,8 +123,19 @@ impl MiniApp {
     pub fn router(self) -> Router {
         ASSETS
             .iter()
-            .fold(Router::new(), |router, asset| {
-                router.route(asset.path, get(move || future::ready(asset.response())))
+            .fold(Router::new(), |router, &(path, content_type, body)| {
+                router.route(
+                    path,
+                    get(move || {
+                        future::ready(
+                            (
+                                [(CONTENT_TYPE, content_type), (CACHE_CONTROL, "no-cache")],
+                                body,
+                            )
+                                .into_response(),
+                        )
+                    }),
+                )
             })
             .route("/api/wrapped", get(api::wrapped))
             .route("/api/wrapped/media/{id}", get(api::media))
