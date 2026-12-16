@@ -1,10 +1,12 @@
 #[cfg(feature = "llm-captions")]
-use crate::handler::ReplyResponder;
+use crate::{commands::memory::answer_memory, handler::ReplyResponder};
 use crate::{commands::wrapped::answer_wrapped, handler::MediaHandlers, status::BotStatus};
 use chrono::Utc;
 #[cfg(feature = "bingo")]
 use guenther_bingo::{AdminCache, BingoError, BingoStore, answer_bingo};
 use guenther_chat_messages::ChatMessages;
+#[cfg(feature = "llm-captions")]
+use guenther_chat_messages::MemoryStore;
 #[cfg(feature = "bingo")]
 use guenther_core::telegram_file::TelegramFiles;
 use guenther_core::{comments::Comments, telemetry::ErrorChain, utils::NO_LINK_PREVIEW};
@@ -30,6 +32,8 @@ use teloxide::{
 use thiserror::Error;
 use tracing::{debug, warn};
 
+#[cfg(feature = "llm-captions")]
+mod memory;
 mod wrapped;
 
 #[derive(Debug, Error)]
@@ -70,13 +74,17 @@ pub enum Command {
     /// Show link stats for this chat: /stats [week|month|year|all]
     #[command(parse_with = whole_argument)]
     Stats(String),
-    /// Get your Wrapped album, or stop or resume recording your messages and reactions for Wrapped: /wrapped album|optout|optin
+    /// Get your Wrapped album, or stop or resume recording your messages and reactions: /wrapped album|optout|optin
     #[command(parse_with = whole_argument)]
     Wrapped(String),
     /// Reply to a message for Guenther's analysis: /analysis [your question]
     #[cfg(feature = "llm-captions")]
     #[command(parse_with = whole_argument)]
     Analysis(String),
+    /// Get Guenther's notes on you in private, or delete them: /memory [forget]
+    #[cfg(feature = "llm-captions")]
+    #[command(parse_with = whole_argument)]
+    Memory(String),
     /// Show bot health; admin chat only
     #[command(hide)]
     Status,
@@ -133,6 +141,9 @@ pub struct CommandContext<'a> {
     /// In-character replies; `None` when `OpenRouter` is not configured.
     #[cfg(feature = "llm-captions")]
     pub replies: Option<&'a ReplyResponder>,
+    /// Guenther's notes on the chats and their members
+    #[cfg(feature = "llm-captions")]
+    pub memory: &'a MemoryStore,
     #[cfg(feature = "bingo")]
     pub bingo_store: &'a BingoStore,
     #[cfg(feature = "bingo")]
@@ -233,6 +244,10 @@ pub async fn answer(
         Command::Wrapped(input) => answer_wrapped(bot, message, context, &input).await?,
         #[cfg(feature = "llm-captions")]
         Command::Analysis(question) => send_analysis(bot, message, replies, &question).await?,
+        #[cfg(feature = "llm-captions")]
+        Command::Memory(input) => {
+            answer_memory(bot, message, admin.chat_id, context.memory, &input).await?;
+        }
         Command::Status => {
             if !is_admin_chat(chat_id, admin.chat_id) {
                 debug!("Ignoring /status outside the admin chat");

@@ -14,7 +14,7 @@ Mini App requests verify Telegram `initData` (24-hour window). Callers see their
 
 ## Opting out
 
-- `/wrapped optout`: stop recording your messages and reactions in this chat and delete the ones already recorded here, also from [Guenther's reply threads](commands.md#recent-chat-context). This does not touch the [delivered link log](commands.md#user-commands) or [Guenther's saved answers](commands.md#learned-style).
+- `/wrapped optout`: stop recording your messages and reactions in this chat and delete the ones already recorded here, also from [Guenther's reply threads](commands.md#recent-chat-context), with his [notes](commands.md#long-term-memory) on you. This does not touch the [delivered link log](commands.md#user-commands) or [Guenther's saved answers](commands.md#learned-style).
 - `/wrapped optin`: resume recording in this chat.
 
 Guenther replies directly to your command in the group (visible to other members) and posts no other announcement.
@@ -37,6 +37,8 @@ Live recording covers only messages since Guenther joined. To add older history 
    ```
 
 Exported stickers and GIFs are copied to `WRAPPED_MEDIA_DIR` for favourites lacking a Telegram `file_id`. Media-less exports still import; stickers and GIFs are counted without showing a favourite.
+
+History imported after Guenther first read the chat does not reach his [memory](commands.md#long-term-memory) by itself.
 
 Re-importing is safe: existing messages are not duplicated, live rows take precedence and keep their Telegram file IDs, opt-outs are respected, and re-running with `--bot-user-id` marks previously imported rows for that bot.
 

@@ -140,7 +140,7 @@ async fn send_wrapped_album(
 
 /// The personal sender of `message`, excluding anonymous admins and channels
 /// whose placeholder `from` user is accompanied by `sender_chat`.
-fn sender(message: &Message) -> Option<&teloxide::types::User> {
+pub(super) fn sender(message: &Message) -> Option<&teloxide::types::User> {
     message
         .from
         .as_ref()
@@ -252,7 +252,7 @@ async fn wrapped_setting_reply(
     let (updated, reply) = match setting {
         WrappedSetting::OptOut => (
             chat_messages.opt_out(chat_id, user.id, message.id).await,
-            "Opted out of Wrapped here. Your recorded messages and reactions in this chat are deleted.",
+            "Opted out of Wrapped here. Your recorded messages and reactions in this chat are deleted, and so are Guenther's notes on you.",
         ),
         WrappedSetting::OptIn => (
             chat_messages

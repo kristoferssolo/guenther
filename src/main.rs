@@ -72,6 +72,8 @@ struct AppState {
     /// In-character replies; `None` when `OpenRouter` is not configured.
     #[cfg(feature = "llm-captions")]
     replies: Option<ReplyResponder>,
+    #[cfg(feature = "llm-captions")]
+    memory: MemoryStore,
     status: Arc<BotStatus>,
 }
 
@@ -166,6 +168,8 @@ async fn main() -> color_eyre::Result<()> {
         telegram_files,
         #[cfg(feature = "llm-captions")]
         replies,
+        #[cfg(feature = "llm-captions")]
+        memory: MemoryStore::new(pool.clone()),
         status: Arc::new(BotStatus::new(handlers.clone(), media_cache.clone())),
     };
 
@@ -384,6 +388,8 @@ async fn message_handler(
                     },
                     #[cfg(feature = "llm-captions")]
                     replies: state.replies.as_ref(),
+                    #[cfg(feature = "llm-captions")]
+                    memory: &state.memory,
                     #[cfg(feature = "bingo")]
                     bingo_store: &bingo_store,
                     #[cfg(feature = "bingo")]
@@ -615,6 +621,8 @@ mod tests {
         let chat_messages = ChatMessages::new(pool.clone());
         let finale_post = assert_ok!(FinalePost::new(pool.clone(), "guenther_bot", "wrapped"));
         let wrapped_verdicts = VerdictStore::new(pool.clone());
+        #[cfg(feature = "llm-captions")]
+        let memory = MemoryStore::new(pool.clone());
         let wrapped_media = MediaFiles::new(
             Bot::new("1:token"),
             TelegramFiles::default(),
@@ -649,6 +657,8 @@ mod tests {
             telegram_files: TelegramFiles::default(),
             #[cfg(feature = "llm-captions")]
             replies: None,
+            #[cfg(feature = "llm-captions")]
+            memory,
             status,
         };
         #[cfg_attr(not(feature = "bingo"), allow(unused_mut))]
