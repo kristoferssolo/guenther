@@ -46,6 +46,8 @@ pub struct Thread {
     pub messages: Vec<ThreadMessage>,
     /// Media Guenther posted when the thread started.
     pub media: Option<CachedMedia>,
+    /// The ids of `messages`
+    pub message_ids: Vec<MessageId>,
 }
 
 impl Thread {
@@ -58,6 +60,7 @@ impl Thread {
                 text: parent.text.clone(),
             }],
             media: parent.media.clone(),
+            message_ids: vec![parent.message_id],
         }
     }
 }
@@ -200,6 +203,7 @@ impl ReplyThreads {
                     )
             )
             SELECT
+                message_id AS "message_id!: i32",
                 member_name AS "member_name?: String",
                 text AS "text?: String",
                 media_kind AS "media_kind?: String",
@@ -221,6 +225,7 @@ impl ReplyThreads {
             Some(row) => cached_media(row.media_kind.as_deref(), row.media_file_id.as_deref())?,
             None => None,
         };
+        let message_ids = rows.iter().map(|row| MessageId(row.message_id)).collect();
         let messages = rows
             .into_iter()
             .map(|row| ThreadMessage {
@@ -228,7 +233,63 @@ impl ReplyThreads {
                 text: row.text,
             })
             .collect();
-        Ok(Thread { messages, media })
+        Ok(Thread {
+            messages,
+            media,
+            message_ids,
+        })
+    }
+
+    /// Guenther's newest `limit` answers in `chat_id` from `since` on and
+    /// before the message `before`, newest first, with the stickers that
+    /// followed them.
+    ///
+    /// Members' messages are never returned, since this store ignores
+    /// `/wrapped optout`. Neither are messages of Guenther's that only
+    /// started a thread, whose stored time is that of the first reply.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the query fails.
+    pub async fn recent_answers(
+        &self,
+        chat_id: ChatId,
+        before: MessageId,
+        since: DateTime<Utc>,
+        limit: u32,
+    ) -> Result<Vec<(MessageId, String)>> {
+        let before = i64::from(before.0);
+        let since = db::timestamp(since);
+        let rows = sqlx::query!(
+            r#"
+            SELECT
+                message_id AS "message_id: i32",
+                text AS "text!"
+            FROM
+                reply_messages
+            WHERE
+                chat_id = ?
+                AND created_at >= ?
+                AND message_id < ?
+                AND member_name IS NULL
+                AND parent_message_id IS NOT NULL
+                AND text IS NOT NULL
+            ORDER BY
+                message_id DESC
+            LIMIT
+                ?
+            "#,
+            chat_id.0,
+            since,
+            before,
+            limit,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (MessageId(row.message_id), row.text))
+            .collect())
     }
 
     /// Store `exchange`, and its parent when it starts a thread or its text
@@ -478,10 +539,9 @@ mod tests {
             messages: Vec<ThreadMessage>,
             media: Option<CachedMedia>,
         ) {
-            assert_ok_eq!(
-                self.0.thread(CHAT, parent, at(day)).await,
-                Thread { messages, media }
-            );
+            let thread = assert_ok!(self.0.thread(CHAT, parent, at(day)).await);
+            assert_eq!(thread.messages, messages);
+            assert_eq!(thread.media, media);
         }
     }
 
@@ -606,6 +666,47 @@ mod tests {
             Some(video()),
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn thread_names_the_messages_it_shows() {
+        let t = TestThreads::new().await;
+        let caption = bot_message(1, "Box. Now.", None);
+        let answer = t
+            .reply(Some(&caption), (4, "Anna", "why?"), (6, "Tyres."), 10)
+            .await;
+
+        let thread = assert_ok!(t.0.thread(CHAT, &answer, at(10)).await);
+        assert_eq!(thread.message_ids, [1, 4, 6].map(MessageId));
+        let opening = assert_ok!(t.0.thread(CHAT, &caption, at(30)).await);
+        assert_eq!(opening.message_ids, [MessageId(1)]);
+    }
+
+    #[tokio::test]
+    async fn recent_answers_are_only_guenthers_and_dated() {
+        let t = TestThreads::new().await;
+        t.reply(None, (1, "Anna", "u here?"), (2, "No."), 1).await;
+        let caption = bot_message(3, "An old caption.", None);
+        t.record_raw(
+            Some(Parent::from(&caption)),
+            (4, "Anna", "why?"),
+            (5, "Tyres."),
+            Some((6, "(sticker 😡)")),
+            None,
+            10,
+        )
+        .await;
+        t.reply(None, (7, "Ben", "and now?"), (9, "Still no."), 10)
+            .await;
+
+        let answers = t.0.recent_answers(CHAT, MessageId(9), at(10), 10).await;
+        assert_ok_eq!(
+            answers,
+            vec![
+                (MessageId(6), "(sticker 😡)".to_owned()),
+                (MessageId(5), "Tyres.".to_owned()),
+            ]
+        );
     }
 
     #[tokio::test]

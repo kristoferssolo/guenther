@@ -33,7 +33,7 @@ use tokio::net::TcpListener;
 use tracing::{Instrument, Span, debug, error, error_span, info, warn};
 
 #[cfg(feature = "llm-captions")]
-use guenther::handler::ReplyResponder;
+use guenther::handler::{RecentChat, ReplyResponder};
 use guenther_core::telegram_file::TelegramFiles;
 #[cfg(feature = "llm-captions")]
 use guenther_llm::{Captioner, prompt_store::PromptStore, reply_threads::ReplyThreads};
@@ -288,16 +288,19 @@ fn enable_llm(
         PromptStore::new(pool.clone()),
         owner,
     )?;
+    let threads = ReplyThreads::new(pool.clone());
+    let recent_chat = RecentChat::new(ChatMessages::new(pool.clone()), threads.clone());
     let replies = ReplyResponder::new(
         captioner.clone(),
         files.clone(),
-        ReplyThreads::new(pool.clone()),
+        threads,
         PageFetcher::new()?,
         me.id,
         me.username().into(),
         openrouter.reply_cooldown,
     )
-    .with_stickers(handlers.stickers().cloned());
+    .with_stickers(handlers.stickers().cloned())
+    .with_recent_chat(recent_chat);
     let verdicts = Verdicts::new(pool.clone(), captioner.clone());
     Ok((
         handlers.with_captioner(captioner, files.clone()),
