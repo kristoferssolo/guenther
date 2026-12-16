@@ -2,14 +2,17 @@ use crate::download::{
     DownloadError, DownloadResult, Result,
     platform::{USER_AGENT, cobalt::CobaltClient, send_ok},
 };
+use futures::{StreamExt, TryStreamExt, stream};
 use guenther_core::telemetry::ErrorChain;
 use reqwest::Client;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Duration};
 use tempfile::tempdir;
 use tokio::fs;
 use tracing::{debug, warn};
 use url::Url;
+
+const IMAGE_CONCURRENCY: usize = 4;
 
 /// Extract the numeric post ID that follows `status` in a Twitter/X URL path,
 /// such as `/<user>/status/<id>` or `/i/status/<id>`.
@@ -37,6 +40,8 @@ impl TwitterClient {
         Ok(Self {
             http: Client::builder()
                 .user_agent(USER_AGENT)
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(60))
                 .build()
                 .map_err(DownloadError::BuildHttpClient)?,
         })
@@ -98,24 +103,28 @@ async fn download_tweet_images(client: &Client, payload: &Value) -> Result<Downl
     }
 
     let tempdir = tempdir()?;
-    let mut files = Vec::with_capacity(image_urls.len());
+    let tempdir_path = tempdir.path();
+    let files = stream::iter(image_urls.into_iter().enumerate())
+        .map(|(index, image_url)| async move {
+            let bytes = send_ok(
+                client.get(&image_url),
+                "Failed to download the Twitter image",
+            )
+            .await?
+            .bytes()
+            .await
+            .map_err(|source| {
+                DownloadError::http("Failed to download the Twitter image", source)
+            })?;
 
-    for (index, image_url) in image_urls.iter().enumerate() {
-        let bytes = send_ok(
-            client.get(image_url),
-            "Failed to download the Twitter image",
-        )
-        .await?
-        .bytes()
-        .await
-        .map_err(|source| DownloadError::http("Failed to download the Twitter image", source))?;
-
-        let path = tempdir
-            .path()
-            .join(format!("twitter-{index}.{}", image_extension(image_url)));
-        fs::write(&path, &bytes).await?;
-        files.push(path);
-    }
+            let path =
+                tempdir_path.join(format!("twitter-{index}.{}", image_extension(&image_url)));
+            fs::write(&path, &bytes).await?;
+            Ok::<_, DownloadError>(path)
+        })
+        .buffered(IMAGE_CONCURRENCY)
+        .try_collect()
+        .await?;
 
     Ok(DownloadResult {
         tempdir,
@@ -164,7 +173,7 @@ fn extract_photo_urls(payload: &Value) -> Vec<String> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|photo| photo.get("url").and_then(Value::as_str).map(str::to_owned));
+        .filter_map(|photo| photo.get("url").and_then(Value::as_str));
 
     let media_details = payload
         .get("mediaDetails")
@@ -177,13 +186,13 @@ fn extract_photo_urls(payload: &Value) -> Vec<String> {
                 .get("media_url_https")
                 .or_else(|| media.get("media_url"))
                 .and_then(Value::as_str)
-                .map(str::to_owned)
         });
 
     let mut seen = HashSet::new();
     photos
         .chain(media_details)
-        .filter(|url| seen.insert(url.clone()))
+        .filter(|&url| seen.insert(url))
+        .map(str::to_owned)
         .collect()
 }
 

@@ -1,9 +1,37 @@
 use scraper::{ElementRef, Html, Selector};
+use std::sync::LazyLock;
 
 /// Article text kept from a page; the prompt truncates it further.
 const MAX_TEXT_CHARS: usize = 4000;
-/// Where the article usually is, most specific first.
-const CONTAINERS: [&str; 4] = ["article", "main", "[role=main]", "body"];
+
+struct Selectors {
+    og_site_name: Option<Selector>,
+    og_title: Option<Selector>,
+    twitter_title: Option<Selector>,
+    title: Option<Selector>,
+    og_description: Option<Selector>,
+    description: Option<Selector>,
+    twitter_description: Option<Selector>,
+    paragraph: Option<Selector>,
+    containers: [Option<Selector>; 4],
+}
+
+static SELECTORS: LazyLock<Selectors> = LazyLock::new(|| Selectors {
+    og_site_name: Selector::parse(r#"meta[property="og:site_name"]"#).ok(),
+    og_title: Selector::parse(r#"meta[property="og:title"]"#).ok(),
+    twitter_title: Selector::parse(r#"meta[name="twitter:title"]"#).ok(),
+    title: Selector::parse("title").ok(),
+    og_description: Selector::parse(r#"meta[property="og:description"]"#).ok(),
+    description: Selector::parse(r#"meta[name="description"]"#).ok(),
+    twitter_description: Selector::parse(r#"meta[name="twitter:description"]"#).ok(),
+    paragraph: Selector::parse("p").ok(),
+    containers: [
+        Selector::parse("article").ok(),
+        Selector::parse("main").ok(),
+        Selector::parse("[role=main]").ok(),
+        Selector::parse("body").ok(),
+    ],
+});
 
 /// What a page says about itself, as far as its HTML shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -21,66 +49,85 @@ impl WebPage {
     /// first `article`, `main`, or `body` element that has any.
     pub fn parse(html: &str) -> Self {
         let document = Html::parse_document(html);
+        let selectors = &*SELECTORS;
         Self {
-            site_name: meta(&document, "property", "og:site_name"),
-            title: meta(&document, "property", "og:title")
-                .or_else(|| meta(&document, "name", "twitter:title"))
-                .or_else(|| first_text(&document, "title")),
-            description: meta(&document, "property", "og:description")
-                .or_else(|| meta(&document, "name", "description"))
-                .or_else(|| meta(&document, "name", "twitter:description")),
-            text: article_text(&document),
+            site_name: meta(&document, selectors.og_site_name.as_ref()),
+            title: meta(&document, selectors.og_title.as_ref())
+                .or_else(|| meta(&document, selectors.twitter_title.as_ref()))
+                .or_else(|| first_text(&document, selectors.title.as_ref())),
+            description: meta(&document, selectors.og_description.as_ref())
+                .or_else(|| meta(&document, selectors.description.as_ref()))
+                .or_else(|| meta(&document, selectors.twitter_description.as_ref())),
+            text: article_text(&document, selectors),
         }
     }
 }
 
-fn meta(document: &Html, attribute: &str, key: &str) -> Option<String> {
-    let selector = Selector::parse(&format!("meta[{attribute}=\"{key}\"]")).ok()?;
+fn meta(document: &Html, selector: Option<&Selector>) -> Option<String> {
     document
-        .select(&selector)
+        .select(selector?)
         .filter_map(|element| element.attr("content"))
         .find_map(one_line)
 }
 
-fn first_text(document: &Html, css: &str) -> Option<String> {
-    let selector = Selector::parse(css).ok()?;
+fn first_text(document: &Html, selector: Option<&Selector>) -> Option<String> {
     document
-        .select(&selector)
+        .select(selector?)
         .find_map(|element| one_line(&element.text().collect::<String>()))
 }
 
-fn article_text(document: &Html) -> Option<String> {
-    let paragraph = Selector::parse("p").ok()?;
-    CONTAINERS
+fn article_text(document: &Html, selectors: &Selectors) -> Option<String> {
+    let paragraph = selectors.paragraph.as_ref()?;
+    selectors
+        .containers
         .iter()
-        .filter_map(|css| Selector::parse(css).ok())
+        .filter_map(Option::as_ref)
         .find_map(|container| {
             document
-                .select(&container)
-                .find_map(|element| paragraphs(element, &paragraph))
+                .select(container)
+                .find_map(|element| paragraphs(element, paragraph))
         })
 }
 
 /// The paragraphs inside `container`, joined until `MAX_TEXT_CHARS`.
 fn paragraphs(container: ElementRef<'_>, paragraph: &Selector) -> Option<String> {
     let mut text = String::new();
+    let mut raw = String::new();
+    let mut char_count = 0_usize;
+
     for element in container.select(paragraph) {
-        let Some(line) = one_line(&element.text().collect::<String>()) else {
-            continue;
-        };
-        if !text.is_empty() {
-            text.push(' ');
+        raw.clear();
+        for piece in element.text() {
+            raw.push_str(piece);
         }
-        text.push_str(&line);
-        if text.chars().count() >= MAX_TEXT_CHARS {
-            return Some(text.chars().take(MAX_TEXT_CHARS).collect());
+        for word in raw.split_whitespace() {
+            if !text.is_empty() {
+                if char_count >= MAX_TEXT_CHARS {
+                    return Some(text);
+                }
+                text.push(' ');
+                char_count = char_count.saturating_add(1);
+            }
+            for ch in word.chars() {
+                if char_count >= MAX_TEXT_CHARS {
+                    return Some(text);
+                }
+                text.push(ch);
+                char_count = char_count.saturating_add(1);
+            }
         }
     }
     (!text.is_empty()).then_some(text)
 }
 
 fn one_line(text: &str) -> Option<String> {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
     (!line.is_empty()).then_some(line)
 }
 

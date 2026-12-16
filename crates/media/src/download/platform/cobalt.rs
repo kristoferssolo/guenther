@@ -3,7 +3,7 @@ use futures::{StreamExt, TryStreamExt, stream};
 use guenther_core::config::CobaltConfig;
 use reqwest::{
     Client, RequestBuilder,
-    header::{ACCEPT, AUTHORIZATION},
+    header::{ACCEPT, AUTHORIZATION, HeaderValue},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -11,8 +11,13 @@ use std::{
     time::Duration,
 };
 use tempfile::{TempDir, tempdir};
-use tokio::{fs::File, io::AsyncWriteExt};
+use tokio::{
+    fs::File,
+    io::{AsyncWriteExt, BufWriter},
+};
 use tracing::debug;
+
+const FILE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_mins(5);
 /// Keeps `/status` responsive when Cobalt hangs.
@@ -24,7 +29,8 @@ const COBALT_ERR: &str = "Cobalt request failed";
 #[derive(Debug, Clone)]
 pub(super) struct CobaltClient {
     http: Client,
-    config: CobaltConfig,
+    api_url: String,
+    auth_header: Option<HeaderValue>,
 }
 
 impl CobaltClient {
@@ -34,7 +40,15 @@ impl CobaltClient {
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(DownloadError::BuildHttpClient)?;
-        Ok(Self { http, config })
+        let auth_header = config
+            .api_key
+            .as_deref()
+            .and_then(|key| HeaderValue::from_str(&format!("Api-Key {key}")).ok());
+        Ok(Self {
+            http,
+            api_url: config.api_url,
+            auth_header,
+        })
     }
 
     pub(super) async fn download(&self, source_url: &str) -> Result<DownloadResult> {
@@ -72,7 +86,7 @@ impl CobaltClient {
     pub(super) async fn instance_version(&self) -> Result<String> {
         let request = self.authorize(
             self.http
-                .get(&self.config.api_url)
+                .get(&self.api_url)
                 .header(ACCEPT, "application/json")
                 .timeout(INSTANCE_INFO_TIMEOUT),
         );
@@ -87,7 +101,7 @@ impl CobaltClient {
     async fn request_download(&self, source_url: &str) -> Result<CobaltResponse> {
         let request = self.authorize(
             self.http
-                .post(&self.config.api_url)
+                .post(&self.api_url)
                 .header(ACCEPT, "application/json")
                 .json(&CobaltRequest::new(source_url)),
         );
@@ -134,23 +148,24 @@ impl CobaltClient {
         let mut stream = send_ok(self.http.get(media_url), COBALT_ERR)
             .await?
             .bytes_stream();
-        let mut file = File::create(&path).await?;
+        let file = File::create(&path).await?;
+        let mut writer = BufWriter::with_capacity(FILE_WRITE_BUFFER_BYTES, file);
 
         let mut bytes = 0_usize;
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|source| DownloadError::http(COBALT_ERR, source))?;
             bytes = bytes.saturating_add(chunk.len());
-            file.write_all(&chunk).await?;
+            writer.write_all(&chunk).await?;
         }
-        file.flush().await?;
+        writer.flush().await?;
         debug!(index, bytes, "Downloaded Cobalt media item");
 
         Ok(path)
     }
 
     fn authorize(&self, request: RequestBuilder) -> RequestBuilder {
-        match &self.config.api_key {
-            Some(api_key) => request.header(AUTHORIZATION, format!("Api-Key {api_key}")),
+        match &self.auth_header {
+            Some(header) => request.header(AUTHORIZATION, header.clone()),
             None => request,
         }
     }
