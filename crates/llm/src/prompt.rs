@@ -1,6 +1,6 @@
 use crate::{
-    Conversation, LinkedPage, Speaker, ThreadMessage, prompt_store::PromptSet,
-    recent_chat::push_recent_chat,
+    Conversation, LinkedPage, Speaker, ThreadMessage, learned_lines::push_learned_lines,
+    prompt_store::PromptSet, recent_chat::push_recent_chat,
 };
 use guenther_core::{
     config::Platform,
@@ -57,7 +57,7 @@ pub fn system_prompt(task: &str, persona: &str, rules: &str, guard: &str) -> Str
     format!("{task} {persona}\n\nRules:\n{rules}\n{guard}")
 }
 
-/// Number of `comments.txt` lines sent as style references.
+/// Number of lines sent as style references.
 pub const STYLE_EXAMPLE_COUNT: usize = 12;
 /// Longest caption kept from the model, leaving room for appended post text.
 pub const MAX_CAPTION_CHARS: usize = 300;
@@ -73,6 +73,8 @@ pub struct PromptContext<'a> {
     pub message_text: Option<&'a str>,
     pub source_text: Option<&'a str>,
     pub style_examples: &'a [&'a str],
+    /// Guenther's well-received answers in this chat
+    pub learned_lines: &'a [String],
     pub visual_count: usize,
 }
 
@@ -107,6 +109,7 @@ impl PromptContext<'_> {
             let _ = writeln!(text, "Media: {} attachment(s) follow.", self.visual_count);
         }
         push_style_examples(&mut text, self.style_examples);
+        push_learned_lines(&mut text, self.learned_lines);
         text
     }
 }
@@ -122,6 +125,8 @@ pub struct ReplyContext<'a> {
     pub recent_chat: &'a [ThreadMessage],
     pub linked_page: Option<&'a LinkedPage>,
     pub style_examples: &'a [&'a str],
+    /// Guenther's well-received answers in this chat
+    pub learned_lines: &'a [String],
     /// Leading media parts that belong to the member's message
     pub reply_visual_count: usize,
     /// Media parts of the conversation, after those of the member's message
@@ -191,6 +196,7 @@ impl ReplyContext<'_> {
             );
         }
         push_style_examples(&mut text, self.style_examples);
+        push_learned_lines(&mut text, self.learned_lines);
         text
     }
 }
@@ -402,6 +408,7 @@ mod tests {
             recent_chat: &[],
             linked_page: None,
             style_examples: &[],
+            learned_lines: &[],
             reply_visual_count: 0,
             visual_count: 0,
         }
@@ -426,6 +433,7 @@ mod tests {
             message_text: Some("look at this https://x.com/a/status/1 lol"),
             source_text: Some("  tweet text  "),
             style_examples: &["We look like wankers.", "Box. Now."],
+            learned_lines: &[],
             visual_count: 2,
         };
 
@@ -454,6 +462,7 @@ Style examples (do not copy):
             message_text: Some("https://vm.tiktok.com/abc/"),
             source_text: None,
             style_examples: &[],
+            learned_lines: &[],
             visual_count: 0,
         };
 

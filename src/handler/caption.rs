@@ -63,6 +63,7 @@ pub(super) struct CaptionJob {
     pub captioner: Captioner,
     pub bot: Bot,
     pub files: TelegramFiles,
+    pub chat_id: ChatId,
     pub platform: Platform,
     pub sender_id: Option<UserId>,
     pub sender_name: Option<String>,
@@ -81,6 +82,7 @@ impl CaptionJob {
 
     async fn generate(self) -> Result<String, CaptionJobError> {
         let mut request = CaptionRequest {
+            chat_id: self.chat_id,
             platform: self.platform,
             sender_id: self.sender_id,
             sender_name: self.sender_name,

@@ -459,6 +459,7 @@ impl ReplyResponder {
             fetch_cached(bot, &self.files, media.clone(), thread_dir.path()),
         );
         let request = ReplyRequest {
+            chat_id: reply.chat_id,
             conversation,
             reply_media,
             media: thread_media,
@@ -473,6 +474,7 @@ impl ReplyResponder {
         if let Some(reaction) = answer.reaction {
             react(bot, &reply, reaction).await;
         }
+        let answer_text = answer.text.clone();
         let sent = send(bot, self.stickers.as_ref(), &reply, answer).await?;
 
         let mut exchange = reply.exchange(&sent.message, &sent.text, media.as_ref());
@@ -482,6 +484,16 @@ impl ReplyResponder {
             .map(|(message_id, text)| (*message_id, text.as_str()));
         if let Err(err) = self.threads.record(&exchange).await {
             warn!(error = %ErrorChain(&err), "Failed to remember the reply thread");
+        }
+        // Sticker-only answers have no line to learn from.
+        if let Some(text) = answer_text
+            && let Err(err) = self
+                .captioner
+                .learned_lines()
+                .record(reply.chat_id, sent.message.id, &text)
+                .await
+        {
+            warn!(error = %ErrorChain(&err), "Failed to keep the answer as a style example");
         }
         Ok(())
     }

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            WITH votes AS (\n                SELECT\n                    answer.message_id,\n                    answer.text,\n                    count(\n                        DISTINCT CASE\n                            WHEN reactions.reaction IN ('🤣', '🔥', '💯', '🏆') THEN reactions.user_id\n                        END\n                    ) - count(\n                        DISTINCT CASE\n                            WHEN reactions.reaction IN ('👎', '💩', '🤮', '🥱') THEN reactions.user_id\n                        END\n                    ) AS score\n                FROM\n                    guenther_answers AS answer\n                    INNER JOIN message_reactions AS reactions ON reactions.chat_id = answer.chat_id\n                    AND reactions.message_id = answer.message_id\n                WHERE\n                    answer.chat_id = ?1\n                GROUP BY\n                    answer.message_id\n            ),\n            best AS (\n                SELECT\n                    text\n                FROM\n                    votes\n                WHERE\n                    score >= ?2\n                ORDER BY\n                    score DESC,\n                    message_id DESC\n                LIMIT\n                    ?3\n            )\n            SELECT\n                text AS \"text!: String\"\n            FROM\n                best\n            GROUP BY\n                text\n            ORDER BY\n                random()\n            LIMIT\n                ?4\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "text!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "guenther_answers",
+            "name": "text"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a87a4221ddae6e7b11aa94ce64dc720b7dbc7eff70e1d670300add50f902f429"
+}

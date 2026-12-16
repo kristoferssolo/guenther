@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                    INSERT INTO\n                        message_reactions (\n                            chat_id,\n                            message_id,\n                            user_id,\n                            reaction,\n                            created_at\n                        )\n                    VALUES\n                        (?, ?, ?, ?, '2026-12-16 12:00:00')\n                    ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "cb3fdaed883475734c80a8c4a6d2cbf7554d5792589eef6d67299d3bb2b37475"
+}

@@ -23,6 +23,7 @@ It currently supports:
 - Uses random caption lines from `comments.txt`
 - Can optionally replace those captions with LLM-written ones that react to the media and the sender's message
 - Can optionally answer in character when someone replies to one of its messages, with the recent group chat as context
+- Learns its style in each group from the answers that got good reactions
 - Can send stickers from a configured sticker set: now and then after delivered media, and with in-character replies
 - Extracts post text from image-only X/Twitter posts when available
 - Uses a private Cobalt instance for media from every supported platform
@@ -182,6 +183,15 @@ reaction just get the answer. With `STICKER_SET`, the model also gets the emoji
 the set's stickers are tagged with and may send the sticker for one of them
 after its answer, or as the whole answer. A sticker-only answer is remembered
 in the thread as `(sticker <emoji>)`.
+
+Captions and replies get 12 style examples. Up to four are Guenther's own
+answers that the same group received well, and the rest are random
+`comments.txt` lines. An answer qualifies when the people who reacted with 🤣,
+🔥, 💯, or 🏆 outnumber those who reacted with 👎, 💩, 🤮, or 🥱 by at least two;
+other reactions do not count. The lines are picked at random from the group's 40
+best answers and never leave that group. Without enough reactions, such as where
+the bot is not an administrator, all examples come from `comments.txt`. Wrapped
+verdicts use only `comments.txt`.
 
 When the reply or mention contains a link, or a mention replies to someone
 else's message with one, the bot reads the first linked page: its title,
@@ -763,6 +773,12 @@ Inline queries search entries from `voice_lines.toml` and return cached Telegram
   Telegram only sends `message_reaction` updates in chats where Guenther is an
   administrator; chats without admin rights simply send no reaction updates and
   keep working normally.
+- Guenther's latest 1000 text answers in each group are kept in
+  `guenther_answers` as possible style examples, past the 14 days of
+  `reply_messages`. Members' messages are not kept there, but an answer can
+  mention a member. `/wrapped optout` deletes the member's reactions, which then
+  no longer count, but not Guenther's answers. To forget a chat's answers:
+  `DELETE FROM guenther_answers WHERE chat_id = <chat id>`.
 - X/Twitter post text and the image-only fallback use its public syndication endpoint.
 - Do not point `COBALT_API_URL` at `api.cobalt.tools`; hosted Cobalt instances are not intended for third-party projects without permission.
 - Guenther is intended for self-hosting.

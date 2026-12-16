@@ -411,6 +411,7 @@ impl MediaHandlers {
             captioner: captioner.clone(),
             bot: bot.clone(),
             files: self.telegram_files.clone(),
+            chat_id: msg.chat.id,
             platform,
             sender_id: msg.from.as_ref().map(|user| user.id),
             sender_name: msg.from.as_ref().map(|user| user.first_name.clone()),

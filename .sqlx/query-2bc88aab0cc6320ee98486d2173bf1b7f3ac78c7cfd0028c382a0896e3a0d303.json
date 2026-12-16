@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                DELETE FROM\n                    message_reactions\n                WHERE\n                    user_id = 2\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "2bc88aab0cc6320ee98486d2173bf1b7f3ac78c7cfd0028c382a0896e3a0d303"
+}
