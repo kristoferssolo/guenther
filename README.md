@@ -22,7 +22,7 @@ It currently supports:
 - Re-encodes videos and photos over Telegram's upload limit, and links to the source when they still do not fit
 - Uses random caption lines from `comments.txt`
 - Can optionally replace those captions with LLM-written ones that react to the media and the sender's message
-- Can optionally answer in character when someone replies to one of its messages
+- Can optionally answer in character when someone replies to one of its messages, with the recent group chat as context
 - Can send stickers from a configured sticker set: now and then after delivered media, and with in-character replies
 - Extracts post text from image-only X/Twitter posts when available
 - Uses a private Cobalt instance for media from every supported platform
@@ -156,13 +156,25 @@ messages in character, as a reply to the user's message. The model gets
 Guenther's message text or caption, its photo or video fetched back from
 Telegram, and the replier's first name and text, the emoji of their sticker, or
 their GIF with its caption. A text message that mentions the bot's `@username`
-gets an answer the same way, from only the sender's name and text. A mention in
+gets an answer the same way, from the sender's name and text. A mention in
 reply to someone else's message is answered like `/analysis` of that message:
 the model also gets its text, caption, photo, video, or GIF. Telegram only
 exposes the message that was replied to, so the bot stores each exchange in the
 `reply_messages` table. A reply to one of its answers sends the model the last
 12 messages of that thread and the media that started it. Stored messages are
 dropped after 14 days.
+
+In groups, the model also gets up to 30 messages from the 6 hours before the
+message it answers, as background: members' names with their recorded messages
+from `chat_messages`, and Guenther's own answers from `reply_messages`. Each
+message is cut at 300 characters and the section at about 4000, older messages
+first. Media only reads as a label, such as `(photo)` or `(sticker <emoji>)`,
+with its caption. Messages already in the thread, analysed messages, and
+messages from other bots are left out. So messages of members who never
+addressed Guenther also go to OpenRouter; `/wrapped optout` keeps a member's
+messages out of this background. It does not clear what they wrote to
+Guenther, or messages he analysed, from stored reply threads. Media captions
+and Wrapped verdicts get no chat background.
 
 An answer may also set an emoji reaction on the message it replies to, picked
 from a fixed list of Telegram's standard reactions; chats that do not allow the
@@ -408,7 +420,7 @@ The bot currently exposes:
 - `/predict [P1 P2 P3]`: set or replace your podium pick for the next F1 race before race start, or show your current pick and lock time
 - `/predictions`: show this chat's F1 prediction standings and the last scored race
 - `/stats [week|month|year|all]`: show this chat's delivered links per sender and per platform, plus links shared more than once; defaults to `all`
-- `/wrapped optout` or `/wrapped optin`: stop or resume recording your messages and reactions in this chat for Wrapped; opting out also deletes your recorded messages and reactions here. The bot answers in the group as a reply to your command, which other members can see, and posts no other announcement
+- `/wrapped optout` or `/wrapped optin`: stop or resume recording your messages and reactions in this chat for Wrapped; opting out also deletes your recorded messages and reactions here. The bot answers in the group as a reply to your command, which other members can see, and posts no other announcement. Opting out also keeps your messages out of the recent chat that Guenther's answers get as background
 - `/wrapped album [season]`: get your Wrapped as an album of PNG slides for the chat with the most recorded messages, or a one-slide short summary below the activity thresholds; the season defaults to the current year. The album names other members, so it is only sent in that chat or in a private chat with the bot
 - `/bingo`: show F1 bingo help when built with the `bingo` feature
 - `/analysis [your question]`: as a reply to any message, Guenther analyses its

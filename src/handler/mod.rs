@@ -3,6 +3,8 @@ mod caption;
 mod delivery;
 mod fit;
 #[cfg(feature = "llm-captions")]
+mod recent_chat;
+#[cfg(feature = "llm-captions")]
 mod reply;
 
 #[cfg(feature = "llm-captions")]
@@ -42,7 +44,10 @@ use tracing::{info, warn};
 
 pub use crate::handler::fit::{MediaFitter, UploadLimits};
 #[cfg(feature = "llm-captions")]
-pub use crate::handler::reply::{BotReply, ReplyResponder};
+pub use crate::handler::{
+    recent_chat::RecentChat,
+    reply::{BotReply, ReplyResponder},
+};
 
 #[derive(Debug, Error)]
 pub enum HandlerError {

@@ -9,6 +9,7 @@ mod media;
 mod openrouter;
 mod prompt;
 pub mod prompt_store;
+mod recent_chat;
 pub mod reply_threads;
 mod verdict;
 
@@ -102,6 +103,8 @@ pub struct ReplyRequest {
     pub replier_name: Option<String>,
     /// The member's message, or the question asked with `/analysis`.
     pub reply_text: String,
+    /// Other recent messages in the chat, oldest first, as background
+    pub recent_chat: Vec<ThreadMessage>,
     /// The page the chat member linked, if any.
     pub linked_page: Option<LinkedPage>,
     /// Emoji of the stickers the answer may add; empty for no stickers.
@@ -222,6 +225,7 @@ impl Captioner {
             replier_name: request.replier_name.as_deref(),
             replier_is_owner: self.is_owner(request.replier_id),
             reply_text: &request.reply_text,
+            recent_chat: &request.recent_chat,
             linked_page: request.linked_page.as_ref(),
             style_examples: &style_examples,
             reply_visual_count,

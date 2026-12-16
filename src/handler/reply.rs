@@ -1,8 +1,12 @@
 use crate::{
-    handler::{caption::fetch_cached, delivery::extract_cached_media},
+    handler::{
+        caption::fetch_cached,
+        delivery::extract_cached_media,
+        recent_chat::{RecentChat, Trigger},
+    },
     stickers::Stickers,
 };
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use guenther_core::{
     telegram_file::TelegramFiles,
     telemetry::ErrorChain,
@@ -57,6 +61,8 @@ pub struct BotReply {
     chat_id: ChatId,
     /// The message the bot's answer replies to.
     message_id: MessageId,
+    /// When the person's message was sent
+    sent_at: DateTime<Utc>,
     replier_id: UserId,
     replier_name: String,
     reply_text: String,
@@ -145,6 +151,7 @@ impl BotReply {
         Some(Self {
             chat_id: msg.chat.id,
             message_id: msg.id,
+            sent_at: msg.date,
             replier_id: sender.id,
             replier_name: sender.first_name.clone(),
             reply_text,
@@ -165,6 +172,7 @@ impl BotReply {
         Some(Self {
             chat_id: msg.chat.id,
             message_id: subject.id,
+            sent_at: msg.date,
             replier_id: sender.id,
             replier_name: sender.first_name.clone(),
             reply_text: question.trim().to_owned(),
@@ -178,6 +186,20 @@ impl BotReply {
             },
             link: first_link(msg).or_else(|| first_link(subject)),
         })
+    }
+
+    /// The person's message, which is not the one an `/analysis` answer
+    /// replies to.
+    const fn trigger(&self) -> Trigger {
+        let message_id = match &self.target {
+            ReplyTarget::Analysis { request_id, .. } => *request_id,
+            ReplyTarget::Thread(_) | ReplyTarget::Mention => self.message_id,
+        };
+        Trigger {
+            chat_id: self.chat_id,
+            message_id,
+            sent_at: self.sent_at,
+        }
     }
 
     /// The exchange to remember once `answer` was sent with `text`, so
@@ -337,6 +359,8 @@ pub struct ReplyResponder {
     cooldown: ChatCooldown,
     /// Stickers the answers may add.
     stickers: Option<Stickers>,
+    /// Source of the recent chat sent as background
+    recent_chat: Option<RecentChat>,
 }
 
 impl ReplyResponder {
@@ -358,6 +382,7 @@ impl ReplyResponder {
             bot_name,
             cooldown: ChatCooldown::new(cooldown),
             stickers: None,
+            recent_chat: None,
         }
     }
 
@@ -366,6 +391,16 @@ impl ReplyResponder {
     #[must_use]
     pub fn with_stickers(self, stickers: Option<Stickers>) -> Self {
         Self { stickers, ..self }
+    }
+
+    /// Show the model the recent messages from `recent_chat` with every
+    /// message it answers.
+    #[must_use]
+    pub fn with_recent_chat(self, recent_chat: RecentChat) -> Self {
+        Self {
+            recent_chat: Some(recent_chat),
+            ..self
+        }
     }
 
     /// The message in `msg` when it replies to one of this bot's messages or
@@ -410,8 +445,8 @@ impl ReplyResponder {
     }
 
     async fn send_answer(&self, bot: &Bot, reply: BotReply) -> Result<(), ReplyError> {
-        let ((conversation, media), linked_page) =
-            tokio::join!(self.conversation(&reply), self.linked_page(&reply));
+        let ((conversation, media, recent_chat), linked_page) =
+            tokio::join!(self.chat_context(&reply), self.linked_page(&reply));
         // Separate directories, since each fetch names its files from 1.
         let (reply_dir, thread_dir) = (tempdir()?, tempdir()?);
         let (reply_media, thread_media) = tokio::join!(
@@ -430,6 +465,7 @@ impl ReplyResponder {
             replier_id: Some(reply.replier_id),
             replier_name: Some(reply.replier_name.clone()),
             reply_text: reply.reply_text.clone(),
+            recent_chat,
             linked_page,
             sticker_emoji: self.stickers.as_ref().map_or_default(Stickers::emoji),
         };
@@ -464,10 +500,27 @@ impl ReplyResponder {
         Some(LinkedPage { url, page })
     }
 
-    /// The conversation `reply` continues, with its media. A thread falls
-    /// back to the replied-to message alone when the stored thread cannot be
-    /// read.
-    async fn conversation(&self, reply: &BotReply) -> (Conversation, Option<CachedMedia>) {
+    /// The conversation `reply` continues, with its media, and the other
+    /// recent messages of the chat.
+    async fn chat_context(
+        &self,
+        reply: &BotReply,
+    ) -> (Conversation, Option<CachedMedia>, Vec<ThreadMessage>) {
+        let (conversation, media, shown) = self.conversation(reply).await;
+        let recent_chat = match &self.recent_chat {
+            Some(recent_chat) => recent_chat.before(reply.trigger(), &shown).await,
+            None => Vec::new(),
+        };
+        (conversation, media, recent_chat)
+    }
+
+    /// The conversation `reply` continues, with its media and the ids of its
+    /// messages. A thread falls back to the replied-to message alone when the
+    /// stored thread cannot be read.
+    async fn conversation(
+        &self,
+        reply: &BotReply,
+    ) -> (Conversation, Option<CachedMedia>, Vec<MessageId>) {
         match &reply.target {
             ReplyTarget::Thread(parent) => {
                 let thread = self
@@ -478,12 +531,17 @@ impl ReplyResponder {
                         warn!(error = %ErrorChain(&err), "Failed to load the reply thread");
                         Thread::opening(parent)
                     });
-                (Conversation::Thread(thread.messages), thread.media)
+                (
+                    Conversation::Thread(thread.messages),
+                    thread.media,
+                    thread.message_ids,
+                )
             }
-            ReplyTarget::Mention => (Conversation::Mention, None),
+            ReplyTarget::Mention => (Conversation::Mention, None, Vec::new()),
             ReplyTarget::Analysis { subject, .. } => (
                 Conversation::Analysis(subject.message.clone()),
                 subject.media.clone(),
+                vec![subject.message_id],
             ),
         }
     }
@@ -499,7 +557,7 @@ struct SentAnswer {
 }
 
 /// How a sticker tagged with `emoji` is remembered in a thread.
-fn sticker_text(emoji: &str) -> String {
+pub fn sticker_text(emoji: &str) -> String {
     format!("(sticker {})", normalize_emoji(emoji))
 }
 
@@ -674,6 +732,7 @@ mod tests {
         BotReply {
             chat_id: CHAT_ID,
             message_id: MessageId(2),
+            sent_at: assert_some!(DateTime::from_timestamp(1_700_000_060, 0)),
             replier_id: UserId(7),
             replier_name: "Kristofers".to_owned(),
             reply_text: "why box now?".to_owned(),
@@ -993,6 +1052,7 @@ mod tests {
         let reply = assert_some!(BotReply::analysis(&msg, BOT_ID, "  is he right? "));
 
         assert_eq!(reply.message_id, MessageId(1));
+        assert_eq!(reply.trigger().message_id, MessageId(2));
         assert_eq!(reply.reply_text, "is he right?");
         assert_eq!(
             reply.target,

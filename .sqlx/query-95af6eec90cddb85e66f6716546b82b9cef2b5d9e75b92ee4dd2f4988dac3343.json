@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                message_id AS \"message_id: i32\",\n                sender_name,\n                kind,\n                text,\n                sticker_emoji\n            FROM\n                chat_messages\n            WHERE\n                chat_id = ?\n                AND created_at >= ?\n                AND message_id < ?\n                AND sender_is_bot = 0\n            ORDER BY\n                created_at DESC,\n                message_id DESC\n            LIMIT\n                ?\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "message_id: i32",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "message_id"
+          }
+        }
+      },
+      {
+        "name": "sender_name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "sender_name"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "text",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "text"
+          }
+        }
+      },
+      {
+        "name": "sticker_emoji",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "sticker_emoji"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "95af6eec90cddb85e66f6716546b82b9cef2b5d9e75b92ee4dd2f4988dac3343"
+}

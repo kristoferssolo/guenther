@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                message_id AS \"message_id: i32\",\n                text AS \"text!\"\n            FROM\n                reply_messages\n            WHERE\n                chat_id = ?\n                AND created_at >= ?\n                AND message_id < ?\n                AND member_name IS NULL\n                AND parent_message_id IS NOT NULL\n                AND text IS NOT NULL\n            ORDER BY\n                message_id DESC\n            LIMIT\n                ?\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "message_id: i32",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "reply_messages",
+            "name": "message_id"
+          }
+        }
+      },
+      {
+        "name": "text!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reply_messages",
+            "name": "text"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "d22c18c0970544afd675fa73461cb638c4b5f3a35e26843c5f9fba2864c8c9a1"
+}
