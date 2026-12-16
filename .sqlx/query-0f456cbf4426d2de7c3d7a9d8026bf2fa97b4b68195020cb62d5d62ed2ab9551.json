@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            user_id,\n            recorded_since,\n            recorded_from_message_id\n        FROM\n            chat_message_optouts\n        WHERE\n            chat_id = ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "user_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_message_optouts",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "recorded_since",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_message_optouts",
+            "name": "recorded_since"
+          }
+        }
+      },
+      {
+        "name": "recorded_from_message_id",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_message_optouts",
+            "name": "recorded_from_message_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "0f456cbf4426d2de7c3d7a9d8026bf2fa97b4b68195020cb62d5d62ed2ab9551"
+}

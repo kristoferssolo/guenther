@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{
     io,
     path::{Path, PathBuf},
+    process,
 };
 
 /// Larger files are hashed but not stored. Stickers are at most 512 KB, and
@@ -32,6 +33,15 @@ impl StoredMedia {
         &self.dir
     }
 
+    /// Whether a file is already stored under `hash`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the filesystem check fails.
+    pub async fn exists(&self, hash: &str) -> io::Result<bool> {
+        tokio::fs::try_exists(self.dir.join(hash)).await
+    }
+
     /// Store `bytes`, whose [`content_hash`] is `hash`, unless a file is
     /// already stored under it or it is larger than
     /// `MAX_STORED_MEDIA_BYTES`. Returns whether the file is stored.
@@ -50,9 +60,7 @@ impl StoredMedia {
         tokio::fs::create_dir_all(&self.dir).await?;
         // Written aside and renamed, so a reader never sees a partial file;
         // the process id keeps concurrent imports apart
-        let partial = self
-            .dir
-            .join(format!(".{hash}.{}.part", std::process::id()));
+        let partial = self.dir.join(format!(".{hash}.{}.part", process::id()));
         tokio::fs::write(&partial, bytes).await?;
         tokio::fs::rename(&partial, &path).await?;
         Ok(true)

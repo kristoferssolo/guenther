@@ -7,6 +7,7 @@ use crate::{
 use chrono::{DateTime, Utc};
 use guenther_core::{db, utils::user_id_to_i64};
 use sqlx::SqliteConnection;
+use std::collections::HashMap;
 use teloxide::types::{ChatId, UserId};
 
 impl MemoryStore {
@@ -26,7 +27,8 @@ impl MemoryStore {
                 chat_id = ?
                 AND sender_id = ?
             ORDER BY
-                created_at DESC
+                created_at DESC,
+                message_id DESC
             LIMIT
                 1
             "#,
@@ -36,6 +38,55 @@ impl MemoryStore {
         .fetch_optional(&self.pool)
         .await?;
         Ok(name)
+    }
+
+    /// The newest recorded name of every member who has a note in `chat_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the query fails.
+    pub async fn member_names(&self, chat_id: ChatId) -> Result<HashMap<i64, String>> {
+        let rows = sqlx::query!(
+            r#"
+            SELECT
+                sender_id AS "sender_id!: i64",
+                sender_name AS "sender_name!: String"
+            FROM
+                (
+                    SELECT
+                        m.sender_id,
+                        m.sender_name,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY m.sender_id
+                            ORDER BY
+                                m.created_at DESC,
+                                m.message_id DESC
+                        ) AS rn
+                    FROM
+                        chat_messages AS m
+                    WHERE
+                        m.chat_id = ?1
+                        AND m.sender_id IN (
+                            SELECT
+                                DISTINCT user_id
+                            FROM
+                                memory_notes
+                            WHERE
+                                chat_id = ?1
+                                AND user_id IS NOT NULL
+                        )
+                )
+            WHERE
+                rn = 1
+            "#,
+            chat_id.0,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.sender_id, row.sender_name))
+            .collect())
     }
 
     /// Delete the notes on `user_id` in `chat_id`, and never read their

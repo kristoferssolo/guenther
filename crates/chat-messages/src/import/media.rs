@@ -102,6 +102,17 @@ impl ExportMedia<'_> {
             if !keep.contains(hash) {
                 continue;
             }
+            if self
+                .stored
+                .exists(hash)
+                .await
+                .map_err(|source| ImportError::MediaFile {
+                    path: self.stored.dir().join(hash),
+                    source,
+                })?
+            {
+                continue;
+            }
             let Some(bytes) = read_file(path).await? else {
                 continue;
             };
