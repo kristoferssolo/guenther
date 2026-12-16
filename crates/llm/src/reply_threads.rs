@@ -312,15 +312,15 @@ impl ReplyThreads {
     ///
     /// # Errors
     ///
-    /// Returns an error when a user id does not fit in SQLite or a statement
-    /// fails.
+    /// Returns an error when a user id does not fit in SQLite, a statement
+    /// fails, or the parent has an invalid media kind.
     pub async fn record(&self, exchange: &Exchange<'_>) -> Result<()> {
         let chat_id = exchange.chat_id.0;
         let created_at = db::timestamp(exchange.at);
         let parent_id = exchange.parent.map(|parent| i64::from(parent.message_id.0));
         let member_message_id = i64::from(exchange.member_message_id.0);
         let answer_id = i64::from(exchange.answer_message_id.0);
-        let mut media = exchange.media;
+        let mut media = exchange.media.cloned();
 
         let mut transaction = self.pool.begin().await?;
         if let Some(parent) = exchange.parent {
@@ -334,6 +334,10 @@ impl ReplyThreads {
             };
             if !insert(&mut transaction, chat_id, &created_at, row).await? {
                 media = None;
+            } else if parent.media != exchange.media {
+                // Media from earlier in the thread may have been cleared by an
+                // opt-out since the thread was loaded
+                media = stored_media(&mut transaction, chat_id, row.message_id).await?;
             }
         }
         let member = Row {
@@ -351,7 +355,7 @@ impl ReplyThreads {
             member_id: None,
             member_name: None,
             text: Some(exchange.answer_text),
-            media,
+            media: media.as_ref(),
         };
         insert(&mut transaction, chat_id, &created_at, answer).await?;
         if let Some((follow_up_id, follow_up_text)) = exchange.follow_up {
@@ -459,6 +463,31 @@ async fn insert(
     .execute(connection)
     .await?;
     Ok(stored.rows_affected() > 0)
+}
+
+/// The media stored with `message_id`
+async fn stored_media(
+    connection: &mut SqliteConnection,
+    chat_id: i64,
+    message_id: i64,
+) -> Result<Option<CachedMedia>> {
+    let row = sqlx::query!(
+        r#"
+        SELECT
+            media_kind,
+            media_file_id
+        FROM
+            reply_messages
+        WHERE
+            chat_id = ?
+            AND message_id = ?
+        "#,
+        chat_id,
+        message_id,
+    )
+    .fetch_one(connection)
+    .await?;
+    cached_media(row.media_kind.as_deref(), row.media_file_id.as_deref())
 }
 
 /// The oldest timestamp still kept at `now`.
@@ -766,6 +795,32 @@ mod tests {
             None,
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn opting_out_during_a_later_reply_does_not_bring_the_media_back() {
+        let t = TestThreads::new().await;
+        let messages = ChatMessages::new(t.0.pool.clone());
+        let analysis = analyse_annas_video(&t).await;
+        // Ben's reply loads the thread, then Anna opts out while the model writes
+        let thread = assert_ok!(t.0.thread(CHAT, &analysis, at(10)).await);
+        assert_eq!(thread.media, Some(video()));
+        assert_ok!(messages.opt_out(CHAT, ANNA, MessageId(5)).await);
+        let answer = t
+            .record_raw(
+                Some(Parent::from(&analysis)),
+                (4, "Ben", "really?"),
+                (6, "Really."),
+                Some((7, "(sticker 😡)")),
+                thread.media.as_ref(),
+                10,
+            )
+            .await;
+
+        for message in [answer, bot_message(7, "(sticker 😡)", None)] {
+            let thread = assert_ok!(t.0.thread(CHAT, &message, at(10)).await);
+            assert_eq!(thread.media, None);
+        }
     }
 
     #[tokio::test]
