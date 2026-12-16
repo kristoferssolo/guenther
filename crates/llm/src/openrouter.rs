@@ -15,6 +15,11 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 /// Covers low-effort reasoning tokens as well as the short caption itself.
 const MAX_TOKENS: u32 = 2048;
 const TEMPERATURE: f32 = 1.0;
+/// Limits for taking notes in the background, whose answers are longer and
+/// which nobody waits for
+const NOTES_MAX_TOKENS: u32 = 4096;
+const NOTES_TEMPERATURE: f32 = 0.3;
+const NOTES_TIMEOUT: Duration = Duration::from_mins(2);
 const ERROR_BODY_CHARS: usize = 500;
 
 /// Minimal `OpenRouter` chat completions client.
@@ -51,12 +56,32 @@ impl OpenRouterClient {
     /// errors, or replies without text.
     pub async fn complete(&self, system: &str, user: Vec<ContentPart>) -> Result<String> {
         let body = ChatRequest::new(&self.model, system, user);
+        self.send(&body, REQUEST_TIMEOUT).await?.into_text()
+    }
+
+    /// Like [`Self::complete`] for a text-only request that takes notes, but
+    /// an answer cut off at the token limit is an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error in the same cases, and when the answer was cut off.
+    pub async fn complete_notes(&self, system: &str, user: String) -> Result<String> {
+        let body = ChatRequest {
+            max_tokens: NOTES_MAX_TOKENS,
+            temperature: NOTES_TEMPERATURE,
+            ..ChatRequest::new(&self.model, system, vec![ContentPart::text(user)])
+        };
+        self.send(&body, NOTES_TIMEOUT).await?.into_whole_text()
+    }
+
+    async fn send(&self, body: &ChatRequest<'_>, limit: Duration) -> Result<ChatResponse> {
         let started_at = Instant::now();
         let response = self
             .http
             .post(CHAT_COMPLETIONS_URL)
+            .timeout(limit)
             .bearer_auth(&*self.api_key)
-            .json(&body)
+            .json(body)
             .send()
             .await?;
 
@@ -80,7 +105,7 @@ impl OpenRouterClient {
             elapsed = ?started_at.elapsed(),
             "LLM completion finished"
         );
-        response.into_text()
+        Ok(response)
     }
 }
 
@@ -206,6 +231,7 @@ struct Usage {
 struct Choice {
     message: Option<ResponseMessage>,
     error: Option<ChoiceError>,
+    finish_reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -219,6 +245,18 @@ struct ChoiceError {
 }
 
 impl ChatResponse {
+    /// [`Self::into_text`], unless the token limit cut the text off.
+    fn into_whole_text(self) -> Result<String> {
+        let truncated = self
+            .choices
+            .first()
+            .is_some_and(|choice| choice.finish_reason.as_deref() == Some("length"));
+        if truncated {
+            return Err(LlmError::Truncated);
+        }
+        self.into_text()
+    }
+
     fn into_text(self) -> Result<String> {
         let choice = self
             .choices
@@ -288,6 +326,23 @@ mod tests {
             "choices": [{ "message": { "role": "assistant", "content": "Box. Now." } }],
         });
         assert_ok_eq!(parse(&body), "Box. Now.");
+    }
+
+    #[test]
+    fn notes_cut_off_at_the_token_limit_are_an_error() {
+        let response = |finish_reason: &str| {
+            assert_ok!(serde_json::from_value::<ChatResponse>(json!({
+                "choices": [{
+                    "message": { "content": "DELETE N1" },
+                    "finish_reason": finish_reason,
+                }],
+            })))
+        };
+        assert_ok_eq!(response("stop").into_whole_text(), "DELETE N1");
+        assert_matches!(
+            response("length").into_whole_text(),
+            Err(LlmError::Truncated)
+        );
     }
 
     #[test]

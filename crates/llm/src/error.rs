@@ -18,6 +18,12 @@ pub enum LlmError {
     #[error("OpenRouter response contained no text")]
     EmptyResponse,
 
+    #[error("Model output was cut off at the token limit")]
+    Truncated,
+
+    #[error("Model output contains no note changes")]
+    UnusableNotes,
+
     #[error("Model output is not a usable caption: {0}")]
     UnusableCaption(String),
 

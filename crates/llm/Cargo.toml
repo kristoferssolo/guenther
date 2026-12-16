@@ -9,6 +9,7 @@ license.workspace = true
 base64.workspace = true
 chrono.workspace = true
 futures.workspace = true
+guenther-chat-messages.workspace = true
 guenther-core = { workspace = true, features = ["openrouter"] }
 guenther-media.workspace = true
 guenther-web-page.workspace = true
