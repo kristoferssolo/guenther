@@ -81,7 +81,7 @@ pub enum Command {
     #[cfg(feature = "llm-captions")]
     #[command(parse_with = whole_argument)]
     Analysis(String),
-    /// Get Guenther's notes on you in private, or delete them: /memory [forget]
+    /// Get Guenther's notes on you in private, or delete them: /memory forget
     #[cfg(feature = "llm-captions")]
     #[command(parse_with = whole_argument)]
     Memory(String),
