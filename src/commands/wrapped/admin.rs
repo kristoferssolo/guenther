@@ -2,14 +2,11 @@
 //! and `refresh`.
 
 use crate::commands::{
-    CommandContext, is_admin_chat,
+    CommandContext, is_admin_chat, send_chunks,
     wrapped::{busiest_chat_report, no_messages, season_races, wrapped_season},
 };
 use chrono::{DateTime, Utc};
-use guenther_core::{
-    telemetry::ErrorChain,
-    utils::{NO_LINK_PREVIEW, split_message},
-};
+use guenther_core::telemetry::ErrorChain;
 use guenther_f1::F1;
 use guenther_mini_app::MediaFiles;
 use guenther_wrapped::{FinalePost, VerdictStore, Wrapped};
@@ -20,7 +17,7 @@ use url::Url;
 
 /// Answer `command`, sent in `chat_id`, with what `context` provides, unless
 /// that is not the admin chat.
-pub(super) async fn answer(
+pub async fn answer(
     bot: &Bot,
     chat_id: ChatId,
     command: WrappedAdminCommand,
@@ -44,7 +41,7 @@ const USAGE_REFRESH: &str = "Usage: /wrapped refresh [season]";
 /// `/wrapped` commands that only work in the admin chat
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString)]
 #[strum(serialize_all = "lowercase", ascii_case_insensitive)]
-pub(super) enum WrappedAdminCommand {
+pub enum WrappedAdminCommand {
     /// `/wrapped preview [season]`
     Preview,
     /// `/wrapped post [group]`
@@ -92,12 +89,7 @@ async fn answer_wrapped_admin(
         WrappedAdminCommand::Post => USAGE_POST.to_owned(),
         WrappedAdminCommand::Refresh => refresh_wrapped(admin, arg, now).await,
     };
-    for chunk in split_message(&reply) {
-        bot.send_message(chat_id, chunk)
-            .link_preview_options(NO_LINK_PREVIEW)
-            .await?;
-    }
-    Ok(())
+    send_chunks(bot, chat_id, &reply).await
 }
 
 fn current_year(wrapped: &Wrapped, now: DateTime<Utc>) -> Result<u32, String> {
