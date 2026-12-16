@@ -1,11 +1,13 @@
 mod import;
 mod kind;
 mod reactions;
+mod recent;
 mod stored_media;
 
 pub use crate::{
     import::{ImportError, ImportSummary, import_chat_export, import_chat_export_file},
     kind::{ChatMessageKind, MessageSource},
+    recent::RecentMessage,
     stored_media::{StoredMedia, content_hash},
 };
 
@@ -35,7 +37,7 @@ pub fn is_recorded_chat(chat: &Chat) -> bool {
     chat.is_group() || chat.is_supergroup()
 }
 
-/// One group message, as stored for chat Wrapped.
+/// One group message, as stored for chat Wrapped and Guenther's answers
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatMessage {
     pub chat_id: ChatId,
@@ -126,8 +128,8 @@ pub struct RecordBatchSummary {
     pub opted_out: usize,
 }
 
-/// Per-chat message history behind chat Wrapped, and the users who opted out
-/// of it.
+/// Per-chat message history behind chat Wrapped and the recent chat Guenther
+/// answers with, and the users who opted out of it.
 #[derive(Debug, Clone)]
 pub struct ChatMessages {
     pool: SqlitePool,
