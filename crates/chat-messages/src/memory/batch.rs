@@ -7,7 +7,7 @@ use crate::{
 use chrono::{DateTime, TimeDelta, Utc};
 use guenther_core::{
     db,
-    utils::{first_name, truncate_with_ellipsis},
+    utils::{first_name, strip_urls, truncate_with_ellipsis},
 };
 use std::collections::HashSet;
 use teloxide::types::ChatId;
@@ -322,12 +322,7 @@ impl Row {
     /// The message for the model, or `None` when nothing is left of it
     /// without its links, such as for a lone link or emoji.
     fn into_message(self) -> Option<BatchMessage> {
-        let text = self
-            .text
-            .split_whitespace()
-            .filter(|word| !word.contains("://"))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let text = strip_urls(&self.text);
         if !text.chars().any(char::is_alphanumeric) {
             return None;
         }

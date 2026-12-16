@@ -8,6 +8,7 @@ use guenther_core::{
 use guenther_llm::{CaptionRequest, Captioner, LlmError, LocalMedia};
 use guenther_media::{cache::CachedMedia, download::DownloadResult};
 use std::{
+    borrow::Borrow,
     io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -21,7 +22,7 @@ use teloxide::{
 use tempfile::tempdir;
 use thiserror::Error;
 use tokio::{
-    task::{JoinError, JoinHandle},
+    task::{JoinError, JoinHandle, JoinSet},
     time::timeout,
 };
 use tracing::{Instrument, info, warn};
@@ -209,32 +210,52 @@ impl Drop for PendingCaption {
     }
 }
 
-/// Download cached media back from Telegram, skipping items that fail (the
-/// cloud Bot API refuses files over 20 MB).
+/// Download cached media back from Telegram concurrently, skipping items that
+/// fail (the cloud Bot API refuses files over 20 MB).
 pub(super) async fn fetch_cached(
     bot: &Bot,
     files: &TelegramFiles,
-    items: impl IntoIterator<Item = CachedMedia>,
+    items: impl IntoIterator<Item = impl Borrow<CachedMedia>>,
     dir: &Path,
 ) -> Vec<LocalMedia> {
-    let mut media = Vec::new();
+    let mut fetches = JoinSet::new();
     for (number, item) in (1_usize..).zip(items) {
+        let item = item.borrow();
         let path = dir.join(format!("cached-{number}"));
-        match fetch_file(bot, files, item.file_id, &path).await {
-            Ok(()) => media.push(LocalMedia {
-                path,
-                kind: item.kind,
-            }),
-            Err(err) => {
+        let file_id = item.file_id.clone();
+        let kind = item.kind;
+        let bot = bot.clone();
+        let files = files.clone();
+        fetches.spawn(
+            async move {
+                let result = fetch_file(&bot, &files, file_id, &path).await;
+                (number, kind, path, result)
+            }
+            .in_current_span(),
+        );
+    }
+
+    let mut media = Vec::new();
+    while let Some(joined) = fetches.join_next().await {
+        match joined {
+            Ok((number, kind, path, Ok(()))) => media.push((number, LocalMedia { path, kind })),
+            Ok((number, _, _, Err(err))) => {
                 warn!(
                     error = %ErrorChain(&err),
                     item = number,
                     "Failed to fetch cached media for the model"
                 );
             }
+            Err(err) => {
+                warn!(
+                    error = %ErrorChain(&err),
+                    "Cached media fetch task panicked"
+                );
+            }
         }
     }
-    media
+    media.sort_unstable_by_key(|(number, _)| *number);
+    media.into_iter().map(|(_, item)| item).collect()
 }
 
 async fn fetch_file(

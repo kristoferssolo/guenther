@@ -8,7 +8,7 @@ use std::{
 };
 #[cfg(feature = "openrouter")]
 use std::{fmt, time::Duration};
-use strum::{Display, EnumString, VariantArray};
+use strum::{Display, EnumString, IntoStaticStr, VariantArray};
 use thiserror::Error;
 use tracing::warn;
 use url::Url;
@@ -189,7 +189,9 @@ pub struct PlatformConfig {
     enabled: HashSet<Platform>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display, EnumString, VariantArray)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Display, EnumString, IntoStaticStr, VariantArray,
+)]
 #[strum(
     serialize_all = "lowercase",
     ascii_case_insensitive,

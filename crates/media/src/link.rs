@@ -1,6 +1,6 @@
 use crate::download::platform::twitter_status_id;
 use guenther_core::config::{Platform, PlatformConfig};
-use regex::{Error as RegexError, Regex};
+use regex::{Error as RegexError, Match, Regex};
 use std::{collections::HashSet, sync::Arc};
 use url::Url;
 
@@ -19,7 +19,7 @@ const URL_PATTERNS: [(Platform, &str, &str); 5] = [
     (
         Platform::Twitter,
         "/status/",
-        r"https?://(?:www\.)?(?:twitter\.com|x\.com)/([A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)?)/status/(\d{1,20})",
+        r"https?://(?:www\.)?(?:twitter\.com|x\.com)/(?:[A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)?)/status/\d{1,20}",
     ),
     (
         Platform::Tiktok,
@@ -82,12 +82,13 @@ impl LinkExtractor {
 
         for source in [text, caption].into_iter().flatten() {
             if source.contains("://") {
-                links.extend(
-                    self.patterns
-                        .iter()
-                        .filter(|pattern| source.contains(pattern.needle))
-                        .flat_map(|pattern| pattern.find_all(source, source_offset)),
-                );
+                for pattern in self
+                    .patterns
+                    .iter()
+                    .filter(|pattern| source.contains(pattern.needle))
+                {
+                    pattern.push_matches(source, source_offset, &mut links);
+                }
             }
             source_offset = source_offset.saturating_add(source.len()).saturating_add(1);
         }
@@ -109,23 +110,57 @@ struct LinkPattern {
 }
 
 impl LinkPattern {
-    /// Links matched in `text`, positioned `source_offset` bytes into the
+    /// Push links matched in `text`, positioned `source_offset` bytes into the
     /// message.
-    fn find_all<'a>(
-        &'a self,
-        text: &'a str,
-        source_offset: usize,
-    ) -> impl Iterator<Item = MediaLink> + 'a {
-        self.regex.captures_iter(text).filter_map(move |captures| {
-            let matched = captures.name("url").or_else(|| captures.get(0))?;
+    fn push_matches(&self, text: &str, source_offset: usize, links: &mut Vec<MediaLink>) {
+        let mut push = |matched: Match<'_>| {
             let original_url = matched.as_str().to_owned();
-            Some(MediaLink {
+            links.push(MediaLink {
                 platform: self.platform,
                 cache_key: normalize_cache_key(self.platform, &original_url),
                 original_url,
                 source_position: source_offset.saturating_add(matched.start()),
-            })
-        })
+            });
+        };
+
+        if self.platform == Platform::Instagram {
+            for captures in self.regex.captures_iter(text) {
+                if let Some(matched) = captures.name("url").or_else(|| captures.get(0)) {
+                    push(matched);
+                }
+            }
+        } else {
+            for matched in self.regex.find_iter(text) {
+                push(matched);
+            }
+        }
+    }
+}
+
+/// Canonical cache key for a parsed `url` when it matches a supported media
+/// platform, without re-parsing the URL or running platform regexes.
+pub fn cache_key_for_url(url: &Url) -> Option<String> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = url.host_str()?;
+    let bare = host
+        .strip_prefix("www.")
+        .or_else(|| host.strip_prefix("m."))
+        .unwrap_or(host);
+    match bare {
+        "instagram.com" | "instagr.am" => instagram_media_key(url),
+        "youtube.com" => youtube_video_key(url),
+        "twitter.com" | "x.com" => {
+            let id = twitter_status_id(url)?;
+            (id.len() <= 20).then(|| format!("twitter:status:{id}"))
+        }
+        "tiktok.com" | "vm.tiktok.com" | "vt.tiktok.com" | "tt.tiktok.com" | "tik.tiktok.com" => {
+            tiktok_video_key(url)
+        }
+        "v.redd.it" => reddit_post_key(url),
+        host if host == "reddit.com" || host.ends_with(".reddit.com") => reddit_post_key(url),
+        _ => None,
     }
 }
 
@@ -154,9 +189,14 @@ fn normalize_cache_key(platform: Platform, original_url: &str) -> String {
 /// Reels, TV posts, and `/p/` posts share one shortcode namespace, so all of
 /// them map to the same key.
 fn instagram_media_key(url: &Url) -> Option<String> {
-    let mut segments = path_segments(url);
-    let ((Some("reel" | "tv" | "p"), Some(identifier), _) | (Some(_), Some("p"), Some(identifier))) =
-        (segments.next(), segments.next(), segments.next())
+    let mut segments = path_segments(url).filter(|segment| !segment.is_empty());
+    let ((Some("reel" | "tv" | "p"), Some(identifier), None, None)
+    | (Some(_), Some("p"), Some(identifier), None)) = (
+        segments.next(),
+        segments.next(),
+        segments.next(),
+        segments.next(),
+    )
     else {
         return None;
     };
@@ -170,6 +210,38 @@ pub fn is_instagram_video_url(original_url: &str) -> bool {
         .is_ok_and(|url| matches!(path_segments(&url).next(), Some("reel" | "tv")))
 }
 
+/// Parsed Reddit post or share URL path.
+pub(crate) enum RedditPath<'a> {
+    Post {
+        kind: &'a str,
+        owner: &'a str,
+        id: &'a str,
+    },
+    Share {
+        id: &'a str,
+    },
+}
+
+pub(crate) fn parse_reddit_path(url: &Url) -> Option<RedditPath<'_>> {
+    let mut segments = path_segments(url);
+    match (
+        segments.next(),
+        segments.next(),
+        segments.next(),
+        segments.next(),
+    ) {
+        (Some(kind @ ("r" | "user")), Some(owner), Some("comments"), Some(id))
+            if !owner.is_empty() && !id.is_empty() =>
+        {
+            Some(RedditPath::Post { kind, owner, id })
+        }
+        (Some("r"), Some(sub), Some("s"), Some(id)) if !sub.is_empty() && !id.is_empty() => {
+            Some(RedditPath::Share { id })
+        }
+        _ => None,
+    }
+}
+
 /// Share links resolve to a post only through a redirect, so they get their
 /// own key namespace.
 fn reddit_post_key(url: &Url) -> Option<String> {
@@ -178,10 +250,9 @@ fn reddit_post_key(url: &Url) -> Option<String> {
             .next()
             .map(|identifier| format!("reddit:video:{identifier}"));
     }
-    match path_segments(url).collect::<Vec<_>>().as_slice() {
-        ["r" | "user", _, "comments", identifier, ..] => Some(format!("reddit:post:{identifier}")),
-        ["r", _, "s", identifier, ..] => Some(format!("reddit:share:{identifier}")),
-        _ => None,
+    match parse_reddit_path(url)? {
+        RedditPath::Post { id, .. } => Some(format!("reddit:post:{id}")),
+        RedditPath::Share { id } => Some(format!("reddit:share:{id}")),
     }
 }
 
@@ -194,9 +265,8 @@ fn tiktok_video_key(url: &Url) -> Option<String> {
         return Some(format!("tiktok:video:{identifier}"));
     }
 
-    let host = url.host_str()?.to_ascii_lowercase();
     matches!(
-        host.as_str(),
+        url.host_str()?,
         "vm.tiktok.com" | "vt.tiktok.com" | "tt.tiktok.com" | "tik.tiktok.com"
     )
     .then(|| {
@@ -208,11 +278,11 @@ fn tiktok_video_key(url: &Url) -> Option<String> {
 }
 
 fn youtube_video_key(url: &Url) -> Option<String> {
-    let mut segments = path_segments(url);
-    (segments.next() == Some("shorts"))
-        .then(|| segments.next())
-        .flatten()
-        .map(|identifier| format!("youtube:shorts:{identifier}"))
+    let mut segments = path_segments(url).filter(|segment| !segment.is_empty());
+    match (segments.next(), segments.next(), segments.next()) {
+        (Some("shorts"), Some(identifier), None) => Some(format!("youtube:shorts:{identifier}")),
+        _ => None,
+    }
 }
 
 pub(crate) fn path_segments(url: &Url) -> impl Iterator<Item = &str> {

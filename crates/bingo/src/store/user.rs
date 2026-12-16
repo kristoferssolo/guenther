@@ -7,47 +7,57 @@ use teloxide::types::{ChatId, UserId};
 
 impl BingoStore {
     pub(crate) async fn observe_user(&self, chat_id: ChatId, user: &KnownUser) -> Result<()> {
+        self.observe_users(chat_id, std::slice::from_ref(user))
+            .await
+    }
+
+    pub(crate) async fn observe_users(&self, chat_id: ChatId, users: &[KnownUser]) -> Result<()> {
+        if users.is_empty() {
+            return Ok(());
+        }
         let chat_id = chat_id.0;
-        let user_id = db_user_id(user.user_id)?;
         let mut transaction = self.pool.begin().await?;
-        if let Some(username) = &user.username {
+        for user in users {
+            let user_id = db_user_id(user.user_id)?;
+            if let Some(username) = &user.username {
+                sqlx::query!(
+                    r#"
+                    UPDATE
+                        bingo_users
+                    SET
+                        username = NULL
+                    WHERE
+                        chat_id = ?
+                        AND username = ? COLLATE NOCASE
+                        AND user_id != ?
+                    "#,
+                    chat_id,
+                    username,
+                    user_id,
+                )
+                .execute(&mut *transaction)
+                .await?;
+            }
             sqlx::query!(
                 r#"
+                INSERT INTO
+                    bingo_users (chat_id, user_id, username, display_name)
+                VALUES
+                    (?, ?, ?, ?) ON CONFLICT(chat_id, user_id) DO
                 UPDATE
-                    bingo_users
                 SET
-                    username = NULL
-                WHERE
-                    chat_id = ?
-                    AND username = ? COLLATE NOCASE
-                    AND user_id != ?
+                    username = excluded.username,
+                    display_name = excluded.display_name,
+                    updated_at = CURRENT_TIMESTAMP
                 "#,
                 chat_id,
-                username,
                 user_id,
+                user.username,
+                user.display_name,
             )
             .execute(&mut *transaction)
             .await?;
         }
-        sqlx::query!(
-            r#"
-            INSERT INTO
-                bingo_users (chat_id, user_id, username, display_name)
-            VALUES
-                (?, ?, ?, ?) ON CONFLICT(chat_id, user_id) DO
-            UPDATE
-            SET
-                username = excluded.username,
-                display_name = excluded.display_name,
-                updated_at = CURRENT_TIMESTAMP
-            "#,
-            chat_id,
-            user_id,
-            user.username,
-            user.display_name,
-        )
-        .execute(&mut *transaction)
-        .await?;
         transaction.commit().await?;
         Ok(())
     }

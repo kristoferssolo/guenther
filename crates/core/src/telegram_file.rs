@@ -8,7 +8,12 @@ use std::{
 };
 use teloxide::{Bot, DownloadError, net::Download};
 use thiserror::Error;
-use tokio::{fs, io::AsyncWriteExt};
+use tokio::{
+    fs,
+    io::{AsyncWriteExt, BufWriter},
+};
+
+const FILE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Error)]
 pub enum TelegramFileError {
@@ -84,9 +89,10 @@ impl TelegramFiles {
                     source,
                 })?;
         } else {
-            let mut file = fs::File::create(destination).await?;
-            bot.download_file(file_path, &mut file).await?;
-            file.flush().await?;
+            let file = fs::File::create(destination).await?;
+            let mut writer = BufWriter::with_capacity(FILE_WRITE_BUFFER_BYTES, file);
+            bot.download_file(file_path, &mut writer).await?;
+            writer.flush().await?;
         }
         Ok(())
     }

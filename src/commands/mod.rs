@@ -9,7 +9,11 @@ use guenther_chat_messages::ChatMessages;
 use guenther_chat_messages::MemoryStore;
 #[cfg(feature = "bingo")]
 use guenther_core::telegram_file::TelegramFiles;
-use guenther_core::{comments::Comments, telemetry::ErrorChain, utils::NO_LINK_PREVIEW};
+use guenther_core::{
+    comments::Comments,
+    telemetry::ErrorChain,
+    utils::{NO_LINK_PREVIEW, split_message},
+};
 use guenther_f1::{F1, PredictionUser, ScheduleView};
 #[cfg(feature = "llm-captions")]
 use guenther_llm::prompt_store::answer_prompt;
@@ -27,6 +31,7 @@ use teloxide::types::ParseMode;
 use teloxide::{
     RequestError,
     prelude::*,
+    types::User,
     utils::command::{BotCommands, ParseError},
 };
 use thiserror::Error;
@@ -155,6 +160,25 @@ pub struct CommandContext<'a> {
 /// Whether `chat_id` is the configured admin chat.
 pub fn is_admin_chat(chat_id: ChatId, admin_chat_id: Option<ChatId>) -> bool {
     admin_chat_id == Some(chat_id)
+}
+
+/// The personal sender of `message`, excluding anonymous admins and channels
+/// whose placeholder `from` user is accompanied by `sender_chat`.
+fn sender(message: &Message) -> Option<&User> {
+    message
+        .from
+        .as_ref()
+        .filter(|_| message.sender_chat.is_none())
+}
+
+/// Send `text` in Telegram-sized chunks without link previews.
+async fn send_chunks(bot: &Bot, chat_id: ChatId, text: &str) -> ResponseResult<()> {
+    for chunk in split_message(text) {
+        bot.send_message(chat_id, chunk)
+            .link_preview_options(NO_LINK_PREVIEW)
+            .await?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

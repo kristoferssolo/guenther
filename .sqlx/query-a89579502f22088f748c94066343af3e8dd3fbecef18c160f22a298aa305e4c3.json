@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                INSERT INTO\n                    bingo_users (chat_id, user_id, username, display_name)\n                VALUES\n                    (?, ?, ?, ?) ON CONFLICT(chat_id, user_id) DO\n                UPDATE\n                SET\n                    username = excluded.username,\n                    display_name = excluded.display_name,\n                    updated_at = CURRENT_TIMESTAMP\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "a89579502f22088f748c94066343af3e8dd3fbecef18c160f22a298aa305e4c3"
+}

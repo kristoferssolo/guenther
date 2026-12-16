@@ -19,7 +19,7 @@ use std::{
 };
 use teloxide::{Bot, RequestError, prelude::Requester, types::FileId};
 use thiserror::Error;
-use tokio::{fs, sync::Mutex as AsyncMutex, time::timeout};
+use tokio::{fs, sync::Mutex as AsyncMutex, task::spawn_blocking, time::timeout};
 
 /// Larger files are not fetched. Stickers are at most 512 KB; GIFs are
 /// usually a few MB.
@@ -173,6 +173,13 @@ impl MediaFiles {
     where
         F: Future<Output = Result<CachedFile, MediaError>>,
     {
+        let cached = self.lock().get(key);
+        if let Some(file) = cached {
+            return match file {
+                CachedFile::Shown(media) => Ok(media),
+                CachedFile::Unsupported => Err(MediaError::Unsupported),
+            };
+        }
         let _converting = self.converting.lock().await;
         self.cached(key, convert).await
     }
@@ -251,7 +258,11 @@ impl MediaFiles {
         output: &[&str],
         output_name: &str,
     ) -> Result<Bytes, MediaError> {
-        let dir = tempfile::tempdir().map_err(MediaError::ConvertFile)?;
+        let dir = spawn_blocking(tempfile::tempdir)
+            .await
+            .map_err(io::Error::other)
+            .and_then(|res| res)
+            .map_err(MediaError::ConvertFile)?;
         let input_path = dir.path().join("input");
         let output_path = dir.path().join(output_name);
         fs::write(&input_path, &media.bytes)
@@ -333,9 +344,9 @@ impl CachedFile {
 /// Files by [`TopFile::id`], at most `CACHE_BYTES` in total
 #[derive(Debug, Default)]
 struct Cache {
-    files: HashMap<String, CachedFile>,
+    files: HashMap<Arc<str>, CachedFile>,
     /// Oldest first
-    order: VecDeque<String>,
+    order: VecDeque<Arc<str>>,
     bytes: usize,
 }
 
@@ -348,9 +359,10 @@ impl Cache {
         if self.files.contains_key(id) {
             return;
         }
+        let key: Arc<str> = Arc::from(id);
         self.bytes = self.bytes.saturating_add(file.len());
-        self.files.insert(id.to_owned(), file);
-        self.order.push_back(id.to_owned());
+        self.files.insert(Arc::clone(&key), file);
+        self.order.push_back(key);
         while self.bytes > CACHE_BYTES
             && let Some(oldest) = self.order.pop_front()
         {

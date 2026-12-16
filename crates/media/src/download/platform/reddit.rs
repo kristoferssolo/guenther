@@ -7,7 +7,7 @@ use crate::{
             send_ok,
         },
     },
-    link::path_segments,
+    link::{RedditPath, parse_reddit_path, path_segments},
 };
 use guenther_core::telemetry::ErrorChain;
 use reqwest::{Client, redirect::Policy};
@@ -145,15 +145,13 @@ fn is_reddit_host(url: &Url) -> bool {
 }
 
 fn is_share_link(url: &Url) -> bool {
-    let segments: Vec<_> = path_segments(url).collect();
-    matches!(segments.as_slice(), ["r", _, "s", _, ..])
+    matches!(parse_reddit_path(url), Some(RedditPath::Share { .. }))
 }
 
 /// The `embed.reddit.com` page of a post URL, which needs the subreddit or
 /// user in its path.
 fn embed_url(post_url: &Url) -> Option<Url> {
-    let segments: Vec<_> = path_segments(post_url).collect();
-    let [kind @ ("r" | "user"), owner, "comments", id, ..] = segments.as_slice() else {
+    let RedditPath::Post { kind, owner, id } = parse_reddit_path(post_url)? else {
         return None;
     };
     Url::parse(&format!(

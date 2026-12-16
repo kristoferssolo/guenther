@@ -20,7 +20,8 @@ struct SetSticker {
 /// The stickers of one set.
 #[derive(Debug, Clone)]
 pub struct Stickers {
-    stickers: Arc<[SetSticker]>,
+    items: Arc<[SetSticker]>,
+    emoji: Arc<[String]>,
     media_chance: f64,
 }
 
@@ -37,7 +38,7 @@ impl Stickers {
 
     /// The stickers of `set`, sent after media with `media_chance`.
     pub fn new(set: StickerSet, media_chance: f64) -> Self {
-        let stickers = set
+        let items: Arc<[SetSticker]> = set
             .stickers
             .into_iter()
             .map(|sticker| SetSticker {
@@ -45,40 +46,37 @@ impl Stickers {
                 file_id: sticker.file.id,
             })
             .collect();
+        let mut emoji = Vec::new();
+        for tag in items.iter().filter_map(|sticker| sticker.emoji.as_ref()) {
+            if !emoji.contains(tag) {
+                emoji.push(tag.clone());
+            }
+        }
         Self {
-            stickers,
+            items,
+            emoji: emoji.into(),
             media_chance: media_chance.clamp(0.0, 1.0),
         }
     }
 
     pub fn len(&self) -> usize {
-        self.stickers.len()
+        self.items.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stickers.is_empty()
+        self.items.is_empty()
     }
 
     /// The distinct emoji the stickers are tagged with, in set order.
-    pub fn emoji(&self) -> Vec<String> {
-        let mut emoji = Vec::new();
-        for tag in self
-            .stickers
-            .iter()
-            .filter_map(|sticker| sticker.emoji.as_ref())
-        {
-            if !emoji.contains(tag) {
-                emoji.push(tag.clone());
-            }
-        }
-        emoji
+    pub fn emoji(&self) -> &[String] {
+        &self.emoji
     }
 
     /// A random sticker tagged with `emoji`, or `None` when no sticker is.
     pub fn for_emoji(&self, emoji: &str) -> Option<FileId> {
         let emoji = normalize_emoji(emoji);
         let matching = self
-            .stickers
+            .items
             .iter()
             .filter(|sticker| sticker.emoji.as_ref() == Some(&emoji))
             .collect::<Vec<_>>();
@@ -93,7 +91,7 @@ impl Stickers {
         if !rng().random_bool(self.media_chance) {
             return None;
         }
-        self.stickers
+        self.items
             .choose(&mut rng())
             .map(|sticker| sticker.file_id.clone())
     }

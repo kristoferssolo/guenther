@@ -14,7 +14,7 @@ use crate::Result;
 use chrono::{DateTime, Utc};
 use guenther_core::{
     db,
-    utils::{truncate_with_ellipsis, user_id_to_i64},
+    utils::{one_line, truncate_with_ellipsis, user_id_to_i64},
 };
 use sqlx::{SqliteConnection, SqlitePool};
 use teloxide::types::{ChatId, UserId};
@@ -280,7 +280,7 @@ impl MemoryStore {
 /// `raw` as a stored note: one line of at most [`MAX_NOTE_CHARS`], or `None`
 /// when it is empty or holds a link, mention, or email address.
 fn note_text(raw: &str) -> Option<String> {
-    let line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = one_line(raw);
     if line.is_empty() || line.contains("://") || line.contains('@') {
         return None;
     }

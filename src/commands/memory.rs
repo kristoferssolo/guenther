@@ -1,12 +1,12 @@
 //! `/memory`: members see and delete Guenther's notes on them, and the admin
 //! chat inspects and resets a chat's notes.
 
-use crate::commands::{is_admin_chat, wrapped::sender};
+use crate::commands::{is_admin_chat, send_chunks, sender};
 use chrono::{DateTime, Utc};
 use guenther_chat_messages::{MemoryStatus, MemoryStore, Result as StoreResult, is_recorded_chat};
 use guenther_core::{
     telemetry::ErrorChain,
-    utils::{NO_LINK_PREVIEW, split_first_word, split_message},
+    utils::{NO_LINK_PREVIEW, split_first_word},
 };
 use std::fmt::Write;
 use strum::EnumString;
@@ -44,7 +44,7 @@ enum MemberReply {
 
 /// Answer `/memory` and `/memory forget` for the sender of `message`, or one
 /// of the [`MemoryAdminCommand`]s, which only work in the admin chat.
-pub(super) async fn answer_memory(
+pub async fn answer_memory(
     bot: &Bot,
     message: &Message,
     admin_chat_id: Option<ChatId>,
@@ -62,11 +62,7 @@ pub(super) async fn answer_memory(
             return Ok(());
         }
         let reply = admin_reply(memory, command, rest, Utc::now()).await;
-        for chunk in split_message(&reply) {
-            bot.send_message(chat_id, chunk)
-                .link_preview_options(NO_LINK_PREVIEW)
-                .await?;
-        }
+        send_chunks(bot, chat_id, &reply).await?;
         return Ok(());
     }
     let usage = if is_admin_chat(chat_id, admin_chat_id) {
@@ -226,15 +222,17 @@ async fn show_chat(memory: &MemoryStore, chat_id: ChatId) -> StoreResult<String>
     if notes.is_empty() {
         return Ok(format!("No notes on chat {chat_id}."));
     }
+    let names = memory.member_names(chat_id).await?;
     let mut text = format!("Notes on chat {chat_id}:\n");
     for note in notes {
-        let subject = match note.user_id {
-            None => "chat".to_owned(),
-            Some(user_id) => memory
-                .member_name(chat_id, user_id)
-                .await?
-                .map_or_else(|| user_id.to_string(), |name| format!("{name} ({user_id})")),
-        };
+        let subject = note.user_id.map_or_else(
+            || "chat".to_owned(),
+            |user_id| {
+                names
+                    .get(&user_id)
+                    .map_or_else(|| user_id.to_string(), |name| format!("{name} ({user_id})"))
+            },
+        );
         let _ = writeln!(text, "- {subject}, {}: {}", note.as_of, note.text);
     }
     Ok(text)

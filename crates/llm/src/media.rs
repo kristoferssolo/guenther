@@ -2,12 +2,13 @@ use crate::{
     error::{LlmError, Result},
     openrouter::ContentPart,
 };
-use futures::future::try_join_all;
+use futures::future::{join_all, try_join_all};
 use guenther_core::{ffmpeg::Ffmpeg, telemetry::ErrorChain, utils::MediaKind};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
 };
+use tempfile::tempdir;
 use tokio::fs;
 use tracing::warn;
 
@@ -105,14 +106,25 @@ impl MediaTools {
         plan_visuals(kinds, self.video_input)
     }
 
-    /// Build labeled parts for the planned items, skipping items that fail.
-    ///
-    /// Extracted frames are written to `work_dir`.
-    pub async fn prepare(&self, media: &[LocalMedia], work_dir: &Path) -> Vec<LabeledPart> {
+    /// Build labeled parts for the planned items concurrently, skipping items
+    /// that fail.
+    pub async fn prepare<'a>(
+        &self,
+        media: impl IntoIterator<Item = &'a LocalMedia>,
+    ) -> Vec<LabeledPart> {
+        let media: Vec<&LocalMedia> = media.into_iter().collect();
         let plans = self.plan(media.iter().map(|item| item.kind));
+        let tasks =
+            media
+                .into_iter()
+                .enumerate()
+                .zip(plans)
+                .map(|((item_index, item), plan)| async move {
+                    (item_index, self.prepare_item(item_index, item, plan).await)
+                });
         let mut parts = Vec::new();
-        for ((item_index, item), plan) in media.iter().enumerate().zip(plans) {
-            match self.prepare_item(item_index, item, plan, work_dir).await {
+        for (item_index, result) in join_all(tasks).await {
+            match result {
                 Ok(item_parts) => parts.extend(item_parts),
                 Err(err) => warn!(
                     error = %ErrorChain(&err),
@@ -129,7 +141,6 @@ impl MediaTools {
         item_index: usize,
         item: &LocalMedia,
         plan: VisualPlan,
-        work_dir: &Path,
     ) -> Result<Vec<LabeledPart>> {
         let number = item_index.saturating_add(1);
         match plan {
@@ -144,7 +155,7 @@ impl MediaTools {
             }
             VisualPlan::Video => {
                 if fs::metadata(&item.path).await?.len() > VIDEO_INPUT_MAX_BYTES {
-                    return self.frames(item_index, &item.path, 1, work_dir).await;
+                    return self.frames(item_index, &item.path, 1).await;
                 }
                 let bytes = fs::read(&item.path).await?;
                 let mime_type = detect_mime(&bytes, "video/").unwrap_or(DEFAULT_VIDEO_MIME_TYPE);
@@ -154,7 +165,7 @@ impl MediaTools {
                     part: ContentPart::video(mime_type, &bytes),
                 }])
             }
-            VisualPlan::Frames(count) => self.frames(item_index, &item.path, count, work_dir).await,
+            VisualPlan::Frames(count) => self.frames(item_index, &item.path, count).await,
         }
     }
 
@@ -163,13 +174,14 @@ impl MediaTools {
         item_index: usize,
         input: &Path,
         count: u32,
-        work_dir: &Path,
     ) -> Result<Vec<LabeledPart>> {
+        let work_dir = tempdir()?;
         let number = item_index.saturating_add(1);
         let timestamps = frame_timestamps(self.ffmpeg.probe_duration(input).await, count);
         let total = timestamps.len();
+        let work_path = work_dir.path();
         let extractions = (1_usize..).zip(timestamps).map(|(frame, timestamp)| {
-            let output_path = work_dir.join(format!("item-{number}-frame-{frame}.jpg"));
+            let output_path = work_path.join(format!("item-{number}-frame-{frame}.jpg"));
             async move {
                 self.extract_frame(input, timestamp, &output_path).await?;
                 let bytes = fs::read(&output_path).await?;
@@ -218,7 +230,6 @@ mod tests {
     use claims::{assert_ok, assert_ok_eq};
     use guenther_core::config::FfmpegConfig;
     use rstest::rstest;
-    use tempfile::tempdir;
     use tokio::process::Command;
 
     use MediaKind::{Image, Video};
@@ -271,7 +282,7 @@ mod tests {
 
         let tools = MediaTools::new(Ffmpeg::new(&FfmpegConfig::default()), false);
         let media = [broken, image].map(|path| LocalMedia { path, kind: Image });
-        let parts = tools.prepare(&media, dir.path()).await;
+        let parts = tools.prepare(&media).await;
 
         let items = parts
             .iter()
@@ -307,7 +318,7 @@ mod tests {
             path: video,
             kind: Video,
         }];
-        let parts = tools.prepare(&media, dir.path()).await;
+        let parts = tools.prepare(&media).await;
 
         let labels = parts
             .iter()

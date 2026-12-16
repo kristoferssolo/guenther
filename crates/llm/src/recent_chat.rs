@@ -1,8 +1,7 @@
 //! The recent group chat as background in the reply prompt
 
-use crate::{Speaker, ThreadMessage, prompt::one_line};
-use guenther_core::utils::truncate_with_ellipsis;
-use std::fmt::Write;
+use crate::{Speaker, ThreadMessage};
+use guenther_core::utils::{one_line, truncate_with_ellipsis};
 
 /// Longest text of one message
 const MAX_MESSAGE_CHARS: usize = 300;
@@ -28,7 +27,12 @@ pub fn push_recent_chat(text: &mut String, messages: &[ThreadMessage]) {
         return;
     }
     lines.reverse();
-    let _ = write!(text, "{HEADING}\n{}\n", lines.concat());
+    text.push_str(HEADING);
+    text.push('\n');
+    for line in &lines {
+        text.push_str(line);
+    }
+    text.push('\n');
 }
 
 fn line(message: &ThreadMessage) -> String {

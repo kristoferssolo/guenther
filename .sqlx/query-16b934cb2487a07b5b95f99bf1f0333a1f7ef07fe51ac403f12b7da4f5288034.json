@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                sender_name\n            FROM\n                chat_messages\n            WHERE\n                chat_id = ?\n                AND sender_id = ?\n            ORDER BY\n                created_at DESC,\n                message_id DESC\n            LIMIT\n                1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "sender_name",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "sender_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "16b934cb2487a07b5b95f99bf1f0333a1f7ef07fe51ac403f12b7da4f5288034"
+}

@@ -118,11 +118,12 @@ fn message_text(message: &RecentMessage) -> String {
         ChatMessageKind::Other => Some("(attachment)"),
     };
     let text = message.text.as_deref().filter(|text| !text.is_empty());
-    [label, text]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" ")
+    match (label, text) {
+        (Some(label), Some(text)) => format!("{label} {text}"),
+        (Some(label), None) => label.to_owned(),
+        (None, Some(text)) => text.to_owned(),
+        (None, None) => String::new(),
+    }
 }
 
 #[cfg(test)]

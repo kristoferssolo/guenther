@@ -1,5 +1,4 @@
-use guenther_core::config::PlatformConfig;
-use guenther_media::link::LinkExtractor;
+use guenther_media::link::cache_key_for_url;
 use regex::{Error as RegexError, Regex};
 use std::{borrow::Cow, collections::HashSet};
 use url::{Url, form_urlencoded::Serializer};
@@ -39,8 +38,6 @@ pub struct Link {
 #[derive(Debug, Clone)]
 pub struct LinkFinder {
     urls: Regex,
-    /// Every platform, so supported links get their canonical cache key.
-    media: LinkExtractor,
 }
 
 impl LinkFinder {
@@ -50,16 +47,18 @@ impl LinkFinder {
     pub fn new() -> Result<Self, RegexError> {
         Ok(Self {
             urls: Regex::new(r#"(?i)\bhttps?://[^\s<>"]+"#)?,
-            media: LinkExtractor::new(&PlatformConfig::default())?,
         })
     }
 
     /// The links in `text`, in order, without repeats of a key.
     pub fn find(&self, text: &str) -> Vec<Link> {
+        if !text.contains("://") {
+            return Vec::new();
+        }
         let mut links: Vec<_> = self
             .urls
             .find_iter(text)
-            .filter_map(|found| self.normalize(trim_url(found.as_str())))
+            .filter_map(|found| normalize(trim_url(found.as_str())))
             .collect();
         if links.len() > 1 {
             let mut keys = HashSet::with_capacity(links.len());
@@ -67,66 +66,62 @@ impl LinkFinder {
         }
         links
     }
+}
 
-    /// Label and key `url`. The host is lowercased without `www.` or `m.`.
-    /// Supported platforms take Guenther's cache key, `youtu.be` and `/watch`
-    /// links their video id, and other links drop the scheme, fragment,
-    /// trailing slashes, and tracking parameters.
-    fn normalize(&self, url: &str) -> Option<Link> {
-        let parsed = Url::parse(url).ok()?;
-        let host = parsed.host_str()?;
-        let host = host
-            .strip_prefix("www.")
-            .or_else(|| host.strip_prefix("m."))
-            .unwrap_or(host);
-        let platform = PLATFORMS
-            .iter()
-            .find(|(domain, _)| {
-                host.strip_suffix(domain)
-                    .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
-            })
-            .map_or(host, |(_, label)| *label);
-        let path = parsed.path().trim_end_matches('/');
-
-        let youtube_video = match (host, path) {
-            ("youtu.be", id) => id
-                .strip_prefix('/')
-                .filter(|id| !id.is_empty())
-                .map(Cow::Borrowed),
-            ("youtube.com", "/watch") => parsed
-                .query_pairs()
-                .find(|(name, _)| name == "v")
-                .map(|(_, id)| id),
-            _ => None,
-        };
-        let key = youtube_video.map_or_else(
-            || self.canonical_key(&parsed, host, path),
-            |id| format!("youtube:video:{id}"),
-        );
-        Some(Link {
-            platform: platform.to_owned(),
-            key,
-            url: url.to_owned(),
+/// Label and key `url`. The host is lowercased without `www.` or `m.`.
+/// Supported platforms take Guenther's cache key, `youtu.be` and `/watch`
+/// links their video id, and other links drop the scheme, fragment,
+/// trailing slashes, and tracking parameters.
+fn normalize(url: &str) -> Option<Link> {
+    let parsed = Url::parse(url).ok()?;
+    let host = parsed.host_str()?;
+    let host = host
+        .strip_prefix("www.")
+        .or_else(|| host.strip_prefix("m."))
+        .unwrap_or(host);
+    let platform = PLATFORMS
+        .iter()
+        .find(|(domain, _)| {
+            host.strip_suffix(domain)
+                .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
         })
-    }
+        .map_or(host, |(_, label)| *label);
+    let path = parsed.path().trim_end_matches('/');
 
-    fn canonical_key(&self, parsed: &Url, host: &str, path: &str) -> String {
-        let mut canonical = format!("{host}{path}");
-        let mut query = parsed
+    let youtube_video = match (host, path) {
+        ("youtu.be", id) => id
+            .strip_prefix('/')
+            .filter(|id| !id.is_empty())
+            .map(Cow::Borrowed),
+        ("youtube.com", "/watch") => parsed
             .query_pairs()
-            .filter(|(name, _)| !is_tracking_param(name))
-            .peekable();
-        if query.peek().is_some() {
-            canonical.push('?');
-            let start = canonical.len();
-            Serializer::for_suffix(&mut canonical, start).extend_pairs(query);
-        }
-        self.media
-            .extract(Some(&format!("https://{canonical}")), None)
-            .into_iter()
-            .find(|link| link.source_position == 0)
-            .map_or(canonical, |link| link.cache_key)
+            .find(|(name, _)| name == "v")
+            .map(|(_, id)| id),
+        _ => None,
+    };
+    let key = youtube_video.map_or_else(
+        || cache_key_for_url(&parsed).unwrap_or_else(|| canonical_key(&parsed, host, path)),
+        |id| format!("youtube:video:{id}"),
+    );
+    Some(Link {
+        platform: platform.to_owned(),
+        key,
+        url: url.to_owned(),
+    })
+}
+
+fn canonical_key(parsed: &Url, host: &str, path: &str) -> String {
+    let mut canonical = format!("{host}{path}");
+    let mut query = parsed
+        .query_pairs()
+        .filter(|(name, _)| !is_tracking_param(name))
+        .peekable();
+    if query.peek().is_some() {
+        canonical.push('?');
+        let start = canonical.len();
+        Serializer::for_suffix(&mut canonical, start).extend_pairs(query);
     }
+    canonical
 }
 
 fn is_tracking_param(name: &str) -> bool {
@@ -165,8 +160,8 @@ mod tests {
         assert_ok!(LinkFinder::new())
     }
 
-    fn normalize(url: &str) -> Link {
-        assert_some!(finder().normalize(url))
+    fn normalized(url: &str) -> Link {
+        assert_some!(normalize(url))
     }
 
     #[rstest]
@@ -213,7 +208,7 @@ mod tests {
     #[case::lookalike_host("https://notx.com/a", "notx.com", "notx.com/a")]
     #[case::root("https://example.com/", "example.com", "example.com")]
     fn labels_and_keys_links(#[case] url: &str, #[case] platform: &str, #[case] key: &str) {
-        let link = normalize(url);
+        let link = normalized(url);
         assert_eq!((link.platform.as_str(), link.key.as_str()), (platform, key));
         assert_eq!(link.url, url);
     }

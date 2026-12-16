@@ -280,16 +280,17 @@ mod tests {
             "Verstappen",
         ));
         tally.add_message(message_row(2, "Bob", "2026-03-08T05:00:00Z", "Ferrari"));
-        let link = |sender_id, at| LinkRow {
+        let link = |sender_id, message_id, at| LinkRow {
             sender_id,
+            message_id,
             platform: "YouTube".to_owned(),
             key: "youtube:video:a".to_owned(),
             url: "https://youtu.be/a".to_owned(),
             created_at: utc(at),
         };
         tally.add_links([
-            link(1, "2026-03-08T04:00:10Z"),
-            link(2, "2026-03-08T05:00:00Z"),
+            link(1, 1, "2026-03-08T04:00:10Z"),
+            link(2, 2, "2026-03-08T05:00:00Z"),
         ]);
         let report = tally.finish(-100, "Europe/Riga", &[]);
 

@@ -136,11 +136,11 @@ impl Race {
         )
     }
 
-    pub(super) fn scheduled(&self) -> Result<ScheduledRace> {
+    pub(super) fn into_scheduled(self) -> Result<ScheduledRace> {
         Ok(ScheduledRace {
             season: parse_positive_u32("season", &self.season)?,
             round: parse_positive_u32("round", &self.round)?,
-            name: self.name.clone(),
+            name: self.name,
             start: parse_session_time(&self.date, &self.time)?,
         })
     }

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                m.text AS \"text!\"\n            FROM\n                chat_messages AS m\n            WHERE\n                m.chat_id = ?1\n                AND m.created_at < ?2\n                AND m.text LIKE '%http%'\n                AND m.sender_is_bot = 0\n                AND m.sender_id > 0\n                AND NOT EXISTS (\n                    SELECT\n                        1\n                    FROM\n                        chat_message_optouts AS o\n                    WHERE\n                        o.chat_id = m.chat_id\n                        AND o.user_id = m.sender_id\n                        AND (\n                            o.recorded_since IS NULL\n                            OR m.created_at < o.recorded_since\n                            OR (\n                                m.created_at = o.recorded_since\n                                AND m.message_id < o.recorded_from_message_id\n                            )\n                        )\n                )\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "text!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "text"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "b2361149718c7d2932f8985fd9c5444fe7882a8b4ce024bf3d2947214114d8bf"
+}

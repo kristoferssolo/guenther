@@ -10,6 +10,7 @@ use image::{
     Rgba, RgbaImage,
     imageops::{self, FilterType},
 };
+use std::borrow::Cow;
 
 pub const WIDTH: u32 = 1_080;
 pub const HEIGHT: u32 = 1_350;
@@ -368,13 +369,13 @@ fn fit((width, height): (u32, u32), (max_width, max_height): (u32, u32)) -> (u32
 }
 
 /// `text` cut with `...` to fit `width` in `font`.
-pub fn ellipsize(text: &str, font: Font, width: u32) -> String {
+fn ellipsize(text: &str, font: Font, width: u32) -> Cow<'_, str> {
     if font.text_width(text) <= width {
-        return text.to_owned();
+        return Cow::Borrowed(text);
     }
     let columns = usize::try_from(div(width, font.character_width())).unwrap_or(usize::MAX);
     let kept: String = text.chars().take(columns.saturating_sub(3)).collect();
-    format!("{}...", kept.trim_end())
+    Cow::Owned(format!("{}...", kept.trim_end()))
 }
 
 /// `value / divisor`, or 0 when `divisor` is 0.

@@ -1,11 +1,22 @@
 {
   "db_name": "SQLite",
-  "query": "\n            SELECT\n                m.sender_id,\n                m.sender_name,\n                m.created_at,\n                m.kind,\n                m.text,\n                m.reply_to_sender_id,\n                m.duration_secs,\n                m.file_unique_id,\n                m.file_id,\n                m.file_hash,\n                m.sticker_emoji,\n                m.sticker_set_name\n            FROM\n                chat_messages AS m\n            WHERE\n                m.chat_id = ?1\n                AND m.created_at >= ?2\n                AND m.created_at < ?3\n                AND m.sender_is_bot = 0\n                AND m.sender_id > 0\n                AND NOT EXISTS (\n                    SELECT\n                        1\n                    FROM\n                        chat_message_optouts AS o\n                    WHERE\n                        o.chat_id = m.chat_id\n                        AND o.user_id = m.sender_id\n                        AND (\n                            o.recorded_since IS NULL\n                            OR m.created_at < o.recorded_since\n                            OR (\n                                m.created_at = o.recorded_since\n                                AND m.message_id < o.recorded_from_message_id\n                            )\n                        )\n                )\n            ",
+  "query": "\n            SELECT\n                m.message_id,\n                m.sender_id,\n                m.sender_name,\n                m.created_at,\n                m.kind,\n                m.text,\n                m.reply_to_sender_id,\n                m.duration_secs,\n                m.file_unique_id,\n                m.file_id,\n                m.file_hash,\n                m.sticker_emoji,\n                m.sticker_set_name\n            FROM\n                chat_messages AS m\n            WHERE\n                m.chat_id = ?1\n                AND m.created_at >= ?2\n                AND m.created_at < ?3\n                AND m.sender_is_bot = 0\n                AND m.sender_id > 0\n                AND NOT EXISTS (\n                    SELECT\n                        1\n                    FROM\n                        chat_message_optouts AS o\n                    WHERE\n                        o.chat_id = m.chat_id\n                        AND o.user_id = m.sender_id\n                        AND (\n                            o.recorded_since IS NULL\n                            OR m.created_at < o.recorded_since\n                            OR (\n                                m.created_at = o.recorded_since\n                                AND m.message_id < o.recorded_from_message_id\n                            )\n                        )\n                )\n            ",
   "describe": {
     "columns": [
       {
-        "name": "sender_id",
+        "name": "message_id",
         "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "message_id"
+          }
+        }
+      },
+      {
+        "name": "sender_id",
+        "ordinal": 1,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -16,7 +27,7 @@
       },
       {
         "name": "sender_name",
-        "ordinal": 1,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +38,7 @@
       },
       {
         "name": "created_at",
-        "ordinal": 2,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +49,7 @@
       },
       {
         "name": "kind",
-        "ordinal": 3,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +60,7 @@
       },
       {
         "name": "text",
-        "ordinal": 4,
+        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +71,7 @@
       },
       {
         "name": "reply_to_sender_id",
-        "ordinal": 5,
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -71,7 +82,7 @@
       },
       {
         "name": "duration_secs",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -82,7 +93,7 @@
       },
       {
         "name": "file_unique_id",
-        "ordinal": 7,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +104,7 @@
       },
       {
         "name": "file_id",
-        "ordinal": 8,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -104,7 +115,7 @@
       },
       {
         "name": "file_hash",
-        "ordinal": 9,
+        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -115,7 +126,7 @@
       },
       {
         "name": "sticker_emoji",
-        "ordinal": 10,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +137,7 @@
       },
       {
         "name": "sticker_set_name",
-        "ordinal": 11,
+        "ordinal": 12,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -144,6 +155,7 @@
       false,
       false,
       false,
+      false,
       true,
       true,
       true,
@@ -154,5 +166,5 @@
       true
     ]
   },
-  "hash": "b6ec3cb02784bf229c4f7e2d4a8c783e7a6b98c7ee83ba6d63a33312f5cccaea"
+  "hash": "4956df2876d805c96738108660f52d3fb04c37c7ecb97f9460c6d4f67908300c"
 }

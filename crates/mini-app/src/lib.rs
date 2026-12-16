@@ -16,17 +16,31 @@ pub use crate::verdict::Verdicts;
 use crate::{init_data::InitDataVerifier, music::MusicPreviews, share::CoverSigner};
 use axum::{
     Router,
-    http::header::{CACHE_CONTROL, CONTENT_TYPE},
-    response::IntoResponse,
+    http::{
+        HeaderMap, HeaderValue, StatusCode,
+        header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH},
+    },
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use guenther_chat_messages::StoredMedia;
 use guenther_core::{ffmpeg::Ffmpeg, telegram_file::TelegramFiles};
 use guenther_f1::F1;
-use guenther_wrapped::Wrapped;
-use std::{future, io, sync::Arc};
+use guenther_wrapped::{Wrapped, WrappedReport};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    future, io,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use teloxide::Bot;
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::Mutex};
+
+/// How long a computed Wrapped report is reused across `/api/wrapped`,
+/// `/api/wrapped/media`, `/api/wrapped/share`, and `/api/wrapped/cover`
+/// requests for the same season
+const REPORT_CACHE_TTL: Duration = Duration::from_secs(30);
 
 const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
@@ -60,6 +74,12 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ),
 ];
 
+#[derive(Debug)]
+struct CachedReport {
+    report: Arc<WrappedReport>,
+    built_at: Instant,
+}
+
 /// Shared state of the Mini App server.
 #[derive(Debug, Clone)]
 pub struct MiniApp {
@@ -73,6 +93,7 @@ pub struct MiniApp {
     verdicts: Option<Verdicts>,
     media: MediaFiles,
     music: MusicPreviews,
+    reports: Arc<Mutex<HashMap<u32, CachedReport>>>,
 }
 
 impl MiniApp {
@@ -100,6 +121,7 @@ impl MiniApp {
             covers: Arc::new(CoverSigner::new(bot.token())),
             media: MediaFiles::new(bot.clone(), files, stored, ffmpeg),
             music: MusicPreviews::deezer()?,
+            reports: Arc::default(),
             bot,
             #[cfg(feature = "verdicts")]
             verdicts: None,
@@ -124,16 +146,16 @@ impl MiniApp {
         ASSETS
             .iter()
             .fold(Router::new(), |router, &(path, content_type, body)| {
+                let etag = asset_etag(body);
                 router.route(
                     path,
-                    get(move || {
-                        future::ready(
-                            (
-                                [(CONTENT_TYPE, content_type), (CACHE_CONTROL, "no-cache")],
-                                body,
-                            )
-                                .into_response(),
-                        )
+                    get(move |headers: HeaderMap| {
+                        future::ready(static_asset_response(
+                            &headers,
+                            content_type,
+                            body,
+                            etag.as_ref(),
+                        ))
                     }),
                 )
             })
@@ -149,6 +171,47 @@ impl MiniApp {
     }
 }
 
+fn asset_etag(body: &[u8]) -> Option<HeaderValue> {
+    HeaderValue::from_str(&format!("\"{}\"", hex::encode(Sha256::digest(body)))).ok()
+}
+
+fn static_asset_response(
+    headers: &HeaderMap,
+    content_type: &'static str,
+    body: &'static [u8],
+    etag: Option<&HeaderValue>,
+) -> Response {
+    let matches_etag = etag
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|tag| {
+            headers
+                .get(IF_NONE_MATCH)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|header| {
+                    header
+                        .split(',')
+                        .any(|candidate| candidate.trim().trim_start_matches("W/") == tag)
+                })
+        });
+    if matches_etag {
+        let mut response =
+            (StatusCode::NOT_MODIFIED, [(CACHE_CONTROL, "no-cache")]).into_response();
+        if let Some(etag) = etag {
+            response.headers_mut().insert(ETAG, etag.clone());
+        }
+        return response;
+    }
+    let mut response = (
+        [(CONTENT_TYPE, content_type), (CACHE_CONTROL, "no-cache")],
+        body,
+    )
+        .into_response();
+    if let Some(etag) = etag {
+        response.headers_mut().insert(ETAG, etag.clone());
+    }
+    response
+}
+
 /// Serve `app` on `listener` until the server fails.
 ///
 /// # Errors
@@ -162,7 +225,7 @@ pub async fn serve(listener: TcpListener, app: MiniApp) -> io::Result<()> {
 mod tests {
     use super::*;
     use axum::http::{Method, StatusCode};
-    use claims::assert_ok;
+    use claims::{assert_ok, assert_some};
     use guenther_core::{
         config::{DEFAULT_STORED_MEDIA_DIR, F1Config, FfmpegConfig},
         db,
@@ -212,6 +275,37 @@ mod tests {
         };
         assert_eq!(header(CONTENT_TYPE), content_type);
         assert_eq!(header(CACHE_CONTROL), content_type.map(|_| "no-cache"));
+        assert_eq!(header(ETAG).is_some(), content_type.is_some());
+    }
+
+    #[tokio::test]
+    async fn static_assets_return_not_modified_for_matching_etag() {
+        let addr = serve_app().await;
+        let url = format!("http://{addr}/wrapped/wrapped.js");
+        let first = assert_ok!(reqwest::get(&url).await);
+        assert_eq!(first.status(), StatusCode::OK);
+        let etag = first
+            .headers()
+            .get(ETAG)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let etag = assert_some!(etag);
+
+        let second = assert_ok!(
+            reqwest::Client::new()
+                .get(&url)
+                .header(IF_NONE_MATCH, &etag)
+                .send()
+                .await
+        );
+        assert_eq!(second.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(
+            second
+                .headers()
+                .get(ETAG)
+                .and_then(|value| value.to_str().ok()),
+            Some(etag.as_str())
+        );
     }
 
     #[rstest]

@@ -1,4 +1,4 @@
-use std::{ffi::OsStr, path::Path};
+use std::{ffi::OsStr, mem, path::Path};
 use strum::{Display, EnumString, IntoStaticStr};
 use teloxide::types::{Chat, LinkPreviewOptions, Message, UserId};
 use thiserror::Error;
@@ -160,20 +160,46 @@ pub fn split_first_word(input: &str) -> (&str, &str) {
         .map_or((input, ""), |(word, rest)| (word, rest.trim()))
 }
 
+/// Collapse runs of whitespace into single spaces so chat text stays on one line
+pub fn one_line(text: &str) -> String {
+    join_words(text.split_whitespace())
+}
+
+/// Collapse whitespace and drop tokens containing `://`
+pub fn strip_urls(text: &str) -> String {
+    join_words(text.split_whitespace().filter(|word| !word.contains("://")))
+}
+
+fn join_words<'a>(words: impl Iterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for word in words {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
 /// Truncate text by Unicode scalar values and append `...` when needed.
 pub fn truncate_with_ellipsis(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
+    let mut indices = text.char_indices();
+    if indices.nth(max_chars).is_none() {
         return text.to_owned();
     }
     if max_chars <= 3 {
         return ".".repeat(max_chars);
     }
 
-    let truncated = text
-        .chars()
-        .take(max_chars.saturating_sub(3))
-        .collect::<String>();
-    format!("{truncated}...")
+    let cutoff = text
+        .char_indices()
+        .nth(max_chars.saturating_sub(3))
+        .map_or(text.len(), |(index, _)| index);
+    let prefix = text.get(..cutoff).unwrap_or(text);
+    let mut out = String::with_capacity(prefix.len().saturating_add(3));
+    out.push_str(prefix);
+    out.push_str("...");
+    out
 }
 
 /// `emoji` without surrounding whitespace and the emoji variation selector,
@@ -207,11 +233,11 @@ fn split_message_with_budget(text: &str, max_units: usize) -> Vec<String> {
         };
 
         if !current.is_empty() && current_units.saturating_add(added_units) > max_units {
-            let trimmed = current.trim_end_matches('\n').to_owned();
-            if !trimmed.is_empty() {
-                chunks.push(trimmed);
+            let trimmed_len = current.trim_end_matches('\n').len();
+            current.truncate(trimmed_len);
+            if !current.is_empty() {
+                chunks.push(mem::take(&mut current));
             }
-            current.clear();
             current_units = 0;
             if line.is_empty() {
                 continue;
@@ -226,9 +252,10 @@ fn split_message_with_budget(text: &str, max_units: usize) -> Vec<String> {
         current_units = current_units.saturating_add(line_units);
     }
 
-    let trimmed = current.trim_end_matches('\n').to_owned();
-    if !trimmed.is_empty() || chunks.is_empty() {
-        chunks.push(trimmed);
+    let trimmed_len = current.trim_end_matches('\n').len();
+    current.truncate(trimmed_len);
+    if !current.is_empty() || chunks.is_empty() {
+        chunks.push(current);
     }
 
     chunks

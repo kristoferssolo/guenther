@@ -11,9 +11,9 @@ use reqwest::{RequestBuilder, Response};
 
 pub use crate::download::platform::twitter::status_id as twitter_status_id;
 
-pub(super) const USER_AGENT: &str = concat!("guenther/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("guenther/", env!("CARGO_PKG_VERSION"));
 
-pub(super) async fn send_ok(request: RequestBuilder, context: &'static str) -> Result<Response> {
+async fn send_ok(request: RequestBuilder, context: &'static str) -> Result<Response> {
     request
         .send()
         .await

@@ -2,10 +2,10 @@
 //! from that member's own stats.
 
 use crate::{
-    prompt::{one_line, push_style_examples, system_prompt},
+    prompt::{push_style_examples, system_prompt},
     prompt_store::PromptSet,
 };
-use guenther_core::utils::truncate_with_ellipsis;
+use guenther_core::utils::{one_line, truncate_with_ellipsis};
 use guenther_wrapped::{DriverStats, PersonReport, Seat};
 use std::fmt::Write;
 

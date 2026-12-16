@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            cells.card_id,\n            cells.position,\n            cells.text,\n            cells.marked AS `marked: bool`,\n            cells.is_free AS `is_free: bool`\n        FROM\n            bingo_card_cells AS cells\n            JOIN bingo_cards AS c ON c.id = cells.card_id\n        WHERE\n            c.game_id = ?\n        ORDER BY\n            cells.card_id,\n            cells.position\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "card_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "bingo_card_cells",
+            "name": "card_id"
+          }
+        }
+      },
+      {
+        "name": "position",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "bingo_card_cells",
+            "name": "position"
+          }
+        }
+      },
+      {
+        "name": "text",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bingo_card_cells",
+            "name": "text"
+          }
+        }
+      },
+      {
+        "name": "marked: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "bingo_card_cells",
+            "name": "marked"
+          }
+        }
+      },
+      {
+        "name": "is_free: bool",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "bingo_card_cells",
+            "name": "is_free"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ac86c8cf22453bfae09d166e3106327b5c83be04ebe83a739e6b0acd7e3a9cae"
+}

@@ -80,7 +80,7 @@ impl MediaPosts {
     pub async fn record(&self, post: &MediaPost) -> Result<()> {
         let chat_id = post.chat_id.0;
         let message_id = i64::from(post.message_id.0);
-        let platform = post.link.platform.to_string();
+        let platform: &'static str = post.link.platform.into();
         let created_at = db::timestamp(post.shared_at);
         sqlx::query!(
             r#"

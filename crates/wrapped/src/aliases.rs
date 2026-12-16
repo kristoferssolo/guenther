@@ -1,8 +1,5 @@
 use serde::Deserialize;
-use std::{
-    borrow::Cow,
-    collections::{BTreeSet, HashMap},
-};
+use std::collections::{BTreeSet, HashMap};
 use thiserror::Error;
 
 /// The editable alias list for the current grid.
@@ -93,6 +90,10 @@ pub struct Aliases {
     phrases: HashMap<String, Vec<Phrase>>,
     /// Driver codes, which match only in capitals.
     codes: HashMap<String, usize>,
+    code_min_len: usize,
+    code_max_len: usize,
+    phrase_min_len: usize,
+    phrase_max_len: usize,
 }
 
 impl Aliases {
@@ -138,6 +139,10 @@ impl Aliases {
                 team,
             });
         }
+        aliases.code_min_len = aliases.codes.keys().map(String::len).min().unwrap_or(0);
+        aliases.code_max_len = aliases.codes.keys().map(String::len).max().unwrap_or(0);
+        aliases.phrase_min_len = aliases.phrases.keys().map(String::len).min().unwrap_or(0);
+        aliases.phrase_max_len = aliases.phrases.keys().map(String::len).max().unwrap_or(0);
         Ok(aliases)
     }
 
@@ -174,39 +179,109 @@ impl Aliases {
     /// mentions their team.
     pub fn mentions(&self, text: &str) -> Mentions {
         let mut mentions = Mentions::default();
-        let mut remaining = words(text);
-        while let Some(word) = remaining.next() {
-            let code_target = self.codes.get(word).copied().map(Target::Driver);
-            let lowercase = lowercase_word(word);
-            let phrase_targets = self
-                .phrases
-                .get(lowercase.as_ref())
-                .into_iter()
-                .flatten()
-                .filter(|phrase| {
-                    let mut following = remaining.clone();
-                    phrase.rest.iter().all(|expected| {
-                        following
-                            .next()
-                            .is_some_and(|next| lowercase_word(next) == *expected)
-                    })
-                })
-                .map(|phrase| phrase.target);
-            for target in phrase_targets.chain(code_target) {
-                match target {
-                    Target::Driver(driver) => {
-                        mentions.drivers.insert(driver);
-                        if let Some(driver) = self.drivers.get(driver) {
-                            mentions.teams.insert(driver.team);
-                        }
-                    }
-                    Target::Team(team) => {
-                        mentions.teams.insert(team);
-                    }
+        self.visit_targets(text, |target| match target {
+            Target::Driver(driver) => {
+                mentions.drivers.insert(driver);
+                if let Some(driver) = self.drivers.get(driver) {
+                    mentions.teams.insert(driver.team);
                 }
             }
-        }
+            Target::Team(team) => {
+                mentions.teams.insert(team);
+            }
+        });
         mentions
+    }
+
+    /// Increment `driver_counts` and `team_counts` once for each distinct
+    /// driver and team mentioned in `text`. A driver mention also counts their
+    /// team.
+    pub fn count_mentions(&self, text: &str, driver_counts: &mut [u32], team_counts: &mut [u32]) {
+        if self.drivers.len() <= 64 && self.teams.len() <= 64 {
+            let mut driver_bits = 0_u64;
+            let mut team_bits = 0_u64;
+            self.visit_targets(text, |target| match target {
+                Target::Driver(driver) => {
+                    if let Ok(shift) = u32::try_from(driver)
+                        && let Some(bit) = 1_u64.checked_shl(shift)
+                    {
+                        driver_bits |= bit;
+                    }
+                    if let Some(driver) = self.drivers.get(driver)
+                        && let Ok(shift) = u32::try_from(driver.team)
+                        && let Some(bit) = 1_u64.checked_shl(shift)
+                    {
+                        team_bits |= bit;
+                    }
+                }
+                Target::Team(team) => {
+                    if let Ok(shift) = u32::try_from(team)
+                        && let Some(bit) = 1_u64.checked_shl(shift)
+                    {
+                        team_bits |= bit;
+                    }
+                }
+            });
+            increment_bits(driver_bits, driver_counts);
+            increment_bits(team_bits, team_counts);
+            return;
+        }
+
+        let mentions = self.mentions(text);
+        for driver in mentions.drivers {
+            if let Some(count) = driver_counts.get_mut(driver) {
+                *count = count.saturating_add(1);
+            }
+        }
+        for team in mentions.teams {
+            if let Some(count) = team_counts.get_mut(team) {
+                *count = count.saturating_add(1);
+            }
+        }
+    }
+
+    fn visit_targets(&self, text: &str, mut record: impl FnMut(Target)) {
+        let mut remaining = words(text);
+        while let Some(word) = remaining.next() {
+            if word.len() >= self.code_min_len
+                && word.len() <= self.code_max_len
+                && word.bytes().all(|byte| byte.is_ascii_uppercase())
+                && let Some(&driver) = self.codes.get(word)
+            {
+                record(Target::Driver(driver));
+            }
+            if word.is_ascii()
+                && (word.len() < self.phrase_min_len || word.len() > self.phrase_max_len)
+            {
+                continue;
+            }
+            with_lowercase(word, |lower| {
+                let Some(phrases) = self.phrases.get(lower) else {
+                    return;
+                };
+                for phrase in phrases {
+                    let mut following = remaining.clone();
+                    let matches = phrase.rest.iter().all(|expected| {
+                        following
+                            .next()
+                            .is_some_and(|next| with_lowercase(next, |lower| lower == expected))
+                    });
+                    if matches {
+                        record(phrase.target);
+                    }
+                }
+            });
+        }
+    }
+}
+
+fn increment_bits(mut bits: u64, counts: &mut [u32]) {
+    while bits != 0 {
+        let index = usize::try_from(bits.trailing_zeros()).unwrap_or(usize::MAX);
+        if let Some(count) = counts.get_mut(index) {
+            *count = count.saturating_add(1);
+        }
+        bits &= bits.saturating_sub(1);
     }
 }
 
@@ -216,12 +291,21 @@ fn words(text: &str) -> impl Iterator<Item = &str> + Clone {
         .filter(|word| !word.is_empty())
 }
 
-fn lowercase_word(word: &str) -> Cow<'_, str> {
-    if word.is_ascii() && !word.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        Cow::Borrowed(word)
-    } else {
-        Cow::Owned(word.to_lowercase())
+fn with_lowercase<R>(word: &str, f: impl FnOnce(&str) -> R) -> R {
+    if word.is_ascii() {
+        if !word.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            return f(word);
+        }
+        let mut buf = [0_u8; 64];
+        if let Some(slot) = buf.get_mut(..word.len()) {
+            slot.copy_from_slice(word.as_bytes());
+            slot.make_ascii_lowercase();
+            if let Ok(lower) = std::str::from_utf8(slot) {
+                return f(lower);
+            }
+        }
     }
+    f(&word.to_lowercase())
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 use crate::font::Font;
-use image::{Rgba, RgbaImage};
+use image::RgbaImage;
 use noto_sans_mono_bitmap::get_raster;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,24 +119,89 @@ fn draw_character(
     else {
         return;
     };
+    let Ok(image_width) = usize::try_from(image.width()) else {
+        return;
+    };
+    let (pixels, _) = image.as_chunks_mut::<4>();
     let scale = font.scale;
+    let [fr, fg, fb, fg_alpha] = color;
     for (row_index, row) in (0_u32..).zip(raster.rows()) {
         let y = origin_y.saturating_add(row_index.saturating_mul(scale));
+        if y >= clip.y1 {
+            break;
+        }
         let y0 = y.max(clip.y0);
         let y1 = y.saturating_add(scale).min(clip.y1);
         if y0 >= y1 {
             continue;
         }
+        let (Ok(y0), Ok(y1)) = (usize::try_from(y0), usize::try_from(y1)) else {
+            continue;
+        };
         for (column, &coverage) in (0_u32..).zip(row) {
             if coverage == 0 {
                 continue;
             }
             let x = origin_x.saturating_add(column.saturating_mul(scale));
+            if x >= clip.x1 {
+                break;
+            }
             let x0 = x.max(clip.x0);
             let x1 = x.saturating_add(scale).min(clip.x1);
-            for target_y in y0..y1 {
-                for target_x in x0..x1 {
-                    blend_pixel(image.get_pixel_mut(target_x, target_y), color, coverage);
+            if x0 >= x1 {
+                continue;
+            }
+            let (Ok(x0), Ok(x1)) = (usize::try_from(x0), usize::try_from(x1)) else {
+                continue;
+            };
+            let alpha = if fg_alpha == 255 {
+                coverage
+            } else {
+                u8::try_from(u16::from(coverage).saturating_mul(u16::from(fg_alpha)) / 255)
+                    .unwrap_or(u8::MAX)
+            };
+            if alpha == 0 {
+                continue;
+            }
+            let alpha_u16 = u16::from(alpha);
+            let inverse = 255_u16.saturating_sub(alpha_u16);
+            let wr = u16::from(fr).saturating_mul(alpha_u16);
+            let wg = u16::from(fg).saturating_mul(alpha_u16);
+            let wb = u16::from(fb).saturating_mul(alpha_u16);
+            for target_row in pixels.chunks_exact_mut(image_width).take(y1).skip(y0) {
+                let Some(span) = target_row.get_mut(x0..x1) else {
+                    continue;
+                };
+                if alpha == 255 {
+                    for pixel in span {
+                        pixel[0] = fr;
+                        pixel[1] = fg;
+                        pixel[2] = fb;
+                    }
+                } else {
+                    for pixel in span {
+                        pixel[0] = u8::try_from(
+                            u16::from(pixel[0])
+                                .saturating_mul(inverse)
+                                .saturating_add(wr)
+                                / 255,
+                        )
+                        .unwrap_or(u8::MAX);
+                        pixel[1] = u8::try_from(
+                            u16::from(pixel[1])
+                                .saturating_mul(inverse)
+                                .saturating_add(wg)
+                                / 255,
+                        )
+                        .unwrap_or(u8::MAX);
+                        pixel[2] = u8::try_from(
+                            u16::from(pixel[2])
+                                .saturating_mul(inverse)
+                                .saturating_add(wb)
+                                / 255,
+                        )
+                        .unwrap_or(u8::MAX);
+                    }
                 }
             }
         }
@@ -160,28 +225,31 @@ pub fn blend_rgb([br, bg, bb]: [u8; 3], [fr, fg, fb]: [u8; 3], alpha: u8) -> [u8
     [channel(br, fr), channel(bg, fg), channel(bb, fb)]
 }
 
-fn blend_pixel(background: &mut Rgba<u8>, [fr, fg, fb, alpha]: [u8; 4], coverage: u8) {
-    let alpha =
-        u8::try_from(u16::from(coverage).saturating_mul(u16::from(alpha)) / 255).unwrap_or(u8::MAX);
-    let [br, bg, bb, ba] = background.0;
-    let [r, g, b] = blend_rgb([br, bg, bb], [fr, fg, fb], alpha);
-    background.0 = [r, g, b, ba];
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::font::{Size, Weight};
+    use image::Rgba;
 
     #[test]
     fn blending_respects_foreground_alpha() {
-        let mut transparent = Rgba([255, 255, 255, 255]);
-        blend_pixel(&mut transparent, [0, 0, 0, 0], 255);
-        assert_eq!(transparent, Rgba([255, 255, 255, 255]));
+        let mut transparent = RgbaImage::from_pixel(16, 16, Rgba([255, 255, 255, 255]));
+        draw_line(
+            &mut transparent,
+            Rect::new(0, 0, 16, 16),
+            (0, 0),
+            "A",
+            Font::new(Size::Small, Weight::Regular),
+            [0, 0, 0, 0],
+        );
+        assert!(
+            transparent
+                .pixels()
+                .all(|pixel| *pixel == Rgba([255, 255, 255, 255]))
+        );
 
-        let mut opaque = Rgba([255, 255, 255, 255]);
-        blend_pixel(&mut opaque, [0, 0, 0, 255], 255);
-        assert_eq!(opaque, Rgba([0, 0, 0, 255]));
+        assert_eq!(blend_rgb([255, 255, 255], [0, 0, 0], 255), [0, 0, 0]);
+        assert_eq!(blend_rgb([255, 255, 255], [0, 0, 0], 0), [255, 255, 255]);
     }
 
     #[test]

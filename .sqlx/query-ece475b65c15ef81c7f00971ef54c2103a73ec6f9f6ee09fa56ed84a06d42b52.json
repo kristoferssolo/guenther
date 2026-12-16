@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                sender_id AS \"sender_id!: i64\",\n                sender_name AS \"sender_name!: String\"\n            FROM\n                (\n                    SELECT\n                        m.sender_id,\n                        m.sender_name,\n                        ROW_NUMBER() OVER (\n                            PARTITION BY m.sender_id\n                            ORDER BY\n                                m.created_at DESC,\n                                m.message_id DESC\n                        ) AS rn\n                    FROM\n                        chat_messages AS m\n                    WHERE\n                        m.chat_id = ?1\n                        AND m.sender_id IN (\n                            SELECT\n                                DISTINCT user_id\n                            FROM\n                                memory_notes\n                            WHERE\n                                chat_id = ?1\n                                AND user_id IS NOT NULL\n                        )\n                )\n            WHERE\n                rn = 1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "sender_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "sender_id"
+          }
+        }
+      },
+      {
+        "name": "sender_name!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "sender_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "ece475b65c15ef81c7f00971ef54c2103a73ec6f9f6ee09fa56ed84a06d42b52"
+}

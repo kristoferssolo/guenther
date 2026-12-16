@@ -1,6 +1,9 @@
 //! `/wrapped`: Wrapped albums, recording opt-outs, and the admin commands.
 
-use crate::commands::{CommandContext, is_admin_chat, wrapped::admin::WrappedAdminCommand};
+use crate::commands::{
+    CommandContext, is_admin_chat, sender,
+    wrapped::admin::{WrappedAdminCommand, answer as answer_admin},
+};
 use axum::body::Bytes;
 use chrono::{DateTime, Utc};
 use guenther_chat_messages::{ChatMessages, is_recorded_chat};
@@ -19,7 +22,7 @@ mod admin;
 
 /// Answer `/wrapped optout|optin` and `/wrapped album [season]`, or one of
 /// the [`WrappedAdminCommand`]s, which only work in the admin chat.
-pub(super) async fn answer_wrapped(
+pub async fn answer_wrapped(
     bot: &Bot,
     message: &Message,
     context: CommandContext<'_>,
@@ -41,7 +44,7 @@ pub(super) async fn answer_wrapped(
             .await?;
         return Ok(());
     };
-    admin::answer(bot, message.chat.id, command, rest, context).await
+    answer_admin(bot, message.chat.id, command, rest, context).await
 }
 
 const USAGE: &str = "Usage: /wrapped album|optout|optin";
@@ -136,15 +139,6 @@ async fn send_wrapped_album(
         .reply_parameters(reply_to)
         .await?;
     Ok(())
-}
-
-/// The personal sender of `message`, excluding anonymous admins and channels
-/// whose placeholder `from` user is accompanied by `sender_chat`.
-pub(super) fn sender(message: &Message) -> Option<&teloxide::types::User> {
-    message
-        .from
-        .as_ref()
-        .filter(|_| message.sender_chat.is_none())
 }
 
 /// The album of the sender of `message` for the `[season]` in `input`, or a

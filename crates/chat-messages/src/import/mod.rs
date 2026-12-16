@@ -12,6 +12,7 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use guenther_core::utils::MessageSender;
+use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     fmt::{self, Display, Formatter},
@@ -25,7 +26,7 @@ use tracing::warn;
 #[derive(Debug, Error)]
 pub enum ImportError {
     #[error("Failed to read export file: {0}")]
-    Io(#[from] std::io::Error),
+    Io(#[from] io::Error),
 
     #[error("Failed to parse Telegram export JSON: {0}")]
     Json(#[from] serde_json::Error),
@@ -183,15 +184,27 @@ async fn import(
         None => (MediaCounts::all_missing(&parsed.messages), None),
     };
     let batch = store.record_batch(&parsed.messages).await?;
-    let marked_bots = store
-        .mark_imported_bots(parsed.chat_id, bot_user_ids)
-        .await?;
-    let hashes: Vec<(MessageId, &str)> = parsed
-        .messages
-        .iter()
-        .filter_map(|message| Some((message.message_id, message.file_hash.as_deref()?)))
-        .collect();
-    let file_hashes_added = store.set_file_hashes(parsed.chat_id, &hashes).await?;
+    let marked_bots = if bot_user_ids.is_empty() {
+        0
+    } else {
+        store
+            .mark_imported_bots(parsed.chat_id, bot_user_ids)
+            .await?
+    };
+    let file_hashes_added = if batch.duplicates > 0 {
+        let hashes: Vec<(MessageId, &str)> = parsed
+            .messages
+            .iter()
+            .filter_map(|message| Some((message.message_id, message.file_hash.as_deref()?)))
+            .collect();
+        if hashes.is_empty() {
+            0
+        } else {
+            store.set_file_hashes(parsed.chat_id, &hashes).await?
+        }
+    } else {
+        0
+    };
     if let (Some(media), Some(files)) = (&media, &read_files) {
         let kept = store.file_hashes(parsed.chat_id).await?;
         media.store(files, &kept).await?;
@@ -338,7 +351,7 @@ fn convert_message(
         .filter(|emoji| !emoji.is_empty());
 
     let file = match msg.file {
-        Some(serde_json::Value::String(file)) => Some(file),
+        Some(Value::String(file)) => Some(file),
         _ => None,
     };
 

@@ -103,7 +103,7 @@ pub async fn countdown_message(client: &Client, offset: FixedOffset) -> Result<S
 /// Returns an error if the API request fails, no race is available, or the race
 /// metadata cannot be parsed.
 pub async fn upcoming_race(client: &Client) -> Result<ScheduledRace> {
-    next_race(client).await?.scheduled()
+    next_race(client).await?.into_scheduled()
 }
 
 /// Fetch every race of `season` with its scheduled start time, in round order
@@ -116,8 +116,8 @@ pub async fn season_races(client: &Client, season: u32) -> Result<Vec<ScheduledR
     let url = format!("{API_BASE_URL}/{season}.json?limit=100");
     fetch_races::<Race>(client, &url, "the F1 schedule")
         .await?
-        .iter()
-        .map(Race::scheduled)
+        .into_iter()
+        .map(Race::into_scheduled)
         .collect()
 }
 

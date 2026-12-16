@@ -4,7 +4,7 @@
 //! reactions on every read, so late, changed, and removed reactions count
 //! without any bookkeeping.
 
-use crate::prompt::one_line;
+use guenther_core::utils::one_line;
 use sqlx::SqlitePool;
 use std::fmt::Write;
 use teloxide::types::{ChatId, MessageId};
