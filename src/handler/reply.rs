@@ -60,6 +60,8 @@ pub struct BotReply {
     replier_id: UserId,
     replier_name: String,
     reply_text: String,
+    /// The GIF the person replied with
+    reply_media: Option<CachedMedia>,
     target: ReplyTarget,
     /// Web page to read before answering.
     link: Option<Url>,
@@ -90,10 +92,10 @@ struct AnalysedMessage {
 }
 
 impl BotReply {
-    /// Detect a non-bot user's text or sticker reply to a message sent by
-    /// `bot_id`, or a text message that mentions `@bot_name`. A reply to the
-    /// bot wins over a mention in the same message. A sticker reads as its
-    /// emoji.
+    /// Detect a non-bot user's text, sticker, or GIF reply to a message sent
+    /// by `bot_id`, or a text message that mentions `@bot_name`. A reply to
+    /// the bot wins over a mention in the same message. A sticker reads as
+    /// its emoji, and a GIF as `(GIF)` with its caption.
     ///
     /// Only the immediate parent is available, since Telegram does not nest
     /// `reply_to_message`; [`ReplyThreads`] recovers the rest of the thread.
@@ -113,7 +115,9 @@ impl BotReply {
             text.to_owned()
         } else {
             bot_parent?;
-            sticker_label(msg.sticker()?)
+            msg.sticker()
+                .map(sticker_label)
+                .or_else(|| gif_label(msg))?
         };
         let target = match (bot_parent, replied_to) {
             (Some(parent), _) => ReplyTarget::Thread(BotMessage {
@@ -144,6 +148,7 @@ impl BotReply {
             replier_id: sender.id,
             replier_name: sender.first_name.clone(),
             reply_text,
+            reply_media: gif_media(msg),
             target,
             link,
         })
@@ -163,6 +168,7 @@ impl BotReply {
             replier_id: sender.id,
             replier_name: sender.first_name.clone(),
             reply_text: question.trim().to_owned(),
+            reply_media: None,
             target: ReplyTarget::Analysis {
                 subject: AnalysedMessage::new(subject, bot_id),
                 request_id: msg.id,
@@ -256,16 +262,18 @@ fn human_sender(msg: &Message) -> Option<&User> {
     msg.from.as_ref().filter(|user| !user.is_bot)
 }
 
-/// The photo, video, GIF, or sticker of `msg`. Telegram sends GIFs as silent
-/// MP4s.
+/// The GIF of `msg`, which Telegram sends as a silent MP4
+fn gif_media(msg: &Message) -> Option<CachedMedia> {
+    msg.animation().map(|animation| CachedMedia {
+        kind: MediaKind::Video,
+        file_id: animation.file.id.0.clone(),
+    })
+}
+
+/// The photo, video, GIF, or sticker of `msg`
 fn analysed_media(msg: &Message) -> Option<CachedMedia> {
     extract_cached_media(msg, MediaKind::Video)
-        .or_else(|| {
-            msg.animation().map(|animation| CachedMedia {
-                kind: MediaKind::Video,
-                file_id: animation.file.id.0.clone(),
-            })
-        })
+        .or_else(|| gif_media(msg))
         .or_else(|| extract_cached_media(msg, MediaKind::Image))
         .or_else(|| msg.sticker().and_then(sticker_media))
 }
@@ -404,10 +412,21 @@ impl ReplyResponder {
     async fn send_answer(&self, bot: &Bot, reply: BotReply) -> Result<(), ReplyError> {
         let ((conversation, media), linked_page) =
             tokio::join!(self.conversation(&reply), self.linked_page(&reply));
-        let fetch_dir = tempdir()?;
+        // Separate directories, since each fetch names its files from 1.
+        let (reply_dir, thread_dir) = (tempdir()?, tempdir()?);
+        let (reply_media, thread_media) = tokio::join!(
+            fetch_cached(
+                bot,
+                &self.files,
+                reply.reply_media.clone(),
+                reply_dir.path()
+            ),
+            fetch_cached(bot, &self.files, media.clone(), thread_dir.path()),
+        );
         let request = ReplyRequest {
             conversation,
-            media: fetch_cached(bot, &self.files, media.clone(), fetch_dir.path()).await,
+            reply_media,
+            media: thread_media,
             replier_id: Some(reply.replier_id),
             replier_name: Some(reply.replier_name.clone()),
             reply_text: reply.reply_text.clone(),
@@ -490,6 +509,16 @@ fn sticker_label(sticker: &Sticker) -> String {
         .emoji
         .as_deref()
         .map_or_else(|| "(sticker)".to_owned(), sticker_text)
+}
+
+/// How a member's GIF in `msg` reads, with its caption when it has one
+fn gif_label(msg: &Message) -> Option<String> {
+    msg.animation()?;
+    Some(
+        format!("(GIF) {}", msg.caption().unwrap_or_default())
+            .trim_end()
+            .to_owned(),
+    )
 }
 
 /// Send `answer` as a reply to `reply`, with its sticker from `stickers`. A
@@ -648,6 +677,7 @@ mod tests {
             replier_id: UserId(7),
             replier_name: "Kristofers".to_owned(),
             reply_text: "why box now?".to_owned(),
+            reply_media: None,
             target: ReplyTarget::Thread(BotMessage {
                 message_id: MessageId(1),
                 text: bot_message.map(str::to_owned),
@@ -666,6 +696,17 @@ mod tests {
             "file_id": file_id, "file_unique_id": file_id, "type": "regular",
             "width": 512, "height": 512, "is_animated": false, "is_video": false,
             "emoji": emoji,
+        })
+    }
+
+    /// The fields of a GIF message; Telegram also sets `document` on them
+    fn gif_json() -> Value {
+        json!({
+            "animation": {
+                "file_id": "gif", "file_unique_id": "g", "file_size": 4,
+                "width": 480, "height": 270, "duration": 2, "mime_type": "video/mp4",
+            },
+            "document": { "file_id": "gif", "file_unique_id": "g", "file_size": 4 },
         })
     }
 
@@ -708,6 +749,18 @@ mod tests {
         Some("Box. Now."),
         None,
     )]
+    #[case::member_gif(gif_json(), json!({ "text": "Box. Now." }), "(GIF)", Some("Box. Now."), None)]
+    #[case::member_gif_with_caption(
+        {
+            let mut content = gif_json();
+            extend(&mut content, &json!({ "caption": "why box now?" }));
+            content
+        },
+        json!({ "text": "Box. Now." }),
+        "(GIF) why box now?",
+        Some("Box. Now."),
+        None,
+    )]
     #[case::photo_largest_size(
         json!({ "text": "why box now?" }),
         json!({
@@ -741,10 +794,15 @@ mod tests {
             &mut content,
             &json!({ "reply_to_message": bot_message(&bot_content) }),
         );
+        let reply_media = content.get("animation").map(|_| CachedMedia {
+            kind: MediaKind::Video,
+            file_id: "gif".to_owned(),
+        });
         assert_some_eq!(
             detect(&content),
             BotReply {
                 reply_text: reply_text.to_owned(),
+                reply_media,
                 ..expected_reply(bot_text, bot_media)
             }
         );
@@ -894,6 +952,14 @@ mod tests {
         "reply_to_message": bot_message(&json!({ "text": "Box. Now." })),
     }))]
     #[case::sticker_not_a_reply(person(), json!({ "sticker": sticker_json("scream-sticker", "😱") }))]
+    #[case::gif_not_a_reply(person(), gif_json())]
+    #[case::gif_reply_to_another_user(person(), {
+        let mut content = gif_json();
+        extend(&mut content, &json!({
+            "reply_to_message": bot_message(&json!({ "from": user(8, false), "text": "Box. Now." })),
+        }));
+        content
+    })]
     #[case::sticker_reply_to_another_user(person(), json!({
         "sticker": sticker_json("scream-sticker", "😱"),
         "reply_to_message": bot_message(&json!({ "from": user(8, false), "text": "Box. Now." })),
@@ -917,17 +983,12 @@ mod tests {
 
     #[test]
     fn analysis_reads_another_members_gif() {
-        let msg = analysis_command(&json!({
-            "reply_to_message": bot_message(&json!({
-                "from": user(8, false),
-                "caption": "Kowalski, analysis",
-                "animation": {
-                    "file_id": "gif", "file_unique_id": "g", "file_size": 4,
-                    "width": 480, "height": 270, "duration": 2, "mime_type": "video/mp4",
-                },
-                "document": { "file_id": "gif", "file_unique_id": "g", "file_size": 4 },
-            })),
-        }));
+        let mut gif = gif_json();
+        extend(
+            &mut gif,
+            &json!({ "from": user(8, false), "caption": "Kowalski, analysis" }),
+        );
+        let msg = analysis_command(&json!({ "reply_to_message": bot_message(&gif) }));
 
         let reply = assert_some!(BotReply::analysis(&msg, BOT_ID, "  is he right? "));
 

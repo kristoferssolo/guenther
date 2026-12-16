@@ -117,6 +117,9 @@ pub struct ReplyContext<'a> {
     pub reply_text: &'a str,
     pub linked_page: Option<&'a LinkedPage>,
     pub style_examples: &'a [&'a str],
+    /// Leading media parts that belong to the member's message
+    pub reply_visual_count: usize,
+    /// Media parts of the conversation, after those of the member's message
     pub visual_count: usize,
 }
 
@@ -145,8 +148,24 @@ impl ReplyContext<'_> {
                 ("question", "Media of that message")
             }
         };
+        if self.reply_visual_count > 0 {
+            let _ = writeln!(
+                text,
+                "Media of the chat member's {label}: {} attachment(s) follow.",
+                self.reply_visual_count
+            );
+        }
         if self.visual_count > 0 {
-            let _ = writeln!(text, "{media}: {} attachment(s) follow.", self.visual_count);
+            let order = if self.reply_visual_count > 0 {
+                "after those"
+            } else {
+                "follow"
+            };
+            let _ = writeln!(
+                text,
+                "{media}: {} attachment(s) {order}.",
+                self.visual_count
+            );
         }
         if let Some(linked) = self.linked_page {
             push_linked_page(&mut text, linked);
@@ -376,6 +395,7 @@ mod tests {
             reply_text,
             linked_page: None,
             style_examples: &[],
+            reply_visual_count: 0,
             visual_count: 0,
         }
     }
@@ -480,6 +500,35 @@ Media: not available, react to the context only.
              \n\
              Style examples (do not copy):\n\
              - We look like wankers.\n"
+        );
+    }
+
+    #[test]
+    fn reply_render_tells_the_members_media_from_guenthers() {
+        let conv = Conversation::Thread(vec![guenther(Some("Box. Now."))]);
+        let context = ReplyContext {
+            reply_visual_count: 3,
+            ..reply_ctx(&conv, "(GIF)")
+        };
+        assert_eq!(
+            context.render(),
+            "Conversation so far, oldest first:\n\
+             - Guenther: Box. Now.\n\
+             Media of the chat member's reply: 3 attachment(s) follow.\n\
+             Chat member's reply: (GIF)\n"
+        );
+
+        let context = ReplyContext {
+            visual_count: 1,
+            ..context
+        };
+        assert_eq!(
+            context.render(),
+            "Conversation so far, oldest first:\n\
+             - Guenther: Box. Now.\n\
+             Media of the chat member's reply: 3 attachment(s) follow.\n\
+             Media Guenther posted at the start of the conversation: 1 attachment(s) after those.\n\
+             Chat member's reply: (GIF)\n"
         );
     }
 

@@ -388,7 +388,7 @@ async fn message_handler(
         }
         action @ (RouteAction::HandleMessage | RouteAction::Ignore) => {
             // Supported links take precedence over an in-character reply.
-            // Messages without text can still be sticker replies.
+            // Messages without text can still be sticker or GIF replies.
             #[cfg(feature = "llm-captions")]
             if let Some(replies) = &state.replies
                 && let Some(reply) = replies.detect(&msg)
