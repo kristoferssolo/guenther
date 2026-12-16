@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                UPDATE\n                    memory_notes\n                SET\n                    text = ?,\n                    as_of = ?\n                WHERE\n                    chat_id = ?\n                    AND id = ?\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "37c2631acf98f56f9a5ad43054a1c953bca6891dd77165e2dcb2fb72ec8a4c9d"
+}

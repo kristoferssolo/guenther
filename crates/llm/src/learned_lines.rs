@@ -185,6 +185,7 @@ mod tests {
     use super::*;
     use crate::{Captioner, prompt::STYLE_EXAMPLE_COUNT, prompt_store::PromptStore};
     use claims::{assert_ok, assert_ok_eq};
+    use guenther_chat_messages::MemoryStore;
     use guenther_core::{
         comments::Comments,
         config::{FfmpegConfig, OpenRouterConfig},
@@ -370,6 +371,7 @@ mod tests {
             Arc::new(assert_ok!(Comments::load_from_file(&path).await)),
             PromptStore::new(store.pool.clone()),
             store.clone(),
+            MemoryStore::new(store.pool.clone()),
             None,
         ));
 

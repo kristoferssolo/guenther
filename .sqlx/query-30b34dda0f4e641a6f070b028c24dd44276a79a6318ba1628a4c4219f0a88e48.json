@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        DELETE FROM\n            memory_notes\n        WHERE\n            id IN (\n                SELECT\n                    id\n                FROM\n                    (\n                        SELECT\n                            id,\n                            user_id,\n                            ROW_NUMBER() OVER (\n                                PARTITION BY user_id\n                                ORDER BY\n                                    as_of DESC,\n                                    id DESC\n                            ) AS position\n                        FROM\n                            memory_notes\n                        WHERE\n                            chat_id = ?1\n                    )\n                WHERE\n                    position > IIF(user_id IS NULL, ?2, ?3)\n            )\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "30b34dda0f4e641a6f070b028c24dd44276a79a6318ba1628a4c4219f0a88e48"
+}

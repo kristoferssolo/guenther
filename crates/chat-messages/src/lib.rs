@@ -1,5 +1,6 @@
 mod import;
 mod kind;
+mod memory;
 mod reactions;
 mod recent;
 mod stored_media;
@@ -7,6 +8,10 @@ mod stored_media;
 pub use crate::{
     import::{ImportError, ImportSummary, import_chat_export, import_chat_export_file},
     kind::{ChatMessageKind, MessageSource},
+    memory::{
+        BatchMessage, MAX_BATCH_MEMBERS, MAX_BATCH_MESSAGES, MAX_CHAT_NOTES, MAX_MEMBER_NOTES,
+        MAX_NOTE_CHARS, Memories, MemoryBatch, MemoryStatus, MemoryStore, Note, NoteChange,
+    },
     recent::RecentMessage,
     stored_media::{StoredMedia, content_hash},
 };
@@ -235,9 +240,10 @@ impl ChatMessages {
     /// Stop recording `user_id` in `chat_id`, delete their stored messages,
     /// reactions, and Wrapped verdicts there, also from Guenther's reply
     /// threads, and drop their id from replies to them, for the opt-out
-    /// command `command_message_id`. A command no newer than the latest
-    /// applied one changes nothing, so redelivered updates cannot undo a newer
-    /// choice.
+    /// command `command_message_id`. Their memory notes, the notes that name
+    /// them, and the chat's own notes go too. A command no newer than the
+    /// latest applied one changes nothing, so redelivered updates cannot undo a
+    /// newer choice.
     ///
     /// # Errors
     ///
@@ -281,6 +287,7 @@ impl ChatMessages {
         if applied.rows_affected() == 0 {
             return Ok(());
         }
+        memory::delete_for_opt_out(&mut transaction, chat_id.0, user_id).await?;
         sqlx::query!(
             r#"
             DELETE FROM

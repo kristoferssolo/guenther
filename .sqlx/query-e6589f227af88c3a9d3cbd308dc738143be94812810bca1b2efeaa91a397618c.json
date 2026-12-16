@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            INSERT INTO\n                memory_progress (\n                    chat_id,\n                    read_created_at,\n                    read_message_id,\n                    history_read_at,\n                    revision\n                )\n            SELECT\n                ?1,\n                ?2,\n                ?3,\n                ?2,\n                1\n            WHERE\n                EXISTS (\n                    SELECT\n                        1\n                    FROM\n                        chat_messages\n                    WHERE\n                        chat_id = ?1\n                ) ON CONFLICT (chat_id) DO\n            UPDATE\n            SET\n                read_created_at = excluded.read_created_at,\n                read_message_id = excluded.read_message_id,\n                history_read_at = COALESCE(history_read_at, excluded.history_read_at),\n                failures = 0,\n                rejections = 0,\n                revision = revision + 1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "e6589f227af88c3a9d3cbd308dc738143be94812810bca1b2efeaa91a397618c"
+}

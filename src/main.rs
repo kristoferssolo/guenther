@@ -34,10 +34,13 @@ use tracing::{Instrument, Span, debug, error, error_span, info, warn};
 
 #[cfg(feature = "llm-captions")]
 use guenther::handler::{RecentChat, ReplyResponder};
+#[cfg(feature = "llm-captions")]
+use guenther_chat_messages::MemoryStore;
 use guenther_core::telegram_file::TelegramFiles;
 #[cfg(feature = "llm-captions")]
 use guenther_llm::{
-    Captioner, learned_lines::LearnedLines, prompt_store::PromptStore, reply_threads::ReplyThreads,
+    Captioner, learned_lines::LearnedLines, memory::MemoryJob, prompt_store::PromptStore,
+    reply_threads::ReplyThreads,
 };
 #[cfg(feature = "llm-captions")]
 use guenther_mini_app::Verdicts;
@@ -69,6 +72,8 @@ struct AppState {
     /// In-character replies; `None` when `OpenRouter` is not configured.
     #[cfg(feature = "llm-captions")]
     replies: Option<ReplyResponder>,
+    #[cfg(feature = "llm-captions")]
+    memory: MemoryStore,
     status: Arc<BotStatus>,
 }
 
@@ -163,6 +168,8 @@ async fn main() -> color_eyre::Result<()> {
         telegram_files,
         #[cfg(feature = "llm-captions")]
         replies,
+        #[cfg(feature = "llm-captions")]
+        memory: MemoryStore::new(pool.clone()),
         status: Arc::new(BotStatus::new(handlers.clone(), media_cache.clone())),
     };
 
@@ -259,8 +266,8 @@ fn schema() -> UpdateHandler<color_eyre::Report> {
     schema.branch(Update::filter_inline_query().endpoint(inline_query_handler))
 }
 
-/// Attach LLM captions to `handlers` and build in-character replies and
-/// Wrapped verdicts when `OpenRouter` is configured.
+/// Attach LLM captions to `handlers`, build in-character replies and Wrapped
+/// verdicts, and start the memory job when `OpenRouter` is configured.
 #[cfg(feature = "llm-captions")]
 fn enable_llm(
     handlers: MediaHandlers,
@@ -283,14 +290,17 @@ fn enable_llm(
     );
     // `CHAT_ID` is the owner's private chat when it is a user id.
     let owner = config.chat_id.map(ChatId).and_then(ChatId::as_user);
+    let memory = MemoryStore::new(pool.clone());
     let captioner = Captioner::new(
         openrouter,
         ffmpeg.clone(),
         comments.clone(),
         PromptStore::new(pool.clone()),
         LearnedLines::new(pool.clone()),
+        memory.clone(),
         owner,
     )?;
+    MemoryJob::new(memory, captioner.clone()).start();
     let threads = ReplyThreads::new(pool.clone());
     let recent_chat = RecentChat::new(ChatMessages::new(pool.clone()), threads.clone());
     let replies = ReplyResponder::new(
@@ -378,6 +388,8 @@ async fn message_handler(
                     },
                     #[cfg(feature = "llm-captions")]
                     replies: state.replies.as_ref(),
+                    #[cfg(feature = "llm-captions")]
+                    memory: &state.memory,
                     #[cfg(feature = "bingo")]
                     bingo_store: &bingo_store,
                     #[cfg(feature = "bingo")]
@@ -609,6 +621,8 @@ mod tests {
         let chat_messages = ChatMessages::new(pool.clone());
         let finale_post = assert_ok!(FinalePost::new(pool.clone(), "guenther_bot", "wrapped"));
         let wrapped_verdicts = VerdictStore::new(pool.clone());
+        #[cfg(feature = "llm-captions")]
+        let memory = MemoryStore::new(pool.clone());
         let wrapped_media = MediaFiles::new(
             Bot::new("1:token"),
             TelegramFiles::default(),
@@ -643,6 +657,8 @@ mod tests {
             telegram_files: TelegramFiles::default(),
             #[cfg(feature = "llm-captions")]
             replies: None,
+            #[cfg(feature = "llm-captions")]
+            memory,
             status,
         };
         #[cfg_attr(not(feature = "bingo"), allow(unused_mut))]

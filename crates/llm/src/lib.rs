@@ -7,6 +7,7 @@
 mod error;
 pub mod learned_lines;
 mod media;
+pub mod memory;
 mod openrouter;
 mod prompt;
 pub mod prompt_store;
@@ -23,6 +24,7 @@ pub use crate::{
 use crate::{
     learned_lines::LearnedLines,
     media::{LabeledPart, MediaTools},
+    memory::{add_memories, notes_system_prompt, parse_changes, render_batch},
     openrouter::{ContentPart, OpenRouterClient},
     prompt::{
         PromptContext, ReplyContext, STYLE_EXAMPLE_COUNT, caption_system_prompt, parse_reply,
@@ -31,6 +33,8 @@ use crate::{
     prompt_store::PromptStore,
     verdict::{VerdictContext, contains_figures, verdict_system_prompt},
 };
+use chrono::Utc;
+use guenther_chat_messages::{Memories, MemoryBatch, MemoryStore, NoteChange};
 use guenther_core::{
     comments::Comments,
     config::{OpenRouterConfig, Platform},
@@ -124,6 +128,7 @@ pub struct Captioner {
     comments: Arc<Comments>,
     prompts: PromptStore,
     learned_lines: LearnedLines,
+    memory: MemoryStore,
     initial_wait: Duration,
     /// The bot owner, whom Guenther does not insult.
     owner: Option<UserId>,
@@ -131,8 +136,8 @@ pub struct Captioner {
 
 impl Captioner {
     /// Build a captioner that takes its style examples from `comments` and
-    /// `learned_lines`, its system prompts from `prompts`, and goes easy on
-    /// `owner`.
+    /// `learned_lines`, its system prompts from `prompts`, and its notes on
+    /// chats and members from `memory`, and goes easy on `owner`.
     ///
     /// # Errors
     ///
@@ -143,6 +148,7 @@ impl Captioner {
         comments: Arc<Comments>,
         prompts: PromptStore,
         learned_lines: LearnedLines,
+        memory: MemoryStore,
         owner: Option<UserId>,
     ) -> Result<Self> {
         Ok(Self {
@@ -151,6 +157,7 @@ impl Captioner {
             comments,
             prompts,
             learned_lines,
+            memory,
             initial_wait: config.caption_wait,
             owner,
         })
@@ -228,8 +235,11 @@ impl Captioner {
             visual_count: visuals.len(),
         };
 
-        let system = caption_system_prompt(&self.prompts.active_set().await?);
-        self.complete(&system, context.render(), visuals).await
+        let mut system = caption_system_prompt(&self.prompts.active_set().await?);
+        let mut context = context.render();
+        let memories = self.recall(request.chat_id, request.sender_id).await;
+        add_memories(&mut system, &mut context, &memories, "sender");
+        self.complete(&system, context, visuals).await
     }
 
     /// Ask the model for Guenther's one-line answer to a reply, with an
@@ -265,8 +275,12 @@ impl Captioner {
             reply_visual_count,
             visual_count: visuals.len().saturating_sub(reply_visual_count),
         };
-        let system = reply_system_prompt(&self.prompts.active_set().await?, &request.sticker_emoji);
-        let answer = self.request(&system, context.render(), visuals).await?;
+        let mut system =
+            reply_system_prompt(&self.prompts.active_set().await?, &request.sticker_emoji);
+        let mut context = context.render();
+        let memories = self.recall(request.chat_id, request.replier_id).await;
+        add_memories(&mut system, &mut context, &memories, "chat member");
+        let answer = self.request(&system, context, visuals).await?;
         parse_reply(&answer, &request.sticker_emoji).ok_or(LlmError::UnusableCaption(answer))
     }
 
@@ -292,6 +306,32 @@ impl Captioner {
             return Err(LlmError::UnusableVerdict(verdict));
         }
         Ok(verdict)
+    }
+
+    /// Ask the model which notes on the chat and its members to change after
+    /// the messages of `batch`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the request fails or the answer has no changes.
+    pub async fn take_notes(&self, batch: &MemoryBatch) -> Result<Vec<NoteChange>> {
+        let answer = self
+            .client
+            .complete_notes(&notes_system_prompt(), render_batch(batch, Utc::now()))
+            .await?;
+        parse_changes(&answer, batch).ok_or(LlmError::UnusableNotes)
+    }
+
+    /// The notes on `chat_id` and on `member` there; none when they cannot be
+    /// read, since a caption or reply works without them.
+    async fn recall(&self, chat_id: ChatId, member: Option<UserId>) -> Memories {
+        self.memory
+            .recall(chat_id, member)
+            .await
+            .unwrap_or_else(|err| {
+                warn!(error = %ErrorChain(&err), "Failed to load Guenther's notes");
+                Memories::default()
+            })
     }
 
     /// Ask the model for one line of text.

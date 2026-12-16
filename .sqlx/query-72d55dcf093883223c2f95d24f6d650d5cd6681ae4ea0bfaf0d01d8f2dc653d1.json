@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        DELETE FROM\n            memory_notes\n        WHERE\n            chat_id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "72d55dcf093883223c2f95d24f6d650d5cd6681ae4ea0bfaf0d01d8f2dc653d1"
+}

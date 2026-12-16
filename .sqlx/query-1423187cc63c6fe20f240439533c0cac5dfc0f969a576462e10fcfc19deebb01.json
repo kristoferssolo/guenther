@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                COUNT(*) AS \"count!: i64\"\n            FROM\n                chat_messages\n            WHERE\n                chat_id = ?\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1423187cc63c6fe20f240439533c0cac5dfc0f969a576462e10fcfc19deebb01"
+}

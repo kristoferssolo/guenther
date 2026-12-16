@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            UPDATE\n                memory_progress\n            SET\n                failures = failures + 1,\n                rejections = rejections + ?,\n                next_run_at = ?\n            WHERE\n                chat_id = ?\n                AND revision = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "0a077934ca695c8eb10181c07f5a4891c96882516a86188501c5295d7cd1ef0c"
+}

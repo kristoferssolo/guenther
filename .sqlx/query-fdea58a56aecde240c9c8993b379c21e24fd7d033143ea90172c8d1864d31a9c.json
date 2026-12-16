@@ -1,0 +1,52 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                chat_id,\n                (\n                    SELECT\n                        COUNT(*)\n                    FROM\n                        memory_notes AS n\n                    WHERE\n                        n.chat_id = p.chat_id\n                ) AS \"notes!: i64\",\n                messages_read,\n                history_read_at IS NOT NULL AS \"history_read!: bool\"\n            FROM\n                memory_progress AS p\n            ORDER BY\n                chat_id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "chat_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_progress",
+            "name": "chat_id"
+          }
+        }
+      },
+      {
+        "name": "notes!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "messages_read",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_progress",
+            "name": "messages_read"
+          }
+        }
+      },
+      {
+        "name": "history_read!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "fdea58a56aecde240c9c8993b379c21e24fd7d033143ea90172c8d1864d31a9c"
+}

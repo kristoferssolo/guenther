@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO\n            memory_progress (chat_id, revision)\n        VALUES\n            (?, 1) ON CONFLICT (chat_id) DO\n        UPDATE\n        SET\n            revision = revision + 1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "b40b8256d28506769d3fb3dfae6bafae2c5f002d107a0ceb22665b040e8ae5e9"
+}

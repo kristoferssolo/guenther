@@ -14,10 +14,12 @@ Anyone in a chat can run these commands:
 - `/predict [P1 P2 P3]`: set or replace your podium pick before race start, or view your current pick and lock time.
 - `/predictions`: chat F1 prediction standings and last scored race.
 - `/stats [week|month|year|all]`: delivered links per sender and platform, plus repeated links; defaults to `all`.
-- `/wrapped optout`, `/wrapped optin`: stop or resume [Wrapped](wrapped.md) recording in this chat; opting out also deletes your recorded messages and reactions there, also from Guenther's reply threads, and keeps your messages out of the [recent chat](#recent-chat-context) sent with Guenther's answers.
+- `/wrapped optout`, `/wrapped optin`: stop or resume recording your messages in this chat for [Wrapped](wrapped.md) and Guenther's [memory](#long-term-memory); opting out also deletes your recorded messages and reactions there, also from Guenther's reply threads, and his notes on you, and keeps your messages out of the [recent chat](#recent-chat-context) sent with Guenther's answers.
 - `/wrapped album [season]`: send your Wrapped PNG album (or one-slide summary below thresholds) for the busiest recorded chat; `season` defaults to the current year. Sent only in that chat or in a private chat because it names other members.
 - `/bingo`: [F1 bingo](bingo.md) help (`bingo` feature).
 - `/analysis [your question]`: reply to any message for an in-character analysis of its text, first link, and photo, video, or GIF (`llm-captions` + OpenRouter). Shares `OPENROUTER_REPLY_COOLDOWN_SECS` (dropped during cooldown); replies continue the thread.
+- `/memory`: in a group, get Guenther's [notes](#long-term-memory) on you there in a private message that nobody else sees (`llm-captions` feature). Start a private chat with the bot first, since bots cannot write to you before that.
+- `/memory forget`: delete Guenther's notes on you in this chat. Your earlier messages are not read for notes again, but new ones are; `/wrapped optout` stops that too.
 
 Delivered links are logged in `media_posts` for `/stats` with the chat, source message, sender ID and name, platform, URL, and time; failed links are not logged. Repeat links reuse cached Telegram `file_id`s with fresh captions, invalidating and re-downloading on send failure. To delete a chat's link history:
 
@@ -37,6 +39,10 @@ Work only in the `CHAT_ID` chat. Hidden from `/help` and silently ignored elsewh
 - `/wrapped post`: send the season finale post (**Open Wrapped** button) to the admin chat for testing; not recorded, so the automatic group post still runs.
 - `/wrapped post group`: send the season finale post to the `/wrapped preview` chat; every call sends a new message and does not stop or replace the automatic post.
 - `/wrapped refresh [season]`: delete stored "Guenther's verdict" texts for the busiest chat in `season` (default: current year) and clear the Mini App's in-memory sticker and GIF cache. Reports recompute on every open; a new verdict is generated on the next open only if `llm-captions` and OpenRouter are configured.
+- `/memory show`: list the chats with their ID, number of [notes](#long-term-memory), and how many messages were read (`llm-captions` feature, like the commands below).
+- `/memory show <chat id>`: show every note on a chat and its members.
+- `/memory clear <chat id>`: delete all of a chat's notes. New ones come only from messages sent after that.
+- `/memory reread <chat id>`: delete all of a chat's notes and read its whole stored history again.
 
 ### Managing system prompts
 
@@ -80,6 +86,23 @@ Guenther's latest 1000 text answers in each group are kept for this, past the 14
 ```sql
 DELETE FROM guenther_answers WHERE chat_id = <chat id>;
 ```
+
+### Long-term memory
+
+A background job has the model turn group messages into short notes on each member and on the chat as a whole: favourite drivers, running jokes, bad takes. Captions and replies then get the chat's notes and the notes on the person who sent the link or wrote to Guenther. Notes never leave their chat, and Wrapped verdicts do not use them.
+
+The first time, the job reads a chat's whole stored history, live and imported, from the oldest message to the newest. After that it reads only new messages, once 100 have piled up. Each model call covers at most 300 messages from at most 40 members, and the chat's progress is saved together with the notes, so a restart continues with the next batch.
+
+- **Pace.** The job reads one batch at a time across all chats. It pauses 30 seconds after each batch of history, and later calls the model at most once every 30 minutes per chat.
+- **Failures.** A failed batch is retried after a wait that doubles each time, up to 6 hours. It is skipped after 5 unusable answers, or after 20 failures of any kind, which takes more than three days.
+- **Limits.** A member has at most 8 notes and a chat at most 12, of up to 160 characters each. The model replaces outdated notes; beyond the limits the oldest go.
+- **What is sent.** The model gets the message text and date and the sender's first name, without user IDs, surnames, or links. Messages from bots, messages sent on behalf of a chat, forwards, and commands are left out.
+- **Sensitive details.** The model is told to leave out health, finances, addresses, contact details, religion, politics, and sexuality. That is an instruction, not a filter; only notes with links or `@` are rejected in code.
+- **Prompts.** The note-taking rules are in code. Neither `/prompt` nor the job changes the other's prompts.
+
+Older history [imported](wrapped.md#importing-chat-history) after the first pass is not read, because its facts would replace newer ones. Import it before the bot first runs with `llm-captions`, or send `/memory reread <chat id>` in the admin chat afterwards. That deletes the chat's notes and reads the whole history again, with the model calls that takes.
+
+`/wrapped optout` deletes the notes on the member, other members' notes that mention their name, and all notes on the chat itself, since those may be about anyone. The messages they came from are not read again.
 
 ## Inline voice lines
 
