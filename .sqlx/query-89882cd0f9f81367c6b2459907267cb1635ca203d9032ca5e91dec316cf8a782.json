@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            INSERT INTO\n                memory_progress (chat_id, next_run_at)\n            VALUES\n                (?, ?) ON CONFLICT (chat_id) DO\n            UPDATE\n            SET\n                next_run_at = excluded.next_run_at\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "89882cd0f9f81367c6b2459907267cb1635ca203d9032ca5e91dec316cf8a782"
+}

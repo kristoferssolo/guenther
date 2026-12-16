@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            WITH RECURSIVE chats (chat_id) AS (\n                SELECT\n                    MIN(chat_id)\n                FROM\n                    chat_messages\n                UNION\n                ALL\n                SELECT\n                    (\n                        SELECT\n                            MIN(m.chat_id)\n                        FROM\n                            chat_messages AS m\n                        WHERE\n                            m.chat_id > chats.chat_id\n                    )\n                FROM\n                    chats\n                WHERE\n                    chats.chat_id IS NOT NULL\n            )\n            SELECT\n                c.chat_id AS \"chat_id!: i64\"\n            FROM\n                chats AS c\n                LEFT JOIN memory_progress AS p ON p.chat_id = c.chat_id\n            WHERE\n                c.chat_id IS NOT NULL\n                AND COALESCE(p.next_run_at, '') <= ?\n            ORDER BY\n                COALESCE(p.next_run_at, ''),\n                c.chat_id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "chat_id!: i64",
+        "ordinal": 0,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "68e182141f898db4f75dfae6a363e819c397098665bdc25ac4b3a6055f0b9bab"
+}

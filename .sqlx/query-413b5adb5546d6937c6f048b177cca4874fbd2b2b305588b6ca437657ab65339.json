@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            INSERT INTO\n                memory_forgets (chat_id, user_id, forgotten_at)\n            VALUES\n                (?, ?, ?) ON CONFLICT (chat_id, user_id) DO\n            UPDATE\n            SET\n                forgotten_at = MAX(forgotten_at, excluded.forgotten_at)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "413b5adb5546d6937c6f048b177cca4874fbd2b2b305588b6ca437657ab65339"
+}

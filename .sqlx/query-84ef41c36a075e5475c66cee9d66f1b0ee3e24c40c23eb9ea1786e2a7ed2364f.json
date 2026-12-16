@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                user_id,\n                text\n            FROM\n                memory_notes\n            WHERE\n                chat_id = ?1\n                AND (\n                    user_id IS NULL\n                    OR user_id = ?2\n                )\n            ORDER BY\n                as_of,\n                id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "user_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_notes",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "text",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_notes",
+            "name": "text"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "84ef41c36a075e5475c66cee9d66f1b0ee3e24c40c23eb9ea1786e2a7ed2364f"
+}

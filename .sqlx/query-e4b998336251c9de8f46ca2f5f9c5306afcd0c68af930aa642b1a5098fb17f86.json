@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                INSERT INTO\n                    memory_notes (chat_id, user_id, text, as_of)\n                VALUES\n                    (?, ?, ?, ?)\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "e4b998336251c9de8f46ca2f5f9c5306afcd0c68af930aa642b1a5098fb17f86"
+}

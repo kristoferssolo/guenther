@@ -1,0 +1,105 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                read_created_at,\n                read_message_id,\n                history_read_at IS NOT NULL AS \"history_read!: bool\",\n                messages_read,\n                batches_read,\n                failures,\n                rejections,\n                revision\n            FROM\n                memory_progress\n            WHERE\n                chat_id = ?\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "read_created_at",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_progress",
+            "name": "read_created_at"
+          }
+        }
+      },
+      {
+        "name": "read_message_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_progress",
+            "name": "read_message_id"
+          }
+        }
+      },
+      {
+        "name": "history_read!: bool",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "messages_read",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_progress",
+            "name": "messages_read"
+          }
+        }
+      },
+      {
+        "name": "batches_read",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_progress",
+            "name": "batches_read"
+          }
+        }
+      },
+      {
+        "name": "failures",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_progress",
+            "name": "failures"
+          }
+        }
+      },
+      {
+        "name": "rejections",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_progress",
+            "name": "rejections"
+          }
+        }
+      },
+      {
+        "name": "revision",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_progress",
+            "name": "revision"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ae92d13c93a003dd619b3a256c88b6950573463a420149bcd640ec4beeeba6f9"
+}

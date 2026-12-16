@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            DISTINCT sender_name\n        FROM\n            chat_messages\n        WHERE\n            chat_id = ?\n            AND sender_id = ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "sender_name",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "sender_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d8b92af08527fa07b77845a3d0255d15750bb7efe1b5c1bfd5c8aaf6ee7a059c"
+}
