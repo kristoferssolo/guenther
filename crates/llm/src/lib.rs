@@ -46,7 +46,6 @@ use guenther_web_page::WebPage;
 use guenther_wrapped::PersonReport;
 use std::{sync::Arc, time::Duration};
 use teloxide::types::{ChatId, UserId};
-use tempfile::tempdir;
 use tracing::{debug, warn};
 use url::Url;
 
@@ -221,9 +220,13 @@ impl Captioner {
     /// Returns an error if the prompts cannot be loaded, the request fails,
     /// or the reply is not a usable caption.
     pub async fn caption(&self, request: &CaptionRequest) -> Result<String> {
-        let work_dir = tempdir()?;
-        let visuals = self.tools.prepare(&request.media, work_dir.path()).await;
-        let (learned_lines, style_examples) = self.style_examples(request.chat_id).await;
+        let (visuals, (learned_lines, style_examples), active_prompts, memories) = tokio::join!(
+            self.tools.prepare(&request.media),
+            self.style_examples(request.chat_id),
+            self.prompts.active_set(),
+            self.recall(request.chat_id, request.sender_id),
+        );
+        let active_prompts = active_prompts?;
         let context = PromptContext {
             platform: request.platform,
             sender_name: request.sender_name.as_deref(),
@@ -235,9 +238,8 @@ impl Captioner {
             visual_count: visuals.len(),
         };
 
-        let mut system = caption_system_prompt(&self.prompts.active_set().await?);
+        let mut system = caption_system_prompt(&active_prompts);
         let mut context = context.render();
-        let memories = self.recall(request.chat_id, request.sender_id).await;
         add_memories(&mut system, &mut context, &memories, "sender");
         self.complete(&system, context, visuals).await
     }
@@ -253,16 +255,20 @@ impl Captioner {
     /// Returns an error if the prompts cannot be loaded, the request fails,
     /// or the answer is not usable.
     pub async fn reply(&self, request: &ReplyRequest) -> Result<ReplyAnswer> {
-        let work_dir = tempdir()?;
         // The member's own media comes first, so it is what the visual budget
         // covers in full.
-        let media = [request.reply_media.as_slice(), &request.media].concat();
-        let visuals = self.tools.prepare(&media, work_dir.path()).await;
+        let media = request.reply_media.iter().chain(&request.media);
+        let (visuals, (learned_lines, style_examples), active_prompts, memories) = tokio::join!(
+            self.tools.prepare(media),
+            self.style_examples(request.chat_id),
+            self.prompts.active_set(),
+            self.recall(request.chat_id, request.replier_id),
+        );
+        let active_prompts = active_prompts?;
         let reply_visual_count = visuals
             .iter()
             .filter(|visual| visual.item_index < request.reply_media.len())
             .count();
-        let (learned_lines, style_examples) = self.style_examples(request.chat_id).await;
         let context = ReplyContext {
             conversation: &request.conversation,
             replier_name: request.replier_name.as_deref(),
@@ -275,10 +281,8 @@ impl Captioner {
             reply_visual_count,
             visual_count: visuals.len().saturating_sub(reply_visual_count),
         };
-        let mut system =
-            reply_system_prompt(&self.prompts.active_set().await?, &request.sticker_emoji);
+        let mut system = reply_system_prompt(&active_prompts, &request.sticker_emoji);
         let mut context = context.render();
-        let memories = self.recall(request.chat_id, request.replier_id).await;
         add_memories(&mut system, &mut context, &memories, "chat member");
         let answer = self.request(&system, context, visuals).await?;
         parse_reply(&answer, &request.sticker_emoji).ok_or(LlmError::UnusableCaption(answer))

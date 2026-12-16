@@ -1,12 +1,12 @@
 //! The note-taking prompt and the changes the model answers with, and how
 //! the notes are added to caption and reply prompts.
 
-use crate::prompt::one_line;
 use chrono::{DateTime, Utc};
 use guenther_chat_messages::{
     BatchMessage, MAX_CHAT_NOTES, MAX_MEMBER_NOTES, MAX_NOTE_CHARS, Memories, MemoryBatch,
     NoteChange,
 };
+use guenther_core::utils::one_line;
 use std::fmt::Write;
 
 /// Most changes taken from one answer, in line with the rules below
@@ -202,18 +202,21 @@ fn number(label: &str, prefix: char) -> Option<usize> {
 /// and their guard as the last rule of `system`. `member` is how the prompt
 /// calls the person the request is about.
 pub fn add_memories(system: &mut String, context: &mut String, memories: &Memories, member: &str) {
-    let mut notes = String::new();
-    push_notes(&mut notes, "Guenther's notes on this chat", &memories.chat);
-    push_notes(
-        &mut notes,
-        &format!("Guenther's notes on the {member}"),
-        &memories.member,
-    );
-    if notes.is_empty() {
+    if memories.chat.is_empty() && memories.member.is_empty() {
         return;
     }
+    let mut notes = String::with_capacity(context.len().saturating_add(128));
+    push_notes(&mut notes, "Guenther's notes on this chat", &memories.chat);
+    if !memories.member.is_empty() {
+        push_notes(
+            &mut notes,
+            &format!("Guenther's notes on the {member}"),
+            &memories.member,
+        );
+    }
     notes.push('\n');
-    context.insert_str(0, &notes);
+    notes.push_str(context);
+    *context = notes;
     let _ = write!(system, "\n{MEMORY_GUARD}");
 }
 
