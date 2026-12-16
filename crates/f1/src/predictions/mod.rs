@@ -11,16 +11,16 @@ use crate::{
     predictions::{
         api::{fetch_driver_roster, fetch_race_result},
         format::{format_current_pick, format_rejection, format_saved_pick},
-        scoring::{build_standings, check_lock, parse_pick, validate_pick},
+        scoring::{build_season_rows, build_standings, check_lock, parse_pick, validate_drivers},
         store::{NewPrediction, SaveOutcome},
     },
-    schedule::{ScheduledRace, upcoming_race},
+    schedule::upcoming_race,
 };
 use chrono::{DateTime, FixedOffset, Utc};
 use guenther_core::utils::{split_message, user_id_to_i64};
 use reqwest::Client;
-use std::collections::HashSet;
 use teloxide::types::{ChatId, Message};
+use tokio::task::JoinSet;
 
 /// Telegram user submitting or viewing a race prediction
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,9 +76,10 @@ pub async fn predict(
         return Ok(format_current_pick(&race, current.as_ref(), now, offset));
     }
 
-    if let Err(rejection) = parse_pick(trimmed) {
-        return Ok(format_rejection(&rejection, None, offset));
-    }
+    let podium = match parse_pick(trimmed) {
+        Ok(podium) => podium,
+        Err(rejection) => return Ok(format_rejection(&rejection, None, offset)),
+    };
 
     let race = upcoming_race(client).await?;
     if let Err(rejection) = check_lock(now, race.start) {
@@ -86,15 +87,26 @@ pub async fn predict(
     }
 
     let valid_drivers = fetch_driver_roster(client, race.season, race.round).await?;
-    match save_validated_pick(store, chat_id, user, &race, trimmed, &valid_drivers, now).await? {
-        Ok((podium, outcome)) => Ok(format_saved_pick(
-            &race,
-            &podium,
-            outcome == SaveOutcome::Replaced,
-            offset,
-        )),
-        Err(rejection) => Ok(format_rejection(&rejection, Some(&race), offset)),
+    if let Err(rejection) = validate_drivers(&podium, &valid_drivers) {
+        return Ok(format_rejection(&rejection, Some(&race), offset));
     }
+    let outcome = store
+        .save_pick(&NewPrediction {
+            chat_id,
+            season: race.season,
+            round: race.round,
+            user_id: user.id,
+            user_name: &user.name,
+            podium: &podium,
+            submitted_at: now,
+        })
+        .await?;
+    Ok(format_saved_pick(
+        &race,
+        &podium,
+        outcome == SaveOutcome::Replaced,
+        offset,
+    ))
 }
 
 /// Handle `/predictions` for one chat, fetching and caching any newly finished rounds
@@ -117,7 +129,7 @@ pub async fn standings(
         ]);
     };
 
-    fetch_new_results(store, client, chat_id, now).await?;
+    fetch_new_results(store, client, chat_id, None, now).await?;
     let records = store.scored_records(chat_id, season).await?;
     Ok(split_message(
         &build_standings(season, &records).to_string(),
@@ -136,59 +148,75 @@ pub async fn season_standings(
     season: u32,
     now: DateTime<Utc>,
 ) -> Result<Vec<StandingRow>> {
-    fetch_new_results(store, client, chat_id, now).await?;
+    fetch_new_results(store, client, chat_id, Some(season), now).await?;
     let records = store.scored_records(chat_id, season).await?;
-    Ok(build_standings(season, &records).standings)
+    Ok(build_season_rows(&records))
 }
 
 async fn fetch_new_results(
     store: &PredictionStore,
     client: &Client,
     chat_id: ChatId,
+    season_filter: Option<u32>,
     now: DateTime<Utc>,
 ) -> Result<()> {
+    let mut fetches = JoinSet::new();
     for (unscored_season, round) in store.unscored_races(chat_id).await? {
-        if let Some(result) = fetch_race_result(client, unscored_season, round).await? {
-            store.save_result(&result, now).await?;
+        if season_filter.is_some_and(|season| unscored_season != season) {
+            continue;
+        }
+        let client = client.clone();
+        fetches.spawn(async move { fetch_race_result(&client, unscored_season, round).await });
+    }
+    while let Some(joined) = fetches.join_next().await {
+        if let Ok(result) = joined
+            && let Some(race_result) = result?
+        {
+            store.save_result(&race_result, now).await?;
         }
     }
     Ok(())
 }
 
-async fn save_validated_pick(
-    store: &PredictionStore,
-    chat_id: ChatId,
-    user: &PredictionUser,
-    race: &ScheduledRace,
-    input: &str,
-    valid_drivers: &HashSet<String>,
-    now: DateTime<Utc>,
-) -> Result<std::result::Result<(scoring::Podium, SaveOutcome), scoring::PickRejection>> {
-    let podium = match validate_pick(input, valid_drivers, now, race.start) {
-        Ok(podium) => podium,
-        Err(rejection) => return Ok(Err(rejection)),
-    };
-
-    let outcome = store
-        .save_pick(&NewPrediction {
-            chat_id,
-            season: race.season,
-            round: race.round,
-            user_id: user.id,
-            user_name: &user.name,
-            podium: &podium,
-            submitted_at: now,
-        })
-        .await?;
-
-    Ok(Ok((podium, outcome)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        predictions::scoring::{PickRejection, Podium, validate_pick},
+        schedule::ScheduledRace,
+    };
     use claims::{assert_err, assert_none, assert_ok, assert_some};
     use guenther_core::db;
+    use std::collections::HashSet;
+
+    async fn save_validated_pick(
+        store: &PredictionStore,
+        chat_id: ChatId,
+        user: &PredictionUser,
+        race: &ScheduledRace,
+        input: &str,
+        valid_drivers: &HashSet<String>,
+        now: DateTime<Utc>,
+    ) -> Result<std::result::Result<(Podium, SaveOutcome), PickRejection>> {
+        let podium = match validate_pick(input, valid_drivers, now, race.start) {
+            Ok(podium) => podium,
+            Err(rejection) => return Ok(Err(rejection)),
+        };
+
+        let outcome = store
+            .save_pick(&NewPrediction {
+                chat_id,
+                season: race.season,
+                round: race.round,
+                user_id: user.id,
+                user_name: &user.name,
+                podium: &podium,
+                submitted_at: now,
+            })
+            .await?;
+
+        Ok(Ok((podium, outcome)))
+    }
     use serde_json::json;
 
     const CHAT: ChatId = ChatId(-100);

@@ -8,12 +8,13 @@ use crate::{
     },
     store::{
         BingoStore,
-        card::load::{card_not_found, fetch_card},
+        card::load::{card_not_found, fetch_card, fetch_cards},
         db_user_id, ensure_active, ensure_editable,
     },
 };
 use rand::seq::SliceRandom;
 use sqlx::{Sqlite, SqliteExecutor, Transaction};
+use std::collections::HashMap;
 use teloxide::types::{ChatId, UserId};
 
 struct NewCell<'a> {
@@ -96,8 +97,12 @@ impl BingoStore {
         imported: &[ImportedCell; CELL_COUNT],
         replace: bool,
     ) -> Result<Card> {
-        let game = self.game(chat_id, Some(slug)).await?;
+        let (game, entries) = self.list_entries(chat_id, Some(slug)).await?;
         ensure_editable(&game)?;
+        let entries_by_number: HashMap<EntryNumber, (EntryId, String)> = entries
+            .into_iter()
+            .map(|entry| (entry.number, (entry.id, entry.text)))
+            .collect();
         let mut transaction = self.pool.begin().await?;
         let card_id = create_card_row(&mut transaction, game.id, owner, replace).await?;
         for (position, cell) in Position::iter().zip(imported) {
@@ -116,15 +121,18 @@ impl BingoStore {
                     ));
                 }
                 (false, ImportedCell::Entry { number, marked }) => {
-                    let (entry_id, text) =
-                        fetch_active_entry(&mut transaction, game.id, *number, slug).await?;
+                    let (entry_id, text) = entries_by_number.get(number).ok_or_else(|| {
+                        BingoError::NotFound(format!(
+                            "Active entry #{number} was not found in game `{slug}`"
+                        ))
+                    })?;
                     insert_cell(
                         &mut transaction,
                         card_id,
                         NewCell {
                             position,
-                            entry_id: Some(entry_id),
-                            text: &text,
+                            entry_id: Some(*entry_id),
+                            text,
                             marked: *marked,
                             is_free: false,
                         },
@@ -159,28 +167,8 @@ impl BingoStore {
     pub(crate) async fn cards(&self, chat_id: ChatId) -> Result<Vec<Card>> {
         let game = self.game(chat_id, None).await?;
         ensure_active(&game)?;
-        let card_ids = sqlx::query_scalar!(
-            r#"
-            SELECT
-                id
-            FROM
-                bingo_cards
-            WHERE
-                game_id = ?
-            ORDER BY
-                id
-            "#,
-            game.id.get(),
-        )
-        .fetch_all(&self.pool)
-        .await?;
-
         let mut connection = self.pool.acquire().await?;
-        let mut cards = Vec::with_capacity(card_ids.len());
-        for card_id in card_ids {
-            cards.push(fetch_card(&mut connection, card_id.into()).await?);
-        }
-        Ok(cards)
+        fetch_cards(&mut connection, game.id).await
     }
 
     pub(crate) async fn set_card_cell(

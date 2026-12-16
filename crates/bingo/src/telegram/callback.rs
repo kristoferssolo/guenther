@@ -1,11 +1,10 @@
 use crate::{
-    card_image::render_card_png,
     error::{BingoError, Result},
     model::{CardId, Position, ToggleResult},
     store::BingoStore,
     telegram::{
         admin::{AdminCache, is_user_chat_admin},
-        render::{card_keyboard, render_card},
+        render::{card_keyboard, render_card, render_card_png_async},
     },
 };
 use guenther_core::telemetry::ErrorChain;
@@ -160,7 +159,8 @@ async fn edit_card_image(
     let Some(image_message_id) = image_message_id else {
         return Ok(());
     };
-    let photo = InputFile::memory(render_card_png(&toggle.card)?).file_name("bingo-card.png");
+    let photo =
+        InputFile::memory(render_card_png_async(&toggle.card).await?).file_name("bingo-card.png");
     accept_unchanged(
         bot.edit_message_media(
             chat_id,

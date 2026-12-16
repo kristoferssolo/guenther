@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-verdicts = ["dep:guenther-llm"]
+verdicts = ["dep:guenther-llm", "dep:sqlx"]
 
 [dependencies]
 axum.workspace = true
@@ -24,7 +24,7 @@ reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sqlx.workspace = true
+sqlx = { workspace = true, optional = true }
 teloxide.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true

@@ -119,6 +119,7 @@ pub fn validate_drivers(
 /// # Errors
 ///
 /// Returns a [`PickRejection`] describing the first failed validation rule.
+#[cfg(test)]
 pub fn validate_pick(
     input: &str,
     valid_drivers: &HashSet<String>,
@@ -209,42 +210,18 @@ pub struct SeasonStandings {
     pub last_race: Option<LastScoredRace>,
 }
 
+/// Aggregate scored predictions into ranked season rows without last-race details.
+pub fn build_season_rows(records: &[ScoredRecord]) -> Vec<StandingRow> {
+    let (_, standings) = accumulate_standings(records);
+    standings
+}
+
 /// Aggregate scored predictions into season standings and the last scored race
 ///
 /// Expects `records` ordered chronologically so each player's latest display name
 /// wins when their name changes across rounds.
 pub fn build_standings(season: u32, records: &[ScoredRecord]) -> SeasonStandings {
-    let mut rounds = BTreeSet::new();
-    let mut totals: HashMap<i64, StandingRow> = HashMap::new();
-
-    for record in records {
-        rounds.insert(record.round);
-        let score = score_podium(&record.pick, &record.result);
-        let entry = totals.entry(record.user_id).or_insert_with(|| StandingRow {
-            user_id: record.user_id,
-            user_name: record.user_name.clone(),
-            points: 0,
-            exact_hits: 0,
-            scored_races: 0,
-        });
-        entry.user_name.clone_from(&record.user_name);
-        entry.points = entry.points.saturating_add(score.points);
-        entry.exact_hits = entry.exact_hits.saturating_add(score.exact);
-        entry.scored_races = entry.scored_races.saturating_add(1);
-    }
-
-    let mut standings: Vec<StandingRow> = totals.into_values().collect();
-    standings.sort_by(|left, right| {
-        cmp_rank(
-            (left.points, left.exact_hits, &left.user_name, left.user_id),
-            (
-                right.points,
-                right.exact_hits,
-                &right.user_name,
-                right.user_id,
-            ),
-        )
-    });
+    let (rounds, standings) = accumulate_standings(records);
 
     let last_race = rounds.iter().next_back().copied().and_then(|last_round| {
         let mut race_meta: Option<(&str, &Podium)> = None;
@@ -294,12 +271,52 @@ pub fn build_standings(season: u32, records: &[ScoredRecord]) -> SeasonStandings
     }
 }
 
+fn accumulate_standings(records: &[ScoredRecord]) -> (BTreeSet<u32>, Vec<StandingRow>) {
+    let mut rounds = BTreeSet::new();
+    let mut totals: HashMap<i64, StandingRow> = HashMap::new();
+
+    for record in records {
+        rounds.insert(record.round);
+        let score = score_podium(&record.pick, &record.result);
+        let entry = totals.entry(record.user_id).or_insert_with(|| StandingRow {
+            user_id: record.user_id,
+            user_name: record.user_name.clone(),
+            points: 0,
+            exact_hits: 0,
+            scored_races: 0,
+        });
+        entry.user_name.clone_from(&record.user_name);
+        entry.points = entry.points.saturating_add(score.points);
+        entry.exact_hits = entry.exact_hits.saturating_add(score.exact);
+        entry.scored_races = entry.scored_races.saturating_add(1);
+    }
+
+    let mut standings: Vec<StandingRow> = totals.into_values().collect();
+    standings.sort_by(|left, right| {
+        cmp_rank(
+            (left.points, left.exact_hits, &left.user_name, left.user_id),
+            (
+                right.points,
+                right.exact_hits,
+                &right.user_name,
+                right.user_id,
+            ),
+        )
+    });
+    (rounds, standings)
+}
+
 fn cmp_rank(left: (u32, u32, &str, i64), right: (u32, u32, &str, i64)) -> Ordering {
     right
         .0
         .cmp(&left.0)
         .then_with(|| right.1.cmp(&left.1))
-        .then_with(|| left.2.to_lowercase().cmp(&right.2.to_lowercase()))
+        .then_with(|| {
+            left.2
+                .chars()
+                .flat_map(char::to_lowercase)
+                .cmp(right.2.chars().flat_map(char::to_lowercase))
+        })
         .then_with(|| left.3.cmp(&right.3))
 }
 

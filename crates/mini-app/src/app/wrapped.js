@@ -98,7 +98,8 @@ const AUDIO_STALL_MS = 250;
     );
   const arr = (value) => (Array.isArray(value) ? value : []);
   const int = (value) => (Number.isFinite(value) ? value : 0);
-  const fmt = (n) => int(n).toLocaleString("en-US");
+  const numFmt = new Intl.NumberFormat("en-US");
+  const fmt = (n) => numFmt.format(int(n));
   const reduced = () => attempt(() => matchMedia("(prefers-reduced-motion: reduce)").matches) ?? false;
 
   const lum = (hex) => {
@@ -229,12 +230,15 @@ const AUDIO_STALL_MS = 250;
     const champ = report.group.championship ?? {};
     const standings = arr(champ.standings);
     const champRounds = arr(champ.rounds);
-    const finishersByRound = new Map(arr(champ.results).map((r) => [r.round, arr(r.finishers)]));
-    const finisher = (round, id) => finishersByRound.get(round)?.find((f) => f.user_id === id) ?? null;
+    const finishersByRound = new Map(
+      arr(champ.results).map((r) => [r.round, new Map(arr(r.finishers).map((f) => [f.user_id, f]))]),
+    );
+    const finisher = (round, id) => finishersByRound.get(round)?.get(id) ?? null;
 
     // Championship position after each round, ranked like the server's final standings
-    // (`crates/wrapped/src/stats.rs`) but only on results so far: points, then countback on
-    // weekend positions (best first; more finishes wins a tie), then name, then user id.
+    // (`crates/wrapped/src/stats/championship.rs`) but only on results so far: points, then
+    // countback on weekend positions (best first; more finishes wins a tie), then name, then
+    // user id.
     const countback = (left, right) => {
       for (let i = 0; i < Math.min(left.length, right.length); i++) {
         if (left[i] !== right[i]) return left[i] - right[i];
@@ -244,26 +248,30 @@ const AUDIO_STALL_MS = 250;
     const byText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
     const finishes = standings.map(() => []);
     const positions = standings.map(() => []);
+    const ranked = standings.map((_, k) => k);
+    const leaders = [];
     champRounds.forEach((round, i) => {
       standings.forEach((s, k) => {
         const result = finisher(round, s.user_id);
-        if (result) finishes[k].push(int(result.position));
+        if (!result) return;
+        const pos = int(result.position);
+        const list = finishes[k];
+        let insertAt = list.length;
+        while (insertAt > 0 && list[insertAt - 1] > pos) insertAt -= 1;
+        list.splice(insertAt, 0, pos);
       });
-      const sorted = finishes.map((list) => [...list].sort((a, b) => a - b));
-      standings
-        .map((_, k) => k)
-        .sort(
-          (a, b) =>
-            int(standings[b].progression?.[i]) - int(standings[a].progression?.[i]) ||
-            countback(sorted[a], sorted[b]) ||
-            byText(String(standings[a].name), String(standings[b].name)) ||
-            int(standings[a].user_id) - int(standings[b].user_id),
-        )
-        .forEach((k, p) => {
-          positions[k][i] = p + 1;
-        });
+      ranked.sort(
+        (a, b) =>
+          int(standings[b].progression?.[i]) - int(standings[a].progression?.[i]) ||
+          countback(finishes[a], finishes[b]) ||
+          byText(String(standings[a].name), String(standings[b].name)) ||
+          int(standings[a].user_id) - int(standings[b].user_id),
+      );
+      ranked.forEach((k, p) => {
+        positions[k][i] = p + 1;
+      });
+      leaders.push(standings[ranked[0]]);
     });
-    const leaders = champRounds.map((_, i) => standings[positions.findIndex((p) => p[i] === 1)]);
     let leadChanges = 0;
     leaders.forEach((leader, i) => {
       if (i > 0 && leader?.user_id !== leaders[i - 1]?.user_id) leadChanges += 1;
@@ -399,28 +407,42 @@ const AUDIO_STALL_MS = 250;
       .sort((a, b) => b[1] - a[1]);
 
   // One-shot count-up; leaves the final value in place and does nothing under reduced motion.
-  // The timer settles the final value even when a webview throttles animation frames.
+  // One rAF loop drives all counters in `root`, and the timer settles the final value even when
+  // a webview throttles animation frames.
+  const activeCountUps = new WeakMap();
+  const cancelCountUp = (root) => {
+    const active = activeCountUps.get(root);
+    if (!active) return;
+    cancelAnimationFrame(active.raf);
+    clearTimeout(active.timer);
+    activeCountUps.delete(root);
+  };
   const countUp = (root) => {
     if (reduced()) return;
+    cancelCountUp(root);
+    const targets = [...root.querySelectorAll("[data-n]")].map((el) => ({ el, to: Number(el.dataset.n) }));
+    if (!targets.length) return;
     const delay = 250;
-    root.querySelectorAll("[data-n]").forEach((el) => {
-      const to = Number(el.dataset.n);
-      const t0 = performance.now() + delay;
-      const dur = 900;
-      el.textContent = "0";
-      const step = (t) => {
-        const p = Math.max(0, Math.min(1, (t - t0) / dur));
-        el.textContent = fmt(Math.round(to * (1 - (1 - p) ** 3)));
-        if (p < 1) requestAnimationFrame(step);
-      };
-      requestAnimationFrame(step);
-      setTimeout(
-        () => {
-          el.textContent = fmt(to);
-        },
-        delay + dur + 100,
-      );
-    });
+    const dur = 900;
+    const t0 = performance.now() + delay;
+    for (const { el } of targets) el.textContent = "0";
+    const handle = { raf: 0, timer: 0 };
+    const settle = () => {
+      cancelAnimationFrame(handle.raf);
+      clearTimeout(handle.timer);
+      activeCountUps.delete(root);
+      for (const { el, to } of targets) el.textContent = fmt(to);
+    };
+    const step = (t) => {
+      const p = Math.max(0, Math.min(1, (t - t0) / dur));
+      const eased = 1 - (1 - p) ** 3;
+      for (const { el, to } of targets) el.textContent = fmt(Math.round(to * eased));
+      if (p < 1) handle.raf = requestAnimationFrame(step);
+      else settle();
+    };
+    handle.raf = requestAnimationFrame(step);
+    handle.timer = setTimeout(settle, delay + dur + 100);
+    activeCountUps.set(root, handle);
   };
 
   // WebKitGTK webviews, as in Telegram Desktop on Linux, often lack an H.264 decoder; the server sends them GIFs as WebM.
@@ -1065,7 +1087,7 @@ const AUDIO_STALL_MS = 250;
           )
           .join("")}</div>
       </div>
-      <div class="sheet" hidden>${sheetHtml(ctx, !backButton)}</div>`;
+      <div class="sheet" hidden></div>`;
     // On :root so --you (defined there as var(--team)) follows the livery too.
     document.documentElement.style.setProperty("--team", ctx.myLivery);
     document.body.className = "story-mode";
@@ -1090,7 +1112,10 @@ const AUDIO_STALL_MS = 250;
         if (j === idx && !el.classList.contains("in")) {
           el.classList.add("in");
           countUp(el);
-        } else if (Math.abs(j - idx) > 1) el.classList.remove("in");
+        } else if (Math.abs(j - idx) > 1) {
+          cancelCountUp(el);
+          el.classList.remove("in");
+        }
       });
       if (!inSheet) music("setGroup", slides[idx].group);
     };
@@ -1139,12 +1164,52 @@ const AUDIO_STALL_MS = 250;
       else go(1);
     };
 
+    let sheetMounted = false;
+    const mountSheet = () => {
+      if (sheetMounted) return;
+      sheetMounted = true;
+      sheet.innerHTML = sheetHtml(ctx, !backButton);
+      const fig = sheet.querySelector(".fig");
+      if (fig) {
+        let lastSize = "";
+        let drawRaf = 0;
+        const draw = () => {
+          drawRaf = 0;
+          const size = `${fig.clientWidth}x${fig.clientHeight}`;
+          if (size === lastSize || !fig.clientWidth || !fig.clientHeight) return;
+          lastSize = size;
+          drawLapChart(ctx, fig);
+        };
+        const scheduleDraw = () => {
+          if (!drawRaf) drawRaf = requestAnimationFrame(draw);
+        };
+        if (window.ResizeObserver) new ResizeObserver(scheduleDraw).observe(fig);
+        else window.addEventListener("resize", scheduleDraw);
+        draw();
+      }
+      const io = window.IntersectionObserver
+        ? new IntersectionObserver(
+            (entries) =>
+              entries.forEach((entry) => {
+                if (!entry.isIntersecting) return;
+                entry.target.classList.add("in");
+                countUp(entry.target);
+                io.unobserve(entry.target);
+              }),
+            { threshold: 0.15 },
+          )
+        : null;
+      sheet.querySelectorAll(".anim").forEach((el) => (io ? io.observe(el) : el.classList.add("in")));
+      mountMedia(sheet, ctx.season);
+    };
+
     const openSheet = () => {
       endLights();
       inSheet = true;
       wrap.hidden = true;
       sheet.hidden = false;
       document.body.className = "sheet-mode";
+      mountSheet();
       window.scrollTo(0, 0);
       if (toggle) sheet.querySelector(".music-slot")?.append(toggle);
       music("setGroup", "finale");
@@ -1214,27 +1279,7 @@ const AUDIO_STALL_MS = 250;
       }
     });
 
-    const fig = sheet.querySelector(".fig");
-    if (fig) {
-      const draw = () => drawLapChart(ctx, fig);
-      if (window.ResizeObserver) new ResizeObserver(draw).observe(fig);
-      else window.addEventListener("resize", draw);
-    }
-    const io = window.IntersectionObserver
-      ? new IntersectionObserver(
-          (entries) =>
-            entries.forEach((entry) => {
-              if (!entry.isIntersecting) return;
-              entry.target.classList.add("in");
-              countUp(entry.target);
-              io.unobserve(entry.target);
-            }),
-          { threshold: 0.15 },
-        )
-      : null;
-    sheet.querySelectorAll(".anim").forEach((el) => (io ? io.observe(el) : el.classList.add("in")));
-
-    mountMedia(app, ctx.season);
+    mountMedia(wrap, ctx.season);
     deck.focus({ preventScroll: true });
     paint();
   }

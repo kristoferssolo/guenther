@@ -4,12 +4,22 @@ mod schedule;
 mod standings;
 
 use crate::{error::Result, predictions::PredictionStore};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use guenther_core::config::F1Config;
 use reqwest::Client;
 use serde::Deserialize;
 use sqlx::SqlitePool;
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use teloxide::types::ChatId;
+use tokio::sync::RwLock;
+
+const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+const CURRENT_SEASON_CACHE_TTL: Duration = Duration::from_secs(3_600);
 
 pub use crate::error::F1Error;
 pub use crate::predictions::{PredictionUser, StandingRow};
@@ -79,12 +89,19 @@ pub(crate) const fn position_medal(position: usize) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone)]
+struct CachedSeason {
+    races: Vec<ScheduledRace>,
+    fetched_at: Instant,
+}
+
 /// Fetches and formats Formula 1 data using one reusable HTTP client
 #[derive(Debug, Clone)]
 pub struct F1 {
     http: Client,
     config: F1Config,
     predictions: PredictionStore,
+    schedule_cache: Arc<RwLock<HashMap<u32, CachedSeason>>>,
 }
 
 impl F1 {
@@ -95,12 +112,15 @@ impl F1 {
     /// Returns an error if the HTTP client cannot be built.
     pub fn new(config: F1Config, pool: SqlitePool) -> Result<Self> {
         let http = Client::builder()
+            .connect_timeout(HTTP_CONNECT_TIMEOUT)
+            .timeout(HTTP_TIMEOUT)
             .build()
             .map_err(F1Error::BuildHttpClient)?;
         Ok(Self {
             http,
             config,
             predictions: PredictionStore::new(pool),
+            schedule_cache: Arc::default(),
         })
     }
 
@@ -131,13 +151,34 @@ impl F1 {
         standings::standings_message(&self.http).await
     }
 
-    /// Fetch every race of `season` with its scheduled start time, in round order
+    /// Fetch every race of `season` with its scheduled start time, in round order.
+    ///
+    /// Completed past seasons stay cached in memory; the current or future
+    /// season refreshes after an hour.
     ///
     /// # Errors
     ///
     /// Returns an error if the request fails or any race's metadata cannot be parsed.
     pub async fn season_races(&self, season: u32) -> Result<Vec<ScheduledRace>> {
-        schedule::season_races(&self.http, season).await
+        let current_year = u32::try_from(Utc::now().year()).unwrap_or(0);
+        let is_past = season < current_year;
+        {
+            let cache = self.schedule_cache.read().await;
+            if let Some(entry) = cache.get(&season)
+                && (is_past || entry.fetched_at.elapsed() < CURRENT_SEASON_CACHE_TTL)
+            {
+                return Ok(entry.races.clone());
+            }
+        }
+        let races = schedule::season_races(&self.http, season).await?;
+        self.schedule_cache.write().await.insert(
+            season,
+            CachedSeason {
+                races: races.clone(),
+                fetched_at: Instant::now(),
+            },
+        );
+        Ok(races)
     }
 
     /// Set, replace, or inspect a user's podium prediction for the next race

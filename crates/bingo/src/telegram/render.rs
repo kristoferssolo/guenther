@@ -78,12 +78,15 @@ pub async fn send_entries(
     Ok(())
 }
 
+pub async fn render_card_png_async(card: &Card) -> Result<Vec<u8>> {
+    let card = card.clone();
+    tokio::task::spawn_blocking(move || render_card_png(&card)).await?
+}
+
 pub async fn send_card(bot: &Bot, chat_id: ChatId, card: &Card) -> Result<()> {
+    let png = render_card_png_async(card).await?;
     let photo = bot
-        .send_photo(
-            chat_id,
-            InputFile::memory(render_card_png(card)?).file_name("bingo-card.png"),
-        )
+        .send_photo(chat_id, InputFile::memory(png).file_name("bingo-card.png"))
         .await?;
     let text_result = bot
         .send_message(chat_id, render_card(card))

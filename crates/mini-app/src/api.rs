@@ -3,7 +3,7 @@
 //! or GIF
 
 use crate::{
-    MiniApp,
+    CachedReport, MiniApp, REPORT_CACHE_TTL,
     init_data::TelegramUser,
     media::{Media, MediaError, Videos},
 };
@@ -22,7 +22,7 @@ use guenther_wrapped::{
     GroupReport, Livery, PersonReport, RoundSummary, Seat, TopFile, WrappedError, WrappedReport,
 };
 use serde::Serialize;
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc, time::Instant};
 use tracing::{error, info, warn};
 use url::form_urlencoded;
 
@@ -133,7 +133,7 @@ pub async fn caller_report(
     headers: &HeaderMap,
     query: Option<&str>,
     now: DateTime<Utc>,
-) -> Result<(WrappedReport, TelegramUser), ApiError> {
+) -> Result<(Arc<WrappedReport>, TelegramUser), ApiError> {
     let user = authenticate(app, headers, now)?;
     let year = season_year(app, query, now)?;
     let report = busiest_chat_report(app, year, now).await?;
@@ -181,24 +181,41 @@ pub async fn busiest_chat_report(
     app: &MiniApp,
     year: u32,
     now: DateTime<Utc>,
-) -> Result<WrappedReport, ApiError> {
+) -> Result<Arc<WrappedReport>, ApiError> {
+    let mut cache = app.reports.lock().await;
+    let fresh = Instant::now();
+    if let Some(entry) = cache.get(&year)
+        && fresh.saturating_duration_since(entry.built_at) < REPORT_CACHE_TTL
+    {
+        return Ok(Arc::clone(&entry.report));
+    }
     let races = app.f1.season_races(year).await.map_err(|err| {
         error!(error = %ErrorChain(&err), year, "Failed to load the season schedule");
         ApiError::Internal
     })?;
-    match app
+    let report = match app
         .wrapped
         .busiest_chat_report(&app.f1, year, &races, now)
         .await
     {
-        Ok(Some(report)) => Ok(report),
-        Ok(None) => Err(ApiError::NoSeason),
-        Err(WrappedError::SeasonOutOfRange(_)) => Err(ApiError::BadSeason),
+        Ok(Some(report)) => Arc::new(report),
+        Ok(None) => return Err(ApiError::NoSeason),
+        Err(WrappedError::SeasonOutOfRange(_)) => return Err(ApiError::BadSeason),
         Err(err) => {
             error!(error = %ErrorChain(&err), year, "Failed to compute Wrapped");
-            Err(ApiError::Internal)
+            return Err(ApiError::Internal);
         }
-    }
+    };
+    cache.retain(|_, entry| fresh.saturating_duration_since(entry.built_at) < REPORT_CACHE_TTL);
+    cache.insert(
+        year,
+        CachedReport {
+            report: Arc::clone(&report),
+            built_at: Instant::now(),
+        },
+    );
+    drop(cache);
+    Ok(report)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

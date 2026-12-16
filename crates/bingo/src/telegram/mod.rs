@@ -16,15 +16,12 @@ pub use crate::telegram::callback::answer_callback;
 ///
 /// Returns an error if a user cannot be stored.
 pub async fn observe_message_users(store: &BingoStore, message: &Message) -> Result<()> {
-    let chat_id = message.chat.id;
-    for user in message.mentioned_users() {
-        if user.is_bot {
-            continue;
-        }
-        let known = KnownUser::from(user);
-        store.observe_user(chat_id, &known).await?;
-    }
-    Ok(())
+    let users: Vec<KnownUser> = message
+        .mentioned_users()
+        .filter(|user| !user.is_bot)
+        .map(KnownUser::from)
+        .collect();
+    store.observe_users(message.chat.id, &users).await
 }
 
 /// Run a `/bingo` command, replying with user-facing errors instead of returning them.

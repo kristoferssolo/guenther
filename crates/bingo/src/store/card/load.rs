@@ -1,10 +1,10 @@
 use crate::{
     error::{BingoError, Result},
-    model::{CELL_COUNT, Card, CardCell, CardId, Game, KnownUser, Position},
+    model::{CELL_COUNT, Card, CardCell, CardId, Game, GameId, KnownUser, Position},
     store::user_id_from_db,
 };
 use sqlx::SqliteConnection;
-use std::cmp::Ordering;
+use std::{cmp::Ordering, collections::HashMap};
 use teloxide::types::ChatId;
 
 #[derive(Debug)]
@@ -104,6 +104,87 @@ pub async fn fetch_card(connection: &mut SqliteConnection, card_id: CardId) -> R
     .ok_or_else(card_not_found)?;
     let cells = fetch_cells(connection, card_id).await?;
     row.into_card(cells)
+}
+
+/// Fetch every card in `game_id` with its cells in two SQLite queries.
+pub async fn fetch_cards(connection: &mut SqliteConnection, game_id: GameId) -> Result<Vec<Card>> {
+    let card_rows = sqlx::query_as!(
+        CardRow,
+        r#"
+        SELECT
+            c.id AS card_id,
+            c.user_id,
+            c.owner_name,
+            c.bingo_announced AS `bingo_announced: bool`,
+            g.id AS game_id,
+            g.chat_id,
+            g.slug,
+            g.name AS game_name,
+            g.description,
+            g.center_text,
+            g.state,
+            g.is_default AS `is_default: bool`,
+            u.username AS `known_username?`,
+            u.display_name AS `known_display_name?`
+        FROM
+            bingo_cards c
+            JOIN bingo_games g ON g.id = c.game_id
+            LEFT JOIN bingo_users u ON u.chat_id = g.chat_id
+            AND u.user_id = c.user_id
+        WHERE
+            c.game_id = ?
+        ORDER BY
+            c.id
+        "#,
+        game_id.get(),
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    if card_rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let cell_rows = sqlx::query!(
+        r#"
+        SELECT
+            cells.card_id,
+            cells.position,
+            cells.text,
+            cells.marked AS `marked: bool`,
+            cells.is_free AS `is_free: bool`
+        FROM
+            bingo_card_cells AS cells
+            JOIN bingo_cards AS c ON c.id = cells.card_id
+        WHERE
+            c.game_id = ?
+        ORDER BY
+            cells.card_id,
+            cells.position
+        "#,
+        game_id.get(),
+    )
+    .fetch_all(connection)
+    .await?;
+
+    let mut cells_by_card: HashMap<i64, Vec<CellRow>> = HashMap::with_capacity(card_rows.len());
+    for row in cell_rows {
+        cells_by_card
+            .entry(row.card_id)
+            .or_insert_with(|| Vec::with_capacity(CELL_COUNT))
+            .push(CellRow {
+                position: row.position,
+                text: row.text,
+                marked: row.marked,
+                is_free: row.is_free,
+            });
+    }
+
+    card_rows
+        .into_iter()
+        .map(|row| {
+            let cells = cells_by_card.remove(&row.card_id).unwrap_or_default();
+            row.into_card(convert_cells(cells)?)
+        })
+        .collect()
 }
 
 async fn fetch_cells(

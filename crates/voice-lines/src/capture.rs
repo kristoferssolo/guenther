@@ -2,14 +2,16 @@ use crate::{
     Result, VoiceLine, VoiceLines, VoiceLinesError, VoiceLinesFile, load_voice_lines_file,
     save_voice_lines_file,
 };
-use guenther_core::telegram_file::TelegramFiles;
-use std::path::Path;
+use guenther_core::{ffmpeg::Ffmpeg, telegram_file::TelegramFiles};
+use std::{ffi::OsStr, path::Path, time::Duration};
 use teloxide::{
     prelude::*,
     types::{FileId, InputFile, Message, Voice},
 };
 use tempfile::tempdir;
-use tokio::process::Command;
+use tokio::{task, time::timeout};
+
+const TRANSCODE_TIMEOUT: Duration = Duration::from_mins(2);
 
 impl VoiceLines {
     /// Record an incoming voice or audio message as a new voice line.
@@ -23,11 +25,11 @@ impl VoiceLines {
             return Ok(());
         };
 
-        let mut file = load_voice_lines_file(&self.path).await?;
         let line = match capture {
             CapturedLine::Voice(line) => line,
             CapturedLine::Audio(audio) => {
-                if contains_audio_source(&file, &audio) {
+                let existing = load_voice_lines_file(&self.path).await?;
+                if contains_audio_source(&existing, &audio) {
                     return Ok(());
                 }
                 convert_audio_to_voice_line(
@@ -40,6 +42,9 @@ impl VoiceLines {
                 .await?
             }
         };
+
+        let _save_guard = self.save_lock.lock().await;
+        let mut file = load_voice_lines_file(&self.path).await?;
         if contains_line(&file, &line) {
             return Ok(());
         }
@@ -53,7 +58,9 @@ impl VoiceLines {
         );
 
         file.voice_lines.push(line);
-        save_voice_lines_file(&self.path, &file).await
+        save_voice_lines_file(&self.path, &file).await?;
+        *self.cache.write().await = None;
+        Ok(())
     }
 }
 
@@ -142,7 +149,7 @@ async fn convert_audio_to_voice_line(
     files: &TelegramFiles,
     chat_id: ChatId,
     audio: AudioCapture,
-    ffmpeg: &Path,
+    ffmpeg: &Ffmpeg,
 ) -> Result<VoiceLine> {
     let source_file = bot
         .get_file(audio.file_id.clone())
@@ -152,10 +159,12 @@ async fn convert_audio_to_voice_line(
             source,
         })?;
 
-    let tempdir = tempdir().map_err(|source| VoiceLinesError::Io {
-        context: "prepare a temporary file for audio conversion",
-        source,
-    })?;
+    let tempdir = task::spawn_blocking(tempdir)
+        .await?
+        .map_err(|source| VoiceLinesError::Io {
+            context: "prepare a temporary file for audio conversion",
+            source,
+        })?;
     let input_path = tempdir.path().join("input");
     let output_path = tempdir.path().join("voice.ogg");
 
@@ -179,29 +188,26 @@ async fn convert_audio_to_voice_line(
 }
 
 async fn transcode_audio_to_voice(
-    ffmpeg: &Path,
+    ffmpeg: &Ffmpeg,
     input_path: &Path,
     output_path: &Path,
 ) -> Result<()> {
-    let output = Command::new(ffmpeg)
-        .args(["-y", "-i"])
-        .arg(input_path)
-        .args(["-vn", "-c:a", "libopus", "-b:a", "48k"])
-        .arg(output_path)
-        .output()
-        .await
-        .map_err(|source| VoiceLinesError::Io {
-            context: "run ffmpeg to convert audio into Telegram voice format",
-            source,
-        })?;
-
-    if output.status.success() {
-        return Ok(());
-    }
-
-    Err(VoiceLinesError::Ffmpeg(
-        String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-    ))
+    timeout(
+        TRANSCODE_TIMEOUT,
+        ffmpeg.run([
+            OsStr::new("-i"),
+            input_path.as_os_str(),
+            OsStr::new("-vn"),
+            OsStr::new("-c:a"),
+            OsStr::new("libopus"),
+            OsStr::new("-b:a"),
+            OsStr::new("48k"),
+            output_path.as_os_str(),
+        ]),
+    )
+    .await
+    .map_err(|_| VoiceLinesError::FfmpegTimeout)?
+    .map_err(VoiceLinesError::from)
 }
 
 #[cfg(test)]

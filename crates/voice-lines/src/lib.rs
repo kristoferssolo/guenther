@@ -1,10 +1,15 @@
 #[cfg(feature = "capture")]
-use guenther_core::telegram_file::{TelegramFileError, TelegramFiles};
+use guenther_core::{
+    config::FfmpegConfig,
+    ffmpeg::{Ffmpeg, FfmpegError},
+    telegram_file::{TelegramFileError, TelegramFiles},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     env, io,
     path::{Path, PathBuf},
     sync::Arc,
+    time::SystemTime,
 };
 #[cfg(feature = "capture")]
 use std::{fs::OpenOptions, io::Write};
@@ -16,14 +21,15 @@ use teloxide::{
 #[cfg(feature = "capture")]
 use tempfile::NamedTempFile;
 use thiserror::Error;
-use tokio::fs;
+use tokio::{fs, sync::RwLock};
 #[cfg(feature = "capture")]
-use tokio::task::{self, JoinError};
+use tokio::{
+    sync::Mutex,
+    task::{self, JoinError},
+};
 
 const MAX_INLINE_RESULTS: usize = 25;
 const DEFAULT_VOICE_LINES_PATH: &str = "voice_lines.toml";
-#[cfg(feature = "capture")]
-const DEFAULT_FFMPEG_BIN: &str = "ffmpeg";
 
 #[cfg(feature = "capture")]
 mod capture;
@@ -61,7 +67,11 @@ pub enum VoiceLinesError {
 
     #[cfg(feature = "capture")]
     #[error("ffmpeg failed to convert audio: {0}")]
-    Ffmpeg(String),
+    Ffmpeg(#[from] FfmpegError),
+
+    #[cfg(feature = "capture")]
+    #[error("ffmpeg timed out while converting audio")]
+    FfmpegTimeout,
 
     #[cfg(feature = "capture")]
     #[error("Telegram did not return a voice message after send_voice")]
@@ -91,24 +101,47 @@ struct VoiceLinesFile {
     voice_lines: Vec<VoiceLine>,
 }
 
+#[derive(Debug)]
+struct CachedVoiceLines {
+    modified: Option<SystemTime>,
+    len: u64,
+    lines: Arc<[VoiceLine]>,
+}
+
 /// Searches and optionally captures voice lines using startup-bound paths.
 #[derive(Debug, Clone)]
 pub struct VoiceLines {
     path: Arc<Path>,
+    cache: Arc<RwLock<Option<CachedVoiceLines>>>,
     #[cfg(feature = "capture")]
-    ffmpeg: Arc<Path>,
+    ffmpeg: Ffmpeg,
     #[cfg(feature = "capture")]
     telegram_files: TelegramFiles,
+    #[cfg(feature = "capture")]
+    save_lock: Arc<Mutex<()>>,
 }
 
 impl VoiceLines {
     pub fn from_env() -> Self {
+        #[cfg(feature = "capture")]
+        let ffmpeg = {
+            let mut config = FfmpegConfig::default();
+            if let Ok(bin) = env::var("FFMPEG_BIN")
+                && !bin.is_empty()
+            {
+                config.ffmpeg = PathBuf::from(bin);
+            }
+            Ffmpeg::new(&config)
+        };
         Self {
             path: env_path("VOICE_LINES_PATH", DEFAULT_VOICE_LINES_PATH),
+            cache: Arc::default(),
             #[cfg(feature = "capture")]
-            ffmpeg: env_path("FFMPEG_BIN", DEFAULT_FFMPEG_BIN),
+            ffmpeg,
             #[cfg(feature = "capture")]
             telegram_files: TelegramFiles::default(),
+            #[cfg(feature = "capture")]
+            save_lock: Arc::default(),
         }
     }
 
@@ -129,14 +162,47 @@ impl VoiceLines {
     ///
     /// Returns an error if the voice lines file cannot be read or parsed.
     pub async fn search(&self, query: &str) -> Result<Vec<VoiceLine>> {
-        let voice_lines = load_voice_lines_file(&self.path).await?.voice_lines;
+        let voice_lines = self.cached_voice_lines().await?;
         let needle = query.trim();
 
         Ok(voice_lines
-            .into_iter()
+            .iter()
             .filter(|line| needle.is_empty() || matches_query(line, needle))
             .take(MAX_INLINE_RESULTS)
+            .cloned()
             .collect())
+    }
+
+    async fn cached_voice_lines(&self) -> Result<Arc<[VoiceLine]>> {
+        let meta = match fs::metadata(&self.path).await {
+            Ok(meta) => Some((meta.modified().ok(), meta.len())),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+            Err(source) => {
+                return Err(VoiceLinesError::Io {
+                    context: "read the voice lines file",
+                    source,
+                });
+            }
+        };
+        let Some((modified, len)) = meta else {
+            return Ok(Arc::from([]));
+        };
+        {
+            let guard = self.cache.read().await;
+            if let Some(cached) = guard.as_ref()
+                && cached.modified == modified
+                && cached.len == len
+            {
+                return Ok(Arc::clone(&cached.lines));
+            }
+        }
+        let lines: Arc<[VoiceLine]> = load_voice_lines_file(&self.path).await?.voice_lines.into();
+        *self.cache.write().await = Some(CachedVoiceLines {
+            modified,
+            len,
+            lines: Arc::clone(&lines),
+        });
+        Ok(lines)
     }
 }
 
@@ -238,6 +304,9 @@ fn matches_query(line: &VoiceLine, needle: &str) -> bool {
 }
 
 fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
     needle.len() <= haystack.len()
         && haystack
             .as_bytes()
@@ -255,10 +324,13 @@ mod tests {
     fn voice_lines_at(path: PathBuf) -> VoiceLines {
         VoiceLines {
             path: path.into(),
+            cache: Arc::default(),
             #[cfg(feature = "capture")]
-            ffmpeg: PathBuf::from(DEFAULT_FFMPEG_BIN).into(),
+            ffmpeg: Ffmpeg::new(&FfmpegConfig::default()),
             #[cfg(feature = "capture")]
             telegram_files: TelegramFiles::default(),
+            #[cfg(feature = "capture")]
+            save_lock: Arc::default(),
         }
     }
 

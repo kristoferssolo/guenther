@@ -1,6 +1,7 @@
 use guenther_core::{telegram_file::TelegramFileError, utils::UserIdOutOfRange};
 use std::fmt;
 use thiserror::Error;
+use tokio::task::JoinError;
 
 pub type Result<T> = std::result::Result<T, BingoError>;
 
@@ -17,6 +18,9 @@ pub enum BingoError {
 
     #[error("Card image encoding failed: {0}")]
     Image(#[from] image::ImageError),
+
+    #[error("Card image render task failed: {0}")]
+    RenderTask(#[from] JoinError),
 
     #[error("Invalid bingo card layout: {0}")]
     InvalidCardLayout(String),

@@ -102,7 +102,7 @@ impl MusicPreviews {
     /// asked; tracks that cannot be played are left out.
     pub async fn tracks(&self, ids: &[u64], now: DateTime<Utc>) -> Vec<Track> {
         let fresh_after = now.timestamp().saturating_add(MIN_VALIDITY.num_seconds());
-        let cached: HashMap<u64, Track> = {
+        let mut cached: HashMap<u64, Track> = {
             let cache = self.lock();
             ids.iter()
                 .filter_map(|id| cache.get(id))
@@ -129,13 +129,14 @@ impl MusicPreviews {
             }
         }
         drop(cache);
-        let looked_up: HashMap<u64, Track> = looked_up
-            .into_iter()
-            .flatten()
-            .map(|track| (track.id, track))
-            .collect();
+        cached.extend(
+            looked_up
+                .into_iter()
+                .flatten()
+                .map(|track| (track.id, track)),
+        );
         ids.iter()
-            .filter_map(|id| cached.get(id).or_else(|| looked_up.get(id)))
+            .filter_map(|id| cached.get(id))
             .cloned()
             .collect()
     }
@@ -246,11 +247,11 @@ fn track_ids(query: Option<&str>) -> Result<Vec<u64>, ApiError> {
     for id in tracks.split(',') {
         let id = id.parse().map_err(|_| ApiError::BadRequest)?;
         if !ids.contains(&id) {
+            if ids.len() >= MAX_TRACKS {
+                return Err(ApiError::BadRequest);
+            }
             ids.push(id);
         }
-    }
-    if ids.len() > MAX_TRACKS {
-        return Err(ApiError::BadRequest);
     }
     Ok(ids)
 }

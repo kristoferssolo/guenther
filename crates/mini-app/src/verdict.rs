@@ -37,12 +37,12 @@ impl Verdicts {
     /// activity thresholds, and when no verdict is ready in time.
     pub async fn verdict(&self, report: &WrappedReport, person: &PersonReport) -> Option<String> {
         let key = verdict_key(report.chat_id, report.season, person)?;
-        let captioner = self.captioner.clone();
-        let season = report.season;
-        let person = person.clone();
         self.cache
-            .get_or_write(key, report.generated_at, async move {
-                captioner.verdict(season, &person).await
+            .get_or_write(key, report.generated_at, || {
+                let captioner = self.captioner.clone();
+                let season = report.season;
+                let person = person.clone();
+                async move { captioner.verdict(season, &person).await }
             })
             .await
     }
@@ -81,12 +81,15 @@ impl VerdictCache {
     /// nothing is stored and no other request is writing the verdict, and
     /// keeps running after [`VERDICT_WAIT`] so a slow verdict is ready next
     /// time.
-    async fn get_or_write(
+    async fn get_or_write<F>(
         &self,
         key: VerdictKey,
         as_of: DateTime<Utc>,
-        write: impl Future<Output = Result<String, LlmError>> + Send + 'static,
-    ) -> Option<String> {
+        write: impl FnOnce() -> F,
+    ) -> Option<String>
+    where
+        F: Future<Output = Result<String, LlmError>> + Send + 'static,
+    {
         if let Some(verdict) = self.stored(key).await? {
             return Some(verdict);
         }
@@ -96,9 +99,10 @@ impl VerdictCache {
             return Some(verdict);
         }
         let store = self.store.clone();
+        let future = write();
         let task = tokio::spawn(async move {
             let _claim = claim;
-            let verdict = write
+            let verdict = future
                 .await
                 .inspect_err(|err| {
                     warn!(error = %ErrorChain(err), user_id = key.user_id, "Failed to write the Wrapped verdict");
@@ -174,7 +178,10 @@ mod tests {
     use claims::{assert_none, assert_ok, assert_some_eq};
     use guenther_core::db;
     use guenther_wrapped::Attendance;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::{
+        pin::Pin,
+        sync::atomic::{AtomicBool, Ordering},
+    };
     use tokio::sync::{Notify, oneshot};
 
     const KEY: VerdictKey = VerdictKey {
@@ -211,18 +218,19 @@ mod tests {
         )))
     }
 
+    type VerdictFuture = Pin<Box<dyn Future<Output = Result<String, LlmError>> + Send>>;
+
     /// A verdict writer that records whether it ran.
     fn writer(
         result: Result<String, LlmError>,
-    ) -> (
-        Arc<AtomicBool>,
-        impl Future<Output = Result<String, LlmError>> + Send + 'static,
-    ) {
+    ) -> (Arc<AtomicBool>, impl FnOnce() -> VerdictFuture) {
         let ran = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&ran);
-        (ran, async move {
-            flag.store(true, Ordering::SeqCst);
-            result
+        (ran, move || {
+            Box::pin(async move {
+                flag.store(true, Ordering::SeqCst);
+                result
+            })
         })
     }
 
@@ -287,7 +295,7 @@ mod tests {
             let cache = cache.clone();
             let started = Arc::clone(&started);
             async move {
-                let write = async move {
+                let write = move || async move {
                     started.notify_one();
                     assert_ok!(released.await);
                     Ok("Box. Now.".to_owned())
