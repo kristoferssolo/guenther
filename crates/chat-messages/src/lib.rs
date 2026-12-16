@@ -16,7 +16,7 @@ use guenther_core::{
     db,
     utils::{MessageSender, UserIdOutOfRange, replied_to, text_or_caption, user_id_to_i64},
 };
-use sqlx::{SqliteExecutor, SqlitePool};
+use sqlx::{SqliteConnection, SqliteExecutor, SqlitePool};
 use std::collections::HashSet;
 use teloxide::types::{Chat, ChatId, Message, MessageId, Seconds, UserId};
 use thiserror::Error;
@@ -233,10 +233,11 @@ impl ChatMessages {
     }
 
     /// Stop recording `user_id` in `chat_id`, delete their stored messages,
-    /// reactions, and Wrapped verdicts there, and drop their id from replies
-    /// to them, for the opt-out command `command_message_id`. A command no
-    /// newer than the latest applied one changes nothing, so redelivered
-    /// updates cannot undo a newer choice.
+    /// reactions, and Wrapped verdicts there, also from Guenther's reply
+    /// threads, and drop their id from replies to them, for the opt-out
+    /// command `command_message_id`. A command no newer than the latest
+    /// applied one changes nothing, so redelivered updates cannot undo a newer
+    /// choice.
     ///
     /// # Errors
     ///
@@ -321,6 +322,7 @@ impl ChatMessages {
         )
         .execute(&mut *transaction)
         .await?;
+        clear_reply_threads(&mut transaction, chat_id, user_id).await?;
         sqlx::query!(
             r#"
             DELETE FROM
@@ -481,6 +483,48 @@ impl ChatMessages {
         .await?;
         Ok(hashes.into_iter().collect())
     }
+}
+
+/// Delete the messages of `user_id` from Guenther's reply threads in
+/// `chat_id`, with their media
+async fn clear_reply_threads(
+    connection: &mut SqliteConnection,
+    chat_id: ChatId,
+    user_id: i64,
+) -> Result<()> {
+    // Guenther's answers carry the media of the message they analysed, also
+    // after that message expired
+    sqlx::query!(
+        r#"
+        UPDATE
+            reply_messages
+        SET
+            media_kind = NULL,
+            media_file_id = NULL,
+            media_owner_id = NULL
+        WHERE
+            chat_id = ?
+            AND media_owner_id = ?
+        "#,
+        chat_id.0,
+        user_id,
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        r#"
+        DELETE FROM
+            reply_messages
+        WHERE
+            chat_id = ?
+            AND member_id = ?
+        "#,
+        chat_id.0,
+        user_id,
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 
 async fn insert_row<'e>(executor: impl SqliteExecutor<'e>, message: &ChatMessage) -> Result<bool> {

@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            media_kind,\n            media_file_id,\n            media_owner_id\n        FROM\n            reply_messages\n        WHERE\n            chat_id = ?\n            AND message_id = ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "media_kind",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reply_messages",
+            "name": "media_kind"
+          }
+        }
+      },
+      {
+        "name": "media_file_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reply_messages",
+            "name": "media_file_id"
+          }
+        }
+      },
+      {
+        "name": "media_owner_id",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "reply_messages",
+            "name": "media_owner_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "928f3905063934f7b86c7dc3377950e3eb083ceaa4e800d4d4c49d91415de768"
+}

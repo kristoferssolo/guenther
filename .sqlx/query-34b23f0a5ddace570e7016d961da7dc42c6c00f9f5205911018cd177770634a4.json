@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n            SELECT\n                message_id AS \"message_id: i32\",\n                sender_name,\n                kind,\n                text,\n                sticker_emoji\n            FROM\n                chat_messages\n            WHERE\n                chat_id = ?\n                AND created_at >= ?\n                AND message_id < ?\n                AND sender_is_bot = 0\n            ORDER BY\n                created_at DESC,\n                message_id DESC\n            LIMIT\n                ?\n            ",
+  "query": "\n            SELECT\n                message_id AS \"message_id: i32\",\n                sender_id,\n                sender_name,\n                kind,\n                text,\n                sticker_emoji\n            FROM\n                chat_messages\n            WHERE\n                chat_id = ?\n                AND created_at >= ?\n                AND message_id < ?\n                AND sender_is_bot = 0\n            ORDER BY\n                created_at DESC,\n                message_id DESC\n            LIMIT\n                ?\n            ",
   "describe": {
     "columns": [
       {
@@ -15,8 +15,19 @@
         }
       },
       {
-        "name": "sender_name",
+        "name": "sender_id",
         "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "sender_id"
+          }
+        }
+      },
+      {
+        "name": "sender_name",
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +38,7 @@
       },
       {
         "name": "kind",
-        "ordinal": 2,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +49,7 @@
       },
       {
         "name": "text",
-        "ordinal": 3,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +60,7 @@
       },
       {
         "name": "sticker_emoji",
-        "ordinal": 4,
+        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -66,9 +77,10 @@
       false,
       false,
       false,
+      false,
       true,
       true
     ]
   },
-  "hash": "95af6eec90cddb85e66f6716546b82b9cef2b5d9e75b92ee4dd2f4988dac3343"
+  "hash": "34b23f0a5ddace570e7016d961da7dc42c6c00f9f5205911018cd177770634a4"
 }

@@ -1067,6 +1067,7 @@ dependencies = [
  "chrono",
  "claims",
  "futures",
+ "guenther-chat-messages",
  "guenther-core",
  "guenther-media",
  "guenther-web-page",

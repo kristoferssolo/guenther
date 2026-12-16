@@ -134,7 +134,7 @@ mod tests {
     use rstest::rstest;
     use serde_json::{Value, json};
     use sqlx::SqlitePool;
-    use teloxide::types::Message;
+    use teloxide::types::{Message, UserId};
 
     const CHAT: ChatId = ChatId(-100);
     const SENT_AT: i64 = 1_763_035_200;
@@ -189,6 +189,7 @@ mod tests {
                         chat_id: CHAT,
                         parent: None,
                         member_message_id: MessageId(member_id),
+                        member_id: UserId(7),
                         member_name: "Anna",
                         member_text: text,
                         answer_message_id: MessageId(answer_id),
