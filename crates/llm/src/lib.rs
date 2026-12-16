@@ -93,6 +93,8 @@ pub enum Conversation {
 #[derive(Debug, Clone)]
 pub struct ReplyRequest {
     pub conversation: Conversation,
+    /// Media of the member's message itself
+    pub reply_media: Vec<LocalMedia>,
     /// Media Guenther posted when the thread started, or the media of the
     /// analysed message.
     pub media: Vec<LocalMedia>,
@@ -206,7 +208,14 @@ impl Captioner {
     /// or the answer is not usable.
     pub async fn reply(&self, request: &ReplyRequest) -> Result<ReplyAnswer> {
         let work_dir = tempdir()?;
-        let visuals = self.tools.prepare(&request.media, work_dir.path()).await;
+        // The member's own media comes first, so it is what the visual budget
+        // covers in full.
+        let media = [request.reply_media.as_slice(), &request.media].concat();
+        let visuals = self.tools.prepare(&media, work_dir.path()).await;
+        let reply_visual_count = visuals
+            .iter()
+            .filter(|visual| visual.item_index < request.reply_media.len())
+            .count();
         let style_examples = self.comments.sample(STYLE_EXAMPLE_COUNT);
         let context = ReplyContext {
             conversation: &request.conversation,
@@ -215,7 +224,8 @@ impl Captioner {
             reply_text: &request.reply_text,
             linked_page: request.linked_page.as_ref(),
             style_examples: &style_examples,
-            visual_count: visuals.len(),
+            reply_visual_count,
+            visual_count: visuals.len().saturating_sub(reply_visual_count),
         };
         let system = reply_system_prompt(&self.prompts.active_set().await?, &request.sticker_emoji);
         let answer = self.request(&system, context.render(), visuals).await?;

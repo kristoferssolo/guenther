@@ -32,6 +32,8 @@ pub struct LocalMedia {
 /// A model input part with a short label telling the model what it is.
 #[derive(Debug)]
 pub struct LabeledPart {
+    /// Position of the media item among those prepared
+    pub item_index: usize,
     pub label: String,
     pub part: ContentPart,
 }
@@ -109,12 +111,12 @@ impl MediaTools {
     pub async fn prepare(&self, media: &[LocalMedia], work_dir: &Path) -> Vec<LabeledPart> {
         let plans = self.plan(media.iter().map(|item| item.kind));
         let mut parts = Vec::new();
-        for ((number, item), plan) in (1_u32..).zip(media).zip(plans) {
-            match self.prepare_item(number, item, plan, work_dir).await {
+        for ((item_index, item), plan) in media.iter().enumerate().zip(plans) {
+            match self.prepare_item(item_index, item, plan, work_dir).await {
                 Ok(item_parts) => parts.extend(item_parts),
                 Err(err) => warn!(
                     error = %ErrorChain(&err),
-                    item = number,
+                    item = item_index.saturating_add(1),
                     "Skipping media item for the LLM caption"
                 ),
             }
@@ -124,42 +126,46 @@ impl MediaTools {
 
     async fn prepare_item(
         &self,
-        number: u32,
+        item_index: usize,
         item: &LocalMedia,
         plan: VisualPlan,
         work_dir: &Path,
     ) -> Result<Vec<LabeledPart>> {
+        let number = item_index.saturating_add(1);
         match plan {
             VisualPlan::Image => {
                 let bytes = fs::read(&item.path).await?;
                 let mime_type = detect_mime(&bytes, "image/")?;
                 Ok(vec![LabeledPart {
+                    item_index,
                     label: format!("Item {number}, image:"),
                     part: ContentPart::image(mime_type, &bytes),
                 }])
             }
             VisualPlan::Video => {
                 if fs::metadata(&item.path).await?.len() > VIDEO_INPUT_MAX_BYTES {
-                    return self.frames(number, &item.path, 1, work_dir).await;
+                    return self.frames(item_index, &item.path, 1, work_dir).await;
                 }
                 let bytes = fs::read(&item.path).await?;
                 let mime_type = detect_mime(&bytes, "video/").unwrap_or(DEFAULT_VIDEO_MIME_TYPE);
                 Ok(vec![LabeledPart {
+                    item_index,
                     label: format!("Item {number}, video:"),
                     part: ContentPart::video(mime_type, &bytes),
                 }])
             }
-            VisualPlan::Frames(count) => self.frames(number, &item.path, count, work_dir).await,
+            VisualPlan::Frames(count) => self.frames(item_index, &item.path, count, work_dir).await,
         }
     }
 
     async fn frames(
         &self,
-        number: u32,
+        item_index: usize,
         input: &Path,
         count: u32,
         work_dir: &Path,
     ) -> Result<Vec<LabeledPart>> {
+        let number = item_index.saturating_add(1);
         let timestamps = frame_timestamps(self.ffmpeg.probe_duration(input).await, count);
         let total = timestamps.len();
         let extractions = (1_usize..).zip(timestamps).map(|(frame, timestamp)| {
@@ -168,6 +174,7 @@ impl MediaTools {
                 self.extract_frame(input, timestamp, &output_path).await?;
                 let bytes = fs::read(&output_path).await?;
                 Ok::<_, LlmError>(LabeledPart {
+                    item_index,
                     label: format!("Item {number}, video frame {frame} of {total}:"),
                     part: ContentPart::image(FRAME_MIME_TYPE, &bytes),
                 })
@@ -252,6 +259,25 @@ mod tests {
         assert_ok_eq!(detect_mime(&png, "image/"), "image/png");
         assert!(detect_mime(&png, "video/").is_err());
         assert!(detect_mime(b"plain text", "image/").is_err());
+    }
+
+    #[tokio::test]
+    async fn parts_keep_their_item_index_when_an_earlier_item_fails() {
+        let dir = assert_ok!(tempdir());
+        let broken = dir.path().join("broken");
+        let image = dir.path().join("image");
+        assert_ok!(fs::write(&broken, "plain text").await);
+        assert_ok!(fs::write(&image, b"\x89PNG\r\n\x1a\n").await);
+
+        let tools = MediaTools::new(Ffmpeg::new(&FfmpegConfig::default()), false);
+        let media = [broken, image].map(|path| LocalMedia { path, kind: Image });
+        let parts = tools.prepare(&media, dir.path()).await;
+
+        let items = parts
+            .iter()
+            .map(|part| (part.item_index, part.label.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(items, [(1, "Item 2, image:")]);
     }
 
     /// Needs ffmpeg and ffprobe on `PATH`.
