@@ -36,7 +36,9 @@ use tracing::{Instrument, Span, debug, error, error_span, info, warn};
 use guenther::handler::{RecentChat, ReplyResponder};
 use guenther_core::telegram_file::TelegramFiles;
 #[cfg(feature = "llm-captions")]
-use guenther_llm::{Captioner, prompt_store::PromptStore, reply_threads::ReplyThreads};
+use guenther_llm::{
+    Captioner, learned_lines::LearnedLines, prompt_store::PromptStore, reply_threads::ReplyThreads,
+};
 #[cfg(feature = "llm-captions")]
 use guenther_mini_app::Verdicts;
 #[cfg(feature = "llm-captions")]
@@ -286,6 +288,7 @@ fn enable_llm(
         ffmpeg.clone(),
         comments.clone(),
         PromptStore::new(pool.clone()),
+        LearnedLines::new(pool.clone()),
         owner,
     )?;
     let threads = ReplyThreads::new(pool.clone());

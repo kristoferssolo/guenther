@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            INSERT INTO\n                guenther_answers (chat_id, message_id, text)\n            VALUES\n                (?, ?, ?)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "1fba7fd934221786cb57ae197befec41e529b13c8c3c4446a9df285b5a69d307"
+}

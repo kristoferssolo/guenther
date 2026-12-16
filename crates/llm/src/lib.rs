@@ -5,6 +5,7 @@
 //! keep that static caption, so captioning never blocks delivery for long.
 
 mod error;
+pub mod learned_lines;
 mod media;
 mod openrouter;
 mod prompt;
@@ -20,6 +21,7 @@ pub use crate::{
 };
 
 use crate::{
+    learned_lines::LearnedLines,
     media::{LabeledPart, MediaTools},
     openrouter::{ContentPart, OpenRouterClient},
     prompt::{
@@ -33,19 +35,21 @@ use guenther_core::{
     comments::Comments,
     config::{OpenRouterConfig, Platform},
     ffmpeg::Ffmpeg,
+    telemetry::ErrorChain,
     utils::MediaKind,
 };
 use guenther_web_page::WebPage;
 use guenther_wrapped::PersonReport;
 use std::{sync::Arc, time::Duration};
-use teloxide::types::UserId;
+use teloxide::types::{ChatId, UserId};
 use tempfile::tempdir;
-use tracing::debug;
+use tracing::{debug, warn};
 use url::Url;
 
 /// Everything the model sees about one shared link.
 #[derive(Debug, Clone)]
 pub struct CaptionRequest {
+    pub chat_id: ChatId,
     pub platform: Platform,
     pub sender_id: Option<UserId>,
     pub sender_name: Option<String>,
@@ -93,6 +97,7 @@ pub enum Conversation {
 /// Everything the model sees about a chat member's reply to Guenther.
 #[derive(Debug, Clone)]
 pub struct ReplyRequest {
+    pub chat_id: ChatId,
     pub conversation: Conversation,
     /// Media of the member's message itself
     pub reply_media: Vec<LocalMedia>,
@@ -118,14 +123,16 @@ pub struct Captioner {
     tools: MediaTools,
     comments: Arc<Comments>,
     prompts: PromptStore,
+    learned_lines: LearnedLines,
     initial_wait: Duration,
     /// The bot owner, whom Guenther does not insult.
     owner: Option<UserId>,
 }
 
 impl Captioner {
-    /// Build a captioner that takes its style examples from `comments`, its
-    /// system prompts from `prompts`, and goes easy on `owner`.
+    /// Build a captioner that takes its style examples from `comments` and
+    /// `learned_lines`, its system prompts from `prompts`, and goes easy on
+    /// `owner`.
     ///
     /// # Errors
     ///
@@ -135,6 +142,7 @@ impl Captioner {
         ffmpeg: Ffmpeg,
         comments: Arc<Comments>,
         prompts: PromptStore,
+        learned_lines: LearnedLines,
         owner: Option<UserId>,
     ) -> Result<Self> {
         Ok(Self {
@@ -142,6 +150,7 @@ impl Captioner {
             tools: MediaTools::new(ffmpeg, config.video_input),
             comments,
             prompts,
+            learned_lines,
             initial_wait: config.caption_wait,
             owner,
         })
@@ -154,6 +163,29 @@ impl Captioner {
     /// The store the system prompts come from.
     pub const fn prompts(&self) -> &PromptStore {
         &self.prompts
+    }
+
+    /// The store of Guenther's answers that the chats' reactions rate.
+    pub const fn learned_lines(&self) -> &LearnedLines {
+        &self.learned_lines
+    }
+
+    /// Well-received answers from `chat_id` and enough `comments.txt` lines to
+    /// make `STYLE_EXAMPLE_COUNT` style examples. Without learned lines, or
+    /// when they cannot be read, all of them come from `comments.txt`.
+    async fn style_examples(&self, chat_id: ChatId) -> (Vec<String>, Vec<&str>) {
+        let learned = self
+            .learned_lines
+            .sample(chat_id)
+            .await
+            .unwrap_or_else(|err| {
+                warn!(error = %ErrorChain(&err), "Failed to load the learned style examples");
+                Vec::new()
+            });
+        let comments = self
+            .comments
+            .sample(STYLE_EXAMPLE_COUNT.saturating_sub(learned.len()));
+        (learned, comments)
     }
 
     /// The `OpenRouter` model id that writes the captions.
@@ -184,7 +216,7 @@ impl Captioner {
     pub async fn caption(&self, request: &CaptionRequest) -> Result<String> {
         let work_dir = tempdir()?;
         let visuals = self.tools.prepare(&request.media, work_dir.path()).await;
-        let style_examples = self.comments.sample(STYLE_EXAMPLE_COUNT);
+        let (learned_lines, style_examples) = self.style_examples(request.chat_id).await;
         let context = PromptContext {
             platform: request.platform,
             sender_name: request.sender_name.as_deref(),
@@ -192,6 +224,7 @@ impl Captioner {
             message_text: request.message_text.as_deref(),
             source_text: request.source_text.as_deref(),
             style_examples: &style_examples,
+            learned_lines: &learned_lines,
             visual_count: visuals.len(),
         };
 
@@ -219,7 +252,7 @@ impl Captioner {
             .iter()
             .filter(|visual| visual.item_index < request.reply_media.len())
             .count();
-        let style_examples = self.comments.sample(STYLE_EXAMPLE_COUNT);
+        let (learned_lines, style_examples) = self.style_examples(request.chat_id).await;
         let context = ReplyContext {
             conversation: &request.conversation,
             replier_name: request.replier_name.as_deref(),
@@ -228,6 +261,7 @@ impl Captioner {
             recent_chat: &request.recent_chat,
             linked_page: request.linked_page.as_ref(),
             style_examples: &style_examples,
+            learned_lines: &learned_lines,
             reply_visual_count,
             visual_count: visuals.len().saturating_sub(reply_visual_count),
         };
