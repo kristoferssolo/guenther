@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        DELETE FROM\n            reply_messages\n        WHERE\n            chat_id = ?\n            AND member_id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "746cdf64f19d10210303734ea33c4b73a258848e3fc2b1576bac7374ae1fee2a"
+}

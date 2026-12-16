@@ -93,6 +93,8 @@ enum ReplyTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AnalysedMessage {
     message_id: MessageId,
+    /// Its sender; `None` for Guenther's messages and channel posts
+    member_id: Option<UserId>,
     message: ThreadMessage,
     media: Option<CachedMedia>,
 }
@@ -229,6 +231,7 @@ impl BotReply {
                         Speaker::Guenther => None,
                         Speaker::Member(name) => Some(name),
                     },
+                    member_id: subject.member_id,
                     text: subject.message.text.as_deref(),
                     media: subject.media.as_ref(),
                 }),
@@ -240,6 +243,7 @@ impl BotReply {
             chat_id: self.chat_id,
             parent,
             member_message_id,
+            member_id: self.replier_id,
             member_name: &self.replier_name,
             member_text,
             answer_message_id: answer.id,
@@ -268,6 +272,11 @@ impl AnalysedMessage {
         };
         Self {
             message_id: msg.id,
+            member_id: msg
+                .from
+                .as_ref()
+                .map(|user| user.id)
+                .filter(|&user_id| user_id != bot_id),
             message: ThreadMessage {
                 speaker,
                 text: text_or_caption(msg)
@@ -911,6 +920,7 @@ mod tests {
             ReplyTarget::Analysis {
                 subject: AnalysedMessage {
                     message_id: MessageId(1),
+                    member_id: Some(UserId(8)),
                     message: ThreadMessage {
                         speaker: Speaker::Member("Janis".to_owned()),
                         text: None,
@@ -1071,6 +1081,7 @@ mod tests {
             ReplyTarget::Analysis {
                 subject: AnalysedMessage {
                     message_id: MessageId(1),
+                    member_id: Some(UserId(8)),
                     message: ThreadMessage {
                         speaker: Speaker::Member("Kristofers".to_owned()),
                         text: Some("Kowalski, analysis".to_owned()),
@@ -1119,6 +1130,7 @@ mod tests {
             ReplyTarget::Analysis {
                 subject: AnalysedMessage {
                     message_id: MessageId(1),
+                    member_id: Some(UserId(8)),
                     message: ThreadMessage {
                         speaker: Speaker::Member("Kristofers".to_owned()),
                         text: Some("(sticker 🚬)".to_owned()),
@@ -1170,6 +1182,7 @@ mod tests {
         let parent = assert_some!(exchange.parent);
         assert_eq!(parent.message_id, MessageId(1));
         assert_none!(parent.member_name);
+        assert_none!(parent.member_id);
         assert_some_eq!(parent.text, "Box. Now.");
         assert_eq!(exchange.member_message_id, MessageId(2));
         assert_eq!(exchange.member_text, "/analysis");

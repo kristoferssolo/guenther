@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE\n            reply_messages\n        SET\n            media_kind = NULL,\n            media_file_id = NULL\n        WHERE\n            chat_id = ?1\n            AND media_file_id IN (\n                SELECT\n                    media_file_id\n                FROM\n                    reply_messages\n                WHERE\n                    chat_id = ?1\n                    AND member_id = ?2\n            )\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "61cd39fd8ff763dce72b53d06679c82b49074e26d155307613bea5297f407d41"
+}

@@ -14,7 +14,7 @@ Mini App requests verify Telegram `initData` (24-hour window). Callers see their
 
 ## Opting out
 
-- `/wrapped optout`: stop recording your messages and reactions in this chat and delete the ones already recorded here. This does not touch the [delivered link log](commands.md#user-commands), stored reply threads, or [Guenther's saved answers](commands.md#learned-style).
+- `/wrapped optout`: stop recording your messages and reactions in this chat and delete the ones already recorded here, also from [Guenther's reply threads](commands.md#recent-chat-context). This does not touch the [delivered link log](commands.md#user-commands) or [Guenther's saved answers](commands.md#learned-style).
 - `/wrapped optin`: resume recording in this chat.
 
 Guenther replies directly to your command in the group (visible to other members) and posts no other announcement.

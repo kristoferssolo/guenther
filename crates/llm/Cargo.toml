@@ -27,6 +27,7 @@ url.workspace = true
 
 [dev-dependencies]
 claims.workspace = true
+guenther-chat-messages.workspace = true
 rstest.workspace = true
 serde_json.workspace = true
 

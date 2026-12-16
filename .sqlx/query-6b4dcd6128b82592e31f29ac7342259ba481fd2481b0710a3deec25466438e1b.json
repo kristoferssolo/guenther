@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO\n            reply_messages (\n                chat_id,\n                message_id,\n                parent_message_id,\n                member_name,\n                text,\n                media_kind,\n                media_file_id,\n                created_at,\n                member_id\n            )\n        SELECT\n            ?1,\n            ?2,\n            ?3,\n            ?4,\n            ?5,\n            ?6,\n            ?7,\n            ?8,\n            ?9\n        WHERE\n            NOT EXISTS (\n                SELECT\n                    1\n                FROM\n                    chat_message_optouts\n                WHERE\n                    chat_id = ?1\n                    AND user_id = ?9\n                    AND (\n                        recorded_since IS NULL\n                        OR ?2 < recorded_from_message_id\n                    )\n            ) ON CONFLICT (chat_id, message_id) DO\n        UPDATE\n        SET\n            text = excluded.text\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "6b4dcd6128b82592e31f29ac7342259ba481fd2481b0710a3deec25466438e1b"
+}

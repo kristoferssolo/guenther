@@ -14,7 +14,7 @@ Anyone in a chat can run these commands:
 - `/predict [P1 P2 P3]`: set or replace your podium pick before race start, or view your current pick and lock time.
 - `/predictions`: chat F1 prediction standings and last scored race.
 - `/stats [week|month|year|all]`: delivered links per sender and platform, plus repeated links; defaults to `all`.
-- `/wrapped optout`, `/wrapped optin`: stop or resume [Wrapped](wrapped.md) recording in this chat; opting out also deletes your recorded messages and reactions there and keeps your messages out of the [recent chat](#recent-chat-context) sent with Guenther's answers.
+- `/wrapped optout`, `/wrapped optin`: stop or resume [Wrapped](wrapped.md) recording in this chat; opting out also deletes your recorded messages and reactions there, also from Guenther's reply threads, and keeps your messages out of the [recent chat](#recent-chat-context) sent with Guenther's answers.
 - `/wrapped album [season]`: send your Wrapped PNG album (or one-slide summary below thresholds) for the busiest recorded chat; `season` defaults to the current year. Sent only in that chat or in a private chat because it names other members.
 - `/bingo`: [F1 bingo](bingo.md) help (`bingo` feature).
 - `/analysis [your question]`: reply to any message for an in-character analysis of its text, first link, and photo, video, or GIF (`llm-captions` + OpenRouter). Shares `OPENROUTER_REPLY_COOLDOWN_SECS` (dropped during cooldown); replies continue the thread.
@@ -67,7 +67,7 @@ In groups, replies, mentions, and `/analysis` also send the model up to 30 messa
 
 Each message is cut at 300 characters and the section at about 4000, dropping the oldest messages first. Media is sent only as a label, such as `(photo)` or `(sticker <emoji>)`, with its caption. Messages already in the thread, analysed messages, and messages from other bots are left out. Media captions and Wrapped verdicts get no chat background.
 
-`/wrapped optout` keeps a member's messages out of this background. It does not clear what they wrote to Guenther, or messages he analysed, from stored reply threads.
+`/wrapped optout` keeps a member's messages out of this background. It also deletes what they wrote to Guenther, and their messages he analysed with their media, from stored reply threads, and stops storing them there. He still answers members who opted out, but does not remember their side of the conversation.
 
 ### Learned style
 
