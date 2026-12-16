@@ -146,6 +146,11 @@ impl MessageSender {
     }
 }
 
+/// The first word of a person's `full_name`, which leaves out their surname
+pub fn first_name(full_name: &str) -> &str {
+    full_name.split_whitespace().next().unwrap_or(full_name)
+}
+
 /// The first word of `input` and the trimmed rest, which keeps its inner
 /// line breaks, for parsing command arguments.
 pub fn split_first_word(input: &str) -> (&str, &str) {

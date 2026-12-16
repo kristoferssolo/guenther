@@ -63,7 +63,7 @@ Requires `llm-captions`, `OPENROUTER_API_KEY`, and `OPENROUTER_MODEL`. Requests 
 
 ### Recent chat context
 
-In groups, replies, mentions, and `/analysis` also send the model up to 30 messages from the 6 hours before the message being answered: members' names with their recorded messages, and Guenther's own answers. This means messages from members who never addressed Guenther also go to OpenRouter.
+In groups, replies, mentions, and `/analysis` also send the model up to 30 messages from the 6 hours before the message being answered: members' first names with their recorded messages, and Guenther's own answers. This means messages from members who never addressed Guenther also go to OpenRouter.
 
 Each message is cut at 300 characters and the section at about 4000, dropping the oldest messages first. Media is sent only as a label, such as `(photo)` or `(sticker <emoji>)`, with its caption. Messages already in the thread, analysed messages, and messages from other bots are left out. Media captions and Wrapped verdicts get no chat background.
 

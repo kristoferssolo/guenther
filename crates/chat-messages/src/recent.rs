@@ -1,12 +1,13 @@
 use crate::{ChatMessageKind, ChatMessages, Result};
 use chrono::{DateTime, Utc};
-use guenther_core::db;
+use guenther_core::{db, utils::first_name};
 use teloxide::types::{ChatId, MessageId};
 
 /// One stored group message, as context for a later one
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecentMessage {
     pub message_id: MessageId,
+    /// The sender's first name, or the title of the chat that sent it
     pub sender_name: String,
     pub kind: ChatMessageKind,
     /// Message text or media caption
@@ -35,6 +36,7 @@ impl ChatMessages {
             r#"
             SELECT
                 message_id AS "message_id: i32",
+                sender_id,
                 sender_name,
                 kind,
                 text,
@@ -63,7 +65,12 @@ impl ChatMessages {
             .into_iter()
             .map(|row| RecentMessage {
                 message_id: MessageId(row.message_id),
-                sender_name: row.sender_name,
+                // Messages sent on behalf of a chat carry its negative id
+                sender_name: if row.sender_id < 0 {
+                    row.sender_name
+                } else {
+                    first_name(&row.sender_name).to_owned()
+                },
                 kind: row.kind.parse().unwrap_or(ChatMessageKind::Other),
                 text: row.text,
                 sticker_emoji: row.sticker_emoji,
@@ -120,6 +127,36 @@ mod tests {
 
         assert_eq!(recent_ids(&store, 10).await, [4, 3, 2]);
         assert_eq!(recent_ids(&store, 2).await, [4, 3]);
+    }
+
+    #[tokio::test]
+    async fn recent_leaves_out_surnames_but_keeps_chat_titles() {
+        let store = store().await;
+        let chat = json!({ "id": CHAT.0, "type": "supergroup", "title": "Pit Wall" });
+        let person = json!({
+            "message_id": 1,
+            "date": SENT_AT,
+            "chat": chat,
+            "from": { "id": ALICE, "is_bot": false, "first_name": "Alice", "last_name": "Smith" },
+            "text": "hi",
+        });
+        let anonymous_admin = json!({
+            "message_id": 2,
+            "date": SENT_AT,
+            "chat": chat,
+            "sender_chat": chat,
+            "text": "hi",
+        });
+        for message in [person, anonymous_admin] {
+            let message: Message = assert_ok!(serde_json::from_value(message));
+            assert!(assert_ok!(store.record_message(&message).await));
+        }
+
+        let names = assert_ok!(store.recent(CHAT, MessageId(3), timestamp_at(0), 10).await)
+            .into_iter()
+            .map(|message| message.sender_name)
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["Pit Wall", "Alice"]);
     }
 
     #[tokio::test]
