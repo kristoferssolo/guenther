@@ -321,23 +321,27 @@ impl ReplyThreads {
         let member_message_id = i64::from(exchange.member_message_id.0);
         let answer_id = i64::from(exchange.answer_message_id.0);
         let mut media = exchange.media.cloned();
+        let mut media_owner_id = None;
 
         let mut transaction = self.pool.begin().await?;
         if let Some(parent) = exchange.parent {
+            media_owner_id = parent.member_id.map(user_id_to_i64).transpose()?;
             let row = Row {
                 message_id: i64::from(parent.message_id.0),
                 parent_message_id: None,
-                member_id: parent.member_id.map(user_id_to_i64).transpose()?,
+                member_id: media_owner_id,
                 member_name: parent.member_name,
                 text: parent.text,
                 media: parent.media,
+                media_owner_id,
             };
             if !insert(&mut transaction, chat_id, &created_at, row).await? {
                 media = None;
             } else if parent.media != exchange.media {
                 // Media from earlier in the thread may have been cleared by an
                 // opt-out since the thread was loaded
-                media = stored_media(&mut transaction, chat_id, row.message_id).await?;
+                (media, media_owner_id) =
+                    stored_media(&mut transaction, chat_id, row.message_id).await?;
             }
         }
         let member = Row {
@@ -347,6 +351,7 @@ impl ReplyThreads {
             member_name: Some(exchange.member_name),
             text: Some(exchange.member_text),
             media: None,
+            media_owner_id: None,
         };
         insert(&mut transaction, chat_id, &created_at, member).await?;
         let answer = Row {
@@ -356,6 +361,7 @@ impl ReplyThreads {
             member_name: None,
             text: Some(exchange.answer_text),
             media: media.as_ref(),
+            media_owner_id,
         };
         insert(&mut transaction, chat_id, &created_at, answer).await?;
         if let Some((follow_up_id, follow_up_text)) = exchange.follow_up {
@@ -394,6 +400,9 @@ struct Row<'a> {
     member_name: Option<&'a str>,
     text: Option<&'a str>,
     media: Option<&'a CachedMedia>,
+    /// The member who sent `media`, which answers carry on after that
+    /// member's message expires; `None` for Guenther's media
+    media_owner_id: Option<i64>,
 }
 
 /// Insert `row` unless its member opted out, and return whether it is stored.
@@ -408,6 +417,7 @@ async fn insert(
 ) -> Result<bool> {
     let media_kind = row.media.map(|media| <&str>::from(media.kind));
     let media_file_id = row.media.map(|media| media.file_id.as_str());
+    let media_owner_id = row.media.and(row.media_owner_id);
     let stored = sqlx::query!(
         r#"
         INSERT INTO
@@ -420,7 +430,8 @@ async fn insert(
                 media_kind,
                 media_file_id,
                 created_at,
-                member_id
+                member_id,
+                media_owner_id
             )
         SELECT
             ?1,
@@ -431,7 +442,8 @@ async fn insert(
             ?6,
             ?7,
             ?8,
-            ?9
+            ?9,
+            ?10
         WHERE
             NOT EXISTS (
                 SELECT
@@ -459,23 +471,25 @@ async fn insert(
         media_file_id,
         created_at,
         row.member_id,
+        media_owner_id,
     )
     .execute(connection)
     .await?;
     Ok(stored.rows_affected() > 0)
 }
 
-/// The media stored with `message_id`
+/// The media stored with `message_id`, and the member who sent it
 async fn stored_media(
     connection: &mut SqliteConnection,
     chat_id: i64,
     message_id: i64,
-) -> Result<Option<CachedMedia>> {
+) -> Result<(Option<CachedMedia>, Option<i64>)> {
     let row = sqlx::query!(
         r#"
         SELECT
             media_kind,
-            media_file_id
+            media_file_id,
+            media_owner_id
         FROM
             reply_messages
         WHERE
@@ -487,7 +501,8 @@ async fn stored_media(
     )
     .fetch_one(connection)
     .await?;
-    cached_media(row.media_kind.as_deref(), row.media_file_id.as_deref())
+    let media = cached_media(row.media_kind.as_deref(), row.media_file_id.as_deref())?;
+    Ok((media, row.media_owner_id))
 }
 
 /// The oldest timestamp still kept at `now`.
@@ -795,6 +810,27 @@ mod tests {
             None,
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn opting_out_clears_media_that_outlived_the_members_message() {
+        let t = TestThreads::new().await;
+        let messages = ChatMessages::new(t.0.pool.clone());
+        let analysis = analyse_annas_video(&t).await;
+        let answer = t
+            .reply(Some(&analysis), (4, "Ben", "really?"), (5, "Really."), 20)
+            .await;
+        // Day 26 prunes Anna's message of day 10
+        let answer = t
+            .reply(Some(&answer), (6, "Ben", "still?"), (7, "Still."), 26)
+            .await;
+        let thread = assert_ok!(t.0.thread(CHAT, &answer, at(26)).await);
+        assert_eq!(thread.media, Some(video()));
+
+        assert_ok!(messages.opt_out(CHAT, ANNA, MessageId(8)).await);
+
+        let thread = assert_ok!(t.0.thread(CHAT, &answer, at(26)).await);
+        assert_eq!(thread.media, None);
     }
 
     #[tokio::test]

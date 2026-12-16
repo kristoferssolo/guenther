@@ -492,25 +492,19 @@ async fn clear_reply_threads(
     chat_id: ChatId,
     user_id: i64,
 ) -> Result<()> {
-    // Guenther's answers carry the media of the message they analysed
+    // Guenther's answers carry the media of the message they analysed, also
+    // after that message expired
     sqlx::query!(
         r#"
         UPDATE
             reply_messages
         SET
             media_kind = NULL,
-            media_file_id = NULL
+            media_file_id = NULL,
+            media_owner_id = NULL
         WHERE
-            chat_id = ?1
-            AND media_file_id IN (
-                SELECT
-                    media_file_id
-                FROM
-                    reply_messages
-                WHERE
-                    chat_id = ?1
-                    AND member_id = ?2
-            )
+            chat_id = ?
+            AND media_owner_id = ?
         "#,
         chat_id.0,
         user_id,
