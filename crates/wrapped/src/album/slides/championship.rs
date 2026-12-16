@@ -9,6 +9,7 @@ use crate::{
     report::{Championship, ChampionshipEntry},
     stats::countback,
 };
+use std::collections::HashMap;
 
 /// Rows shown in the standings table; the reader's row is kept if lower.
 const STANDINGS_ROWS: usize = 10;
@@ -103,23 +104,31 @@ pub fn championship(context: &Context) -> Slide {
 /// then name, then user id. Matches the Mini App's leader row.
 fn leaders(championship: &Championship) -> Vec<&ChampionshipEntry> {
     let standings = &championship.standings;
+    let index_by_user: HashMap<i64, usize> = standings
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (entry.user_id, index))
+        .collect();
+    let results_by_round: HashMap<u32, usize> = championship
+        .results
+        .iter()
+        .enumerate()
+        .map(|(index, result)| (result.round, index))
+        .collect();
     let mut finishes: Vec<Vec<u32>> = vec![Vec::new(); standings.len()];
-    let mut leaders = Vec::new();
+    let mut leaders = Vec::with_capacity(championship.rounds.len());
     for (index, round) in championship.rounds.iter().enumerate() {
-        let result = championship
-            .results
-            .iter()
-            .find(|result| result.round == *round);
-        for (entry, positions) in standings.iter().zip(&mut finishes) {
-            let finish = result.and_then(|result| {
-                result
-                    .finishers
-                    .iter()
-                    .find(|finisher| finisher.user_id == entry.user_id)
-            });
-            if let Some(finish) = finish {
-                positions.push(finish.position);
-                positions.sort_unstable();
+        if let Some(result) = results_by_round
+            .get(round)
+            .and_then(|&result_index| championship.results.get(result_index))
+        {
+            for finisher in &result.finishers {
+                if let Some(&driver_index) = index_by_user.get(&finisher.user_id)
+                    && let Some(positions) = finishes.get_mut(driver_index)
+                {
+                    let insert_at = positions.partition_point(|&pos| pos < finisher.position);
+                    positions.insert(insert_at, finisher.position);
+                }
             }
         }
         let points = |entry: &ChampionshipEntry| entry.progression.get(index).copied().unwrap_or(0);

@@ -27,12 +27,7 @@ pub use crate::{
     verdict::{VerdictKey, VerdictStore},
 };
 
-use crate::{
-    aliases::Aliases,
-    links::LinkFinder,
-    stats::{LinkRow, Tally},
-    store::WrappedStore,
-};
+use crate::{aliases::Aliases, links::LinkFinder, stats::Tally, store::WrappedStore};
 use chrono::{DateTime, Utc};
 use guenther_core::telemetry::ErrorChain;
 use guenther_f1::{F1, ScheduledRace, StandingRow};
@@ -137,21 +132,12 @@ impl Wrapped {
         predictions: &[StandingRow],
     ) -> Result<WrappedReport> {
         let mut tally = Tally::new(season, &self.aliases, self.thresholds);
-        self.store.add_messages(chat_id, season, &mut tally).await?;
-        for message in self.store.link_messages(chat_id, season).await? {
-            tally.add_links(
-                self.links
-                    .find(&message.text)
-                    .into_iter()
-                    .map(|link| LinkRow {
-                        sender_id: message.sender_id,
-                        platform: link.platform,
-                        key: link.key,
-                        url: link.url,
-                        created_at: message.created_at,
-                    }),
-            );
-        }
+        self.store
+            .add_messages(chat_id, season, &self.links, &mut tally)
+            .await?;
+        self.store
+            .add_prior_links(chat_id, season, &self.links, &mut tally)
+            .await?;
         Ok(tally.finish(chat_id.0, self.time_zone_name(), predictions))
     }
 

@@ -1,9 +1,9 @@
 use crate::{
     Result,
+    links::LinkFinder,
     season::Season,
-    stats::{MessageRow, Tally},
+    stats::{LinkRow, MessageRow, Tally},
 };
-use chrono::{DateTime, Utc};
 use futures::TryStreamExt;
 use guenther_chat_messages::ChatMessageKind;
 use guenther_core::db;
@@ -14,14 +14,6 @@ use teloxide::types::ChatId;
 // now: messages of users who are opted out, or that predate their opt-in.
 // They also leave out bots and messages sent on behalf of a chat (negative
 // ids).
-
-/// A message whose text may contain a link.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LinkMessage {
-    pub sender_id: i64,
-    pub created_at: DateTime<Utc>,
-    pub text: String,
-}
 
 /// Reads a chat's season from the database.
 #[derive(Debug, Clone)]
@@ -34,7 +26,7 @@ impl WrappedStore {
         Self { pool }
     }
 
-    /// Feed `chat_id`'s messages in `season` into `tally`.
+    /// Feed `chat_id`'s messages and in-season links in `season` into `tally`.
     ///
     /// # Errors
     ///
@@ -43,6 +35,7 @@ impl WrappedStore {
         &self,
         chat_id: ChatId,
         season: &Season,
+        links: &LinkFinder,
         tally: &mut Tally<'_>,
     ) -> Result<()> {
         let start = db::timestamp(season.start);
@@ -50,6 +43,7 @@ impl WrappedStore {
         let mut rows = sqlx::query!(
             r#"
             SELECT
+                m.message_id,
                 m.sender_id,
                 m.sender_name,
                 m.created_at,
@@ -97,6 +91,18 @@ impl WrappedStore {
             let Some(created_at) = db::parse_timestamp(&row.created_at) else {
                 continue;
             };
+            if let Some(text) = row.text.as_deref()
+                && text.contains("://")
+            {
+                tally.add_links(links.find(text).into_iter().map(|link| LinkRow {
+                    sender_id: row.sender_id,
+                    message_id: row.message_id,
+                    platform: link.platform,
+                    key: link.key,
+                    url: link.url,
+                    created_at,
+                }));
+            }
             tally.add_message(MessageRow {
                 sender_id: row.sender_id,
                 sender_name: row.sender_name,
@@ -117,24 +123,23 @@ impl WrappedStore {
         Ok(())
     }
 
-    /// `chat_id`'s messages that may contain a link, up to the end of
-    /// `season`, oldest first. Earlier seasons' links mark later posts as
-    /// reposts.
+    /// Feed canonical link keys posted before `season` into `tally` so later
+    /// posts of the same links count as reposts.
     ///
     /// # Errors
     ///
     /// Returns an error when the query fails.
-    pub async fn link_messages(
+    pub async fn add_prior_links(
         &self,
         chat_id: ChatId,
         season: &Season,
-    ) -> Result<Vec<LinkMessage>> {
-        let end = db::timestamp(season.end);
-        let rows = sqlx::query!(
+        links: &LinkFinder,
+        tally: &mut Tally<'_>,
+    ) -> Result<()> {
+        let start = db::timestamp(season.start);
+        let mut rows = sqlx::query!(
             r#"
             SELECT
-                m.sender_id,
-                m.created_at,
                 m.text AS "text!"
             FROM
                 chat_messages AS m
@@ -161,25 +166,15 @@ impl WrappedStore {
                             )
                         )
                 )
-            ORDER BY
-                m.created_at,
-                m.message_id
             "#,
             chat_id.0,
-            end,
+            start,
         )
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|row| {
-                Some(LinkMessage {
-                    sender_id: row.sender_id,
-                    created_at: db::parse_timestamp(&row.created_at)?,
-                    text: row.text,
-                })
-            })
-            .collect())
+        .fetch(&self.pool);
+        while let Some(row) = rows.try_next().await? {
+            tally.add_prior_link_keys(links.find(&row.text).into_iter().map(|link| link.key));
+        }
+        Ok(())
     }
 
     /// The chat with the most recorded messages in `season`.

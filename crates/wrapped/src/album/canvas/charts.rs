@@ -8,6 +8,7 @@ use crate::album::{
     theme::Color,
 };
 use guenther_raster::{Font, Rect, Size, Weight};
+use std::borrow::Cow;
 
 impl Slide {
     /// Horizontal bars scaled to the largest value, with labels and values.
@@ -166,7 +167,7 @@ impl Slide {
                     let end = stops.get(2).copied().unwrap_or(RIGHT);
                     ellipsize(cell, font, end.saturating_sub(x).saturating_sub(110))
                 } else {
-                    cell.clone()
+                    Cow::Borrowed(cell.as_str())
                 };
                 self.text(&text, x, font, row.color, align);
             }
@@ -232,7 +233,7 @@ fn proportion(value: u32, max: u32, span: u32) -> u32 {
 }
 
 /// `value` out of `total` in whole percent, rounded to nearest.
-pub fn percent(value: u32, total: u32) -> u32 {
+fn percent(value: u32, total: u32) -> u32 {
     u64::from(value)
         .saturating_mul(200)
         .saturating_add(u64::from(total))
