@@ -1,7 +1,7 @@
 use crate::handler::delivery::extract_cached_media;
 use guenther_core::utils::{MediaKind, normalize_emoji};
 use guenther_media::cache::CachedMedia;
-use teloxide::types::{Message, MessageEntityKind, Sticker, StickerFormat};
+use teloxide::types::{Message, MessageEntityKind, Poll, Sticker, StickerFormat};
 use url::Url;
 
 /// How a sticker tagged with `emoji` is remembered in a thread.
@@ -15,6 +15,25 @@ pub(super) fn sticker_label(sticker: &Sticker) -> String {
         .emoji
         .as_deref()
         .map_or_else(|| "(sticker)".to_owned(), sticker_text)
+}
+
+/// How `poll` reads: its question and options, with their votes when the bot
+/// sees any. Telegram does not update a bot on the votes of other users'
+/// polls, so a poll without votes may only look that way
+pub(super) fn poll_label(poll: &Poll) -> String {
+    let options = poll
+        .options
+        .iter()
+        .map(|option| {
+            if poll.total_voter_count == 0 {
+                option.text.clone()
+            } else {
+                format!("{} (votes: {})", option.text, option.voter_count)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    format!("(poll) {}; options: {options}", poll.question)
 }
 
 /// How a member's GIF in `msg` reads, with its caption when it has one
@@ -232,6 +251,33 @@ mod tests {
                 request_text: "/analysis".to_owned(),
             }
         );
+    }
+
+    #[rstest]
+    #[case::without_votes([0, 0], "(poll) Wankers summit; options: Friday; Saturday")]
+    #[case::with_votes([1, 0], "(poll) Wankers summit; options: Friday (votes: 1); Saturday (votes: 0)")]
+    fn analysis_reads_another_members_poll(#[case] votes: [u32; 2], #[case] expected: &str) {
+        let [friday, saturday] = votes;
+        let msg = analysis_command(&json!({
+            "reply_to_message": bot_message(&json!({
+                "from": user(8, false),
+                "poll": {
+                    "id": "1", "question": "Wankers summit", "type": "regular",
+                    "options": [
+                        { "text": "Friday", "voter_count": friday },
+                        { "text": "Saturday", "voter_count": saturday },
+                    ],
+                    "total_voter_count": friday.saturating_add(saturday),
+                    "is_closed": false, "is_anonymous": false,
+                    "allows_multiple_answers": false,
+                },
+            })),
+        }));
+
+        let reply = assert_some!(BotReply::analysis(&msg, BOT_ID, ""));
+
+        let exchange = reply.exchange(&msg, "", None);
+        assert_some_eq!(assert_some!(exchange.parent).text, expected);
     }
 
     #[rstest]

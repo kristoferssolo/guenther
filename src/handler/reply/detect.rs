@@ -2,7 +2,8 @@ use crate::handler::{
     delivery::extract_cached_media,
     recent_chat::Trigger,
     reply::extract::{
-        analysed_media, first_link, gif_label, gif_media, mentions, sticker_label, sticker_text,
+        analysed_media, first_link, gif_label, gif_media, mentions, poll_label, sticker_label,
+        sticker_text,
     },
 };
 use chrono::{DateTime, Utc};
@@ -218,7 +219,8 @@ impl BotReply {
 
 impl AnalysedMessage {
     /// `msg` with its text and media, attributed to Guenther when `bot_id`
-    /// sent it. A sticker reads as its emoji.
+    /// sent it. A sticker reads as its emoji, and a poll as its question and
+    /// options.
     fn new(msg: &Message, bot_id: UserId) -> Self {
         let speaker = match &msg.from {
             Some(user) if user.id == bot_id => Speaker::Guenther,
@@ -242,7 +244,8 @@ impl AnalysedMessage {
                 speaker,
                 text: text_or_caption(msg)
                     .map(str::to_owned)
-                    .or_else(|| msg.sticker().map(sticker_label)),
+                    .or_else(|| msg.sticker().map(sticker_label))
+                    .or_else(|| msg.poll().map(poll_label)),
             },
             media: analysed_media(msg),
         }

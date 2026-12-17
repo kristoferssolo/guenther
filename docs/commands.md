@@ -17,7 +17,7 @@ Anyone in a chat can run these commands:
 - `/wrapped optout`, `/wrapped optin`: stop or resume recording your messages in this chat for [Wrapped](wrapped.md) and Guenther's [memory](#long-term-memory); opting out also deletes your recorded messages and reactions there, also from Guenther's reply threads, and his notes on you, and keeps your messages out of the [recent chat](#recent-chat-context) sent with Guenther's answers.
 - `/wrapped album [season]`: send your Wrapped PNG album (or one-slide summary below thresholds) for the busiest recorded chat; `season` defaults to the current year. Sent only in that chat or in a private chat because it names other members.
 - `/bingo`: [F1 bingo](bingo.md) help (`bingo` feature).
-- `/analysis [your question]`: reply to any message for an in-character analysis of its text, first link, and photo, video, or GIF (`llm-captions` + OpenRouter). Shares `OPENROUTER_REPLY_COOLDOWN_SECS` (dropped during cooldown); replies continue the thread.
+- `/analysis [your question]`: reply to any message for an in-character analysis of its text, poll, first link, and photo, video, or GIF (`llm-captions` + OpenRouter). Shares `OPENROUTER_REPLY_COOLDOWN_SECS` (dropped during cooldown); replies continue the thread.
 - `/memory`: in a group, get Guenther's [notes](#long-term-memory) on you there in a private message that nobody else sees (`llm-captions` feature). Start a private chat with the bot first, since bots cannot write to you before that.
 - `/memory forget`: delete Guenther's notes on you in this chat. Your earlier messages are not read for notes again, but new ones are; `/wrapped optout` stops that too.
 
