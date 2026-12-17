@@ -2,8 +2,8 @@ use crate::handler::{
     delivery::extract_cached_media,
     recent_chat::Trigger,
     reply::extract::{
-        analysed_media, first_link, gif_label, gif_media, mentions, poll_label, sticker_label,
-        sticker_text,
+        analysed_media, first_link, mentions, poll_label, sticker_label, sticker_text,
+        visual_label, visual_media,
     },
 };
 use chrono::{DateTime, Utc};
@@ -28,7 +28,7 @@ pub struct BotReply {
     pub(super) replier_id: UserId,
     pub(super) replier_name: String,
     pub(super) reply_text: String,
-    /// The GIF the person replied with
+    /// The photo, video, or GIF the person replied with
     pub(super) reply_media: Option<CachedMedia>,
     pub(super) target: ReplyTarget,
     /// Web page to read before answering.
@@ -62,10 +62,11 @@ pub(super) struct AnalysedMessage {
 }
 
 impl BotReply {
-    /// Detect a non-bot user's text, sticker, or GIF reply to a message sent
-    /// by `bot_id`, or a text message that mentions `@bot_name`. A reply to
-    /// the bot wins over a mention in the same message. A sticker reads as
-    /// its emoji, and a GIF as `(GIF)` with its caption.
+    /// Detect a non-bot user's text, sticker, photo, video, or GIF reply to a
+    /// message sent by `bot_id`, or a text message that mentions `@bot_name`.
+    /// A reply to the bot wins over a mention in the same message. A sticker
+    /// reads as its emoji, and other media as a label such as `(photo)` with
+    /// its caption.
     ///
     /// Only the immediate parent is available, since Telegram does not nest
     /// `reply_to_message`; `ReplyThreads` recovers the rest of the thread.
@@ -87,7 +88,7 @@ impl BotReply {
             bot_parent?;
             msg.sticker()
                 .map(sticker_label)
-                .or_else(|| gif_label(msg))?
+                .or_else(|| visual_label(msg))?
         };
         let target = match (bot_parent, replied_to) {
             (Some(parent), _) => ReplyTarget::Thread(BotMessage {
@@ -119,7 +120,7 @@ impl BotReply {
             replier_id: sender.id,
             replier_name: sender.first_name.clone(),
             reply_text,
-            reply_media: gif_media(msg),
+            reply_media: visual_media(msg),
             target,
             link,
         })
@@ -262,7 +263,7 @@ mod tests {
     use super::*;
     use crate::handler::reply::test_support::{
         BOT_ID, BOT_NAME, bot_message, expected_reply, extend, gif_json, message, person,
-        photo_json, sticker_json, user,
+        photo_json, sticker_json, user, video_json,
     };
     use claims::{assert_none, assert_some, assert_some_eq};
     use rstest::rstest;
@@ -320,18 +321,6 @@ mod tests {
         Some("Box. Now."),
         None,
     )]
-    #[case::member_gif(gif_json(), json!({ "text": "Box. Now." }), "(GIF)", Some("Box. Now."), None)]
-    #[case::member_gif_with_caption(
-        {
-            let mut content = gif_json();
-            extend(&mut content, &json!({ "caption": "why box now?" }));
-            content
-        },
-        json!({ "text": "Box. Now." }),
-        "(GIF) why box now?",
-        Some("Box. Now."),
-        None,
-    )]
     #[case::photo_largest_size(
         json!({ "text": "why box now?" }),
         json!({
@@ -344,12 +333,7 @@ mod tests {
     )]
     #[case::video(
         json!({ "text": "why box now?" }),
-        json!({
-            "video": {
-                "file_id": "clip", "file_unique_id": "c", "file_size": 3,
-                "width": 720, "height": 1280, "duration": 12, "mime_type": "video/mp4",
-            },
-        }),
+        json!({ "video": video_json("clip") }),
         "why box now?",
         None,
         Some(CachedMedia { kind: MediaKind::Video, file_id: "clip".to_owned() }),
@@ -365,16 +349,64 @@ mod tests {
             &mut content,
             &json!({ "reply_to_message": bot_message(&bot_content) }),
         );
-        let reply_media = content.get("animation").map(|_| CachedMedia {
-            kind: MediaKind::Video,
-            file_id: "gif".to_owned(),
-        });
         assert_some_eq!(
             detect(&content),
             BotReply {
                 reply_text: reply_text.to_owned(),
-                reply_media,
                 ..expected_reply(bot_text, bot_media)
+            }
+        );
+    }
+
+    #[rstest]
+    #[case::photo(
+        json!({ "photo": [photo_json("small", 90, 60), photo_json("large", 1280, 853)] }),
+        "(photo)",
+        MediaKind::Image,
+        "large",
+    )]
+    #[case::photo_with_caption(
+        json!({ "caption": "why box now?", "photo": [photo_json("large", 1280, 853)] }),
+        "(photo) why box now?",
+        MediaKind::Image,
+        "large",
+    )]
+    #[case::video_with_caption(
+        json!({ "caption": "why box now?", "video": video_json("clip") }),
+        "(video) why box now?",
+        MediaKind::Video,
+        "clip",
+    )]
+    #[case::gif(gif_json(), "(GIF)", MediaKind::Video, "gif")]
+    #[case::gif_with_caption(
+        {
+            let mut content = gif_json();
+            extend(&mut content, &json!({ "caption": "why box now?" }));
+            content
+        },
+        "(GIF) why box now?",
+        MediaKind::Video,
+        "gif",
+    )]
+    fn detects_media_reply_to_bot_message(
+        #[case] mut content: Value,
+        #[case] reply_text: &str,
+        #[case] kind: MediaKind,
+        #[case] file_id: &str,
+    ) {
+        extend(
+            &mut content,
+            &json!({ "reply_to_message": bot_message(&json!({ "text": "Box. Now." })) }),
+        );
+        assert_some_eq!(
+            detect(&content),
+            BotReply {
+                reply_text: reply_text.to_owned(),
+                reply_media: Some(CachedMedia {
+                    kind,
+                    file_id: file_id.to_owned(),
+                }),
+                ..expected_reply(Some("Box. Now."), None)
             }
         );
     }
@@ -451,10 +483,11 @@ mod tests {
         "entities": [{ "type": "mention", "offset": 0, "length": 13 }],
     }))]
     #[case::name_without_mention_entity(person(), json!({ "text": "@guenther_steiner_bot box?" }))]
-    #[case::media_without_text(person(), json!({
+    #[case::photo_not_a_reply(person(), json!({ "photo": [photo_json("p", 90, 60)] }))]
+    #[case::photo_reply_to_another_user(person(), json!({
         "caption": "why box now?",
         "photo": [photo_json("p", 90, 60)],
-        "reply_to_message": bot_message(&json!({ "text": "Box. Now." })),
+        "reply_to_message": bot_message(&json!({ "from": user(8, false), "text": "Box. Now." })),
     }))]
     #[case::sticker_not_a_reply(person(), json!({ "sticker": sticker_json("scream-sticker", "😱") }))]
     #[case::gif_not_a_reply(person(), gif_json())]

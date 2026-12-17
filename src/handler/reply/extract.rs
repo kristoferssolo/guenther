@@ -36,30 +36,43 @@ pub(super) fn poll_label(poll: &Poll) -> String {
     format!("(poll) {}; options: {options}", poll.question)
 }
 
-/// How a member's GIF in `msg` reads, with its caption when it has one
-pub(super) fn gif_label(msg: &Message) -> Option<String> {
-    msg.animation()?;
+/// How a member's photo, video, or GIF in `msg` reads, with its caption when
+/// it has one
+pub(super) fn visual_label(msg: &Message) -> Option<String> {
+    let label = if msg.photo().is_some() {
+        "(photo)"
+    } else if msg.video().is_some() {
+        "(video)"
+    } else if msg.animation().is_some() {
+        "(GIF)"
+    } else {
+        return None;
+    };
     Some(
-        format!("(GIF) {}", msg.caption().unwrap_or_default())
+        format!("{label} {}", msg.caption().unwrap_or_default())
             .trim_end()
             .to_owned(),
     )
 }
 
-/// The GIF of `msg`, which Telegram sends as a silent MP4
-pub(super) fn gif_media(msg: &Message) -> Option<CachedMedia> {
-    msg.animation().map(|animation| CachedMedia {
-        kind: MediaKind::Video,
-        file_id: animation.file.id.0.clone(),
-    })
+/// The photo, video, or GIF of `msg`
+pub(super) fn visual_media(msg: &Message) -> Option<CachedMedia> {
+    extract_cached_media(msg, MediaKind::Video)
+        .or_else(|| gif_media(msg))
+        .or_else(|| extract_cached_media(msg, MediaKind::Image))
 }
 
 /// The photo, video, GIF, or sticker of `msg`
 pub(super) fn analysed_media(msg: &Message) -> Option<CachedMedia> {
-    extract_cached_media(msg, MediaKind::Video)
-        .or_else(|| gif_media(msg))
-        .or_else(|| extract_cached_media(msg, MediaKind::Image))
-        .or_else(|| msg.sticker().and_then(sticker_media))
+    visual_media(msg).or_else(|| msg.sticker().and_then(sticker_media))
+}
+
+/// The GIF of `msg`, which Telegram sends as a silent MP4
+fn gif_media(msg: &Message) -> Option<CachedMedia> {
+    msg.animation().map(|animation| CachedMedia {
+        kind: MediaKind::Video,
+        file_id: animation.file.id.0.clone(),
+    })
 }
 
 /// The media the model sees for `sticker`: the sticker itself, or the
