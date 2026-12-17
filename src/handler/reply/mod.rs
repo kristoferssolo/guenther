@@ -403,6 +403,13 @@ pub mod test_support {
     pub fn photo_json(file_id: &str, width: u32, height: u32) -> Value {
         json!({ "file_id": file_id, "file_unique_id": file_id, "file_size": 1, "width": width, "height": height })
     }
+
+    pub fn video_json(file_id: &str) -> Value {
+        json!({
+            "file_id": file_id, "file_unique_id": file_id, "file_size": 3,
+            "width": 720, "height": 1280, "duration": 12, "mime_type": "video/mp4",
+        })
+    }
 }
 
 #[cfg(test)]
