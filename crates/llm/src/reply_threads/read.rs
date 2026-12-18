@@ -1,7 +1,7 @@
 use crate::{
     Speaker, ThreadMessage,
     reply_threads::{
-        BotMessage, MAX_THREAD_MESSAGES, ReplyThreads, Result, Thread, cached_media,
+        BotMessage, MAX_THREAD_MESSAGES, RecentAnswer, ReplyThreads, Result, Thread, cached_media,
         retention_cutoff,
     },
 };
@@ -96,7 +96,6 @@ impl ReplyThreads {
                     )
             )
             SELECT
-                message_id AS "message_id!: i32",
                 member_name AS "member_name?: String",
                 text AS "text?: String",
                 media_kind AS "media_kind?: String",
@@ -118,7 +117,6 @@ impl ReplyThreads {
             Some(row) => cached_media(row.media_kind.as_deref(), row.media_file_id.as_deref())?,
             None => None,
         };
-        let message_ids = rows.iter().map(|row| MessageId(row.message_id)).collect();
         let messages = rows
             .into_iter()
             .map(|row| ThreadMessage {
@@ -126,11 +124,7 @@ impl ReplyThreads {
                 text: row.text,
             })
             .collect();
-        Ok(Thread {
-            messages,
-            media,
-            message_ids,
-        })
+        Ok(Thread { messages, media })
     }
 
     /// Guenther's newest `limit` answers in `chat_id` from `since` on and
@@ -150,13 +144,14 @@ impl ReplyThreads {
         before: MessageId,
         since: DateTime<Utc>,
         limit: u32,
-    ) -> Result<Vec<(MessageId, String)>> {
+    ) -> Result<Vec<RecentAnswer>> {
         let before = i64::from(before.0);
         let since = db::timestamp(since);
         let rows = sqlx::query!(
             r#"
             SELECT
                 message_id AS "message_id: i32",
+                parent_message_id AS "parent_message_id!: i32",
                 text AS "text!"
             FROM
                 reply_messages
@@ -181,7 +176,11 @@ impl ReplyThreads {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|row| (MessageId(row.message_id), row.text))
+            .map(|row| RecentAnswer {
+                message_id: MessageId(row.message_id),
+                reply_to: MessageId(row.parent_message_id),
+                text: row.text,
+            })
             .collect())
     }
 }
@@ -240,20 +239,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn thread_names_the_messages_it_shows() {
-        let t = TestThreads::new().await;
-        let caption = bot_message(1, "Box. Now.", None);
-        let answer = t
-            .reply(Some(&caption), (4, "Anna", "why?"), (6, "Tyres."), 10)
-            .await;
-
-        let thread = assert_ok!(t.0.thread(CHAT, &answer, at(10)).await);
-        assert_eq!(thread.message_ids, [1, 4, 6].map(MessageId));
-        let opening = assert_ok!(t.0.thread(CHAT, &caption, at(30)).await);
-        assert_eq!(opening.message_ids, [MessageId(1)]);
-    }
-
-    #[tokio::test]
     async fn recent_answers_are_only_guenthers_and_dated() {
         let t = TestThreads::new().await;
         t.reply(None, (1, "Anna", "u here?"), (2, "No."), 1).await;
@@ -274,8 +259,16 @@ mod tests {
         assert_ok_eq!(
             answers,
             vec![
-                (MessageId(6), "(sticker 😡)".to_owned()),
-                (MessageId(5), "Tyres.".to_owned()),
+                RecentAnswer {
+                    message_id: MessageId(6),
+                    reply_to: MessageId(5),
+                    text: "(sticker 😡)".to_owned(),
+                },
+                RecentAnswer {
+                    message_id: MessageId(5),
+                    reply_to: MessageId(4),
+                    text: "Tyres.".to_owned(),
+                },
             ]
         );
     }

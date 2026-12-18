@@ -1,6 +1,5 @@
 use crate::handler::{
     delivery::extract_cached_media,
-    recent_chat::Trigger,
     reply::extract::{
         analysed_media, first_link, mentions, poll_label, sticker_label, sticker_text,
         visual_label, visual_media,
@@ -151,20 +150,6 @@ impl BotReply {
             },
             link: first_link(msg).or_else(|| first_link(subject)),
         })
-    }
-
-    /// The person's message, which is not the one an `/analysis` answer
-    /// replies to.
-    pub(super) const fn trigger(&self) -> Trigger {
-        let message_id = match &self.target {
-            ReplyTarget::Analysis { request_id, .. } => *request_id,
-            ReplyTarget::Thread(_) | ReplyTarget::Mention => self.message_id,
-        };
-        Trigger {
-            chat_id: self.chat_id,
-            message_id,
-            sent_at: self.sent_at,
-        }
     }
 
     /// The exchange to remember once `answer` was sent with `text`, so
@@ -522,7 +507,6 @@ mod tests {
         let reply = assert_some!(BotReply::analysis(&msg, BOT_ID, "  is he right? "));
 
         assert_eq!(reply.message_id, MessageId(1));
-        assert_eq!(reply.trigger().message_id, MessageId(2));
         assert_eq!(reply.reply_text, "is he right?");
         assert_eq!(
             reply.target,

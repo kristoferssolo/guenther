@@ -55,8 +55,6 @@ pub struct Thread {
     pub messages: Vec<ThreadMessage>,
     /// Media Guenther posted when the thread started.
     pub media: Option<CachedMedia>,
-    /// The ids of `messages`
-    pub message_ids: Vec<MessageId>,
 }
 
 impl Thread {
@@ -69,9 +67,17 @@ impl Thread {
                 text: parent.text.clone(),
             }],
             media: parent.media.clone(),
-            message_ids: vec![parent.message_id],
         }
     }
+}
+
+/// One of Guenther's answers, as context for a later one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentAnswer {
+    pub message_id: MessageId,
+    /// The message he answered, or his own answer that a sticker followed
+    pub reply_to: MessageId,
+    pub text: String,
 }
 
 /// The message an [`Exchange`] continues.
