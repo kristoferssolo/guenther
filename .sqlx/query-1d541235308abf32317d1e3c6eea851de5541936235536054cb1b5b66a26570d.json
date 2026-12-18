@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n            SELECT\n                message_id AS \"message_id: i32\",\n                sender_id,\n                sender_name,\n                kind,\n                text,\n                sticker_emoji\n            FROM\n                chat_messages\n            WHERE\n                chat_id = ?\n                AND created_at >= ?\n                AND message_id < ?\n                AND sender_is_bot = 0\n            ORDER BY\n                created_at DESC,\n                message_id DESC\n            LIMIT\n                ?\n            ",
+  "query": "\n            SELECT\n                message_id AS \"message_id: i32\",\n                sender_id,\n                sender_name,\n                kind,\n                text,\n                sticker_emoji,\n                reply_to_message_id AS \"reply_to_message_id: i32\"\n            FROM\n                chat_messages\n            WHERE\n                chat_id = ?\n                AND created_at >= ?\n                AND message_id < ?\n                AND sender_is_bot = 0\n            ORDER BY\n                created_at DESC,\n                message_id DESC\n            LIMIT\n                ?\n            ",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,17 @@
             "name": "sticker_emoji"
           }
         }
+      },
+      {
+        "name": "reply_to_message_id: i32",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "reply_to_message_id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -79,8 +90,9 @@
       false,
       false,
       true,
+      true,
       true
     ]
   },
-  "hash": "34b23f0a5ddace570e7016d961da7dc42c6c00f9f5205911018cd177770634a4"
+  "hash": "1d541235308abf32317d1e3c6eea851de5541936235536054cb1b5b66a26570d"
 }

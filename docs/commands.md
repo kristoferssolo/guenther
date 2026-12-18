@@ -69,9 +69,11 @@ Requires `llm-captions`, `OPENROUTER_API_KEY`, and `OPENROUTER_MODEL`. Requests 
 
 ### Recent chat context
 
-In groups, replies, mentions, and `/analysis` also send the model up to 30 messages from the 6 hours before the message being answered: members' first names with their recorded messages, and Guenther's own answers. This means messages from members who never addressed Guenther also go to OpenRouter.
+In groups, a mention that does not reply to a message, such as `@username who's right?`, also sends the model up to 15 messages from the hour before it: members' first names with their recorded messages, and Guenther's own answers. A message that replies to another one of these is marked with the name of the person it replies to. This means messages from members who never addressed Guenther also go to OpenRouter.
 
-Each message is cut at 300 characters and the section at about 4000, dropping the oldest messages first. Media is sent only as a label, such as `(photo)` or `(sticker <emoji>)`, with its caption. Messages already in the thread, analysed messages, and messages from other bots are left out. Media captions and Wrapped verdicts get no chat background.
+Replies to Guenther, mentions in reply to a message, and `/analysis` get no chat background, since they already have a subject.
+
+Each message is cut at 300 characters and the section at about 4000, dropping the oldest messages first. Media is sent only as a label, such as `(photo)` or `(sticker <emoji>)`, with its caption. Messages from other bots are left out. Media captions and Wrapped verdicts get no chat background.
 
 `/wrapped optout` keeps a member's messages out of this background. It also deletes what they wrote to Guenther, and their messages he analysed with their media, from stored reply threads, and stops storing them there. He still answers members who opted out, but does not remember their side of the conversation.
 

@@ -15,7 +15,7 @@ Supported platforms:
 - Downloads public media from supported links in message text or captions in order, skips duplicates, and serves repeat links from Telegram's servers using cached `file_id`s.
 - Shrinks oversized videos and photos to Telegram's upload limit, linking to the source when items still do not fit.
 - Captions media from `comments.txt` or an optional LLM, answers replies and `@username` mentions in character, supports `/analysis`, and sends stickers from a configured set.
-- Answers in groups with the recent chat as context, and learns its style in each group from the answers that got good reactions.
+- Answers bare mentions in groups with the recent chat as context, and learns its style in each group from the answers that got good reactions.
 - Optionally keeps [short notes](docs/commands.md#long-term-memory) on each chat and its members, such as favourite drivers and running jokes, for its captions and replies.
 - Logs delivered links per chat for `/stats` and records group messages and edits, plus reactions where it is a chat admin, for a per-person chat Wrapped Mini App.
 - Reports F1 schedules, countdowns, and standings, and tracks per-chat podium predictions with `/predict` and `/predictions`.

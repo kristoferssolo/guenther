@@ -13,6 +13,8 @@ pub struct RecentMessage {
     /// Message text or media caption
     pub text: Option<String>,
     pub sticker_emoji: Option<String>,
+    /// The message this one replies to
+    pub reply_to: Option<MessageId>,
 }
 
 impl ChatMessages {
@@ -40,7 +42,8 @@ impl ChatMessages {
                 sender_name,
                 kind,
                 text,
-                sticker_emoji
+                sticker_emoji,
+                reply_to_message_id AS "reply_to_message_id: i32"
             FROM
                 chat_messages
             WHERE
@@ -74,6 +77,7 @@ impl ChatMessages {
                 kind: row.kind.parse().unwrap_or(ChatMessageKind::Other),
                 text: row.text,
                 sticker_emoji: row.sticker_emoji,
+                reply_to: row.reply_to_message_id.map(MessageId),
             })
             .collect())
     }

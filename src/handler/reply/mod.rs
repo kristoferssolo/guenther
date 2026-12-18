@@ -18,7 +18,7 @@ use crate::{
 use chrono::Utc;
 use guenther_core::{telegram_file::TelegramFiles, telemetry::ErrorChain};
 use guenther_llm::{
-    Captioner, Conversation, LinkedPage, LlmError, LocalMedia, ReplyRequest, ThreadMessage,
+    Captioner, Conversation, LinkedPage, LlmError, LocalMedia, RecentChatMessage, ReplyRequest,
     prompt_store::PromptStore,
     reply_threads::{ReplyThreads, Thread},
 };
@@ -32,7 +32,7 @@ use std::{
 };
 use teloxide::{
     Bot, RequestError,
-    types::{ChatId, Message, MessageId, UserId},
+    types::{ChatId, Message, UserId},
 };
 use tempfile::{TempDir, tempdir};
 use thiserror::Error;
@@ -66,7 +66,7 @@ pub struct ReplyResponder {
     cooldown: ChatCooldown,
     /// Stickers the answers may add.
     stickers: Option<Stickers>,
-    /// Source of the recent chat sent as background
+    /// Source of the recent chat sent as background for bare mentions
     recent_chat: Option<RecentChat>,
 }
 
@@ -100,8 +100,8 @@ impl ReplyResponder {
         Self { stickers, ..self }
     }
 
-    /// Show the model the recent messages from `recent_chat` with every
-    /// message it answers.
+    /// Show the model the recent messages from `recent_chat` with every bare
+    /// mention it answers.
     #[must_use]
     pub fn with_recent_chat(self, recent_chat: RecentChat) -> Self {
         Self {
@@ -152,8 +152,11 @@ impl ReplyResponder {
     }
 
     async fn send_answer(&self, bot: &Bot, reply: BotReply) -> Result<(), ReplyError> {
-        let ((conversation, media, recent_chat), linked_page) =
-            tokio::join!(self.chat_context(&reply), self.linked_page(&reply));
+        let ((conversation, media), recent_chat, linked_page) = tokio::join!(
+            self.conversation(&reply),
+            background(self.recent_chat.as_ref(), &reply),
+            self.linked_page(&reply),
+        );
         // Separate directories only when media is present, since each fetch
         // names its files from 1.
         let ((_reply_dir, reply_media), (_thread_dir, thread_media)) = tokio::join!(
@@ -218,27 +221,9 @@ impl ReplyResponder {
         Some(LinkedPage { url, page })
     }
 
-    /// The conversation `reply` continues, with its media, and the other
-    /// recent messages of the chat.
-    async fn chat_context(
-        &self,
-        reply: &BotReply,
-    ) -> (Conversation, Option<CachedMedia>, Vec<ThreadMessage>) {
-        let (conversation, media, shown) = self.conversation(reply).await;
-        let recent_chat = match &self.recent_chat {
-            Some(recent_chat) => recent_chat.before(reply.trigger(), &shown).await,
-            None => Vec::new(),
-        };
-        (conversation, media, recent_chat)
-    }
-
-    /// The conversation `reply` continues, with its media and the ids of its
-    /// messages. A thread falls back to the replied-to message alone when the
-    /// stored thread cannot be read.
-    async fn conversation(
-        &self,
-        reply: &BotReply,
-    ) -> (Conversation, Option<CachedMedia>, Vec<MessageId>) {
+    /// The conversation `reply` continues, with its media. A thread falls back
+    /// to the replied-to message alone when the stored thread cannot be read.
+    async fn conversation(&self, reply: &BotReply) -> (Conversation, Option<CachedMedia>) {
         match &reply.target {
             ReplyTarget::Thread(parent) => {
                 let thread = self
@@ -249,19 +234,28 @@ impl ReplyResponder {
                         warn!(error = %ErrorChain(&err), "Failed to load the reply thread");
                         Thread::opening(parent)
                     });
-                (
-                    Conversation::Thread(thread.messages),
-                    thread.media,
-                    thread.message_ids,
-                )
+                (Conversation::Thread(thread.messages), thread.media)
             }
-            ReplyTarget::Mention => (Conversation::Mention, None, Vec::new()),
+            ReplyTarget::Mention => (Conversation::Mention, None),
             ReplyTarget::Analysis { subject, .. } => (
                 Conversation::Analysis(subject.message.clone()),
                 subject.media.clone(),
-                vec![subject.message_id],
             ),
         }
+    }
+}
+
+/// The recent messages of the chat when `reply` is a bare mention. Replies
+/// and analyses already have a subject, and unrelated messages would distract
+/// the model from it.
+async fn background(recent_chat: Option<&RecentChat>, reply: &BotReply) -> Vec<RecentChatMessage> {
+    match (recent_chat, &reply.target) {
+        (Some(recent_chat), ReplyTarget::Mention) => {
+            recent_chat
+                .before(reply.chat_id, reply.message_id, reply.sent_at)
+                .await
+        }
+        (None, _) | (_, ReplyTarget::Thread(_) | ReplyTarget::Analysis { .. }) => Vec::new(),
     }
 }
 
@@ -323,6 +317,7 @@ pub mod test_support {
     use claims::{assert_ok, assert_some};
     use guenther_llm::reply_threads::BotMessage;
     use serde_json::{Value, json};
+    use teloxide::types::MessageId;
 
     pub const BOT_ID: UserId = UserId(42);
     pub const BOT_NAME: &str = "guenther_steiner_bot";
@@ -415,8 +410,64 @@ pub mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::handler::reply::test_support::CHAT_ID;
-    use claims::assert_some;
+    use crate::handler::reply::test_support::{
+        BOT_ID, BOT_NAME, CHAT_ID, bot_message, message, person, user,
+    };
+    use claims::{assert_ok, assert_some};
+    use guenther_chat_messages::ChatMessages;
+    use guenther_core::db;
+    use guenther_llm::Speaker;
+    use serde_json::json;
+
+    /// Only a bare mention lacks a subject of its own
+    #[tokio::test]
+    async fn recent_chat_is_sent_only_for_bare_mentions() {
+        let pool = assert_ok!(db::connect("sqlite::memory:").await);
+        let messages = ChatMessages::new(pool.clone());
+        let burger = json!({ "message_id": 1, "text": "that burger was ass" });
+        assert!(assert_ok!(
+            messages.record_message(&message(&person(), &burger)).await
+        ));
+        let recent_chat = RecentChat::new(messages, ReplyThreads::new(pool));
+        let link = bot_message(&json!({ "from": user(8, false), "text": "https://foodbox.lv" }));
+        let entities = json!([{ "type": "mention", "offset": 0, "length": 21 }]);
+        let detect = |content| {
+            let msg = message(&person(), &content);
+            assert_some!(BotReply::detect(&msg, BOT_ID, BOT_NAME))
+        };
+
+        let mention = detect(json!({
+            "text": "@guenther_steiner_bot who's right?",
+            "entities": entities,
+        }));
+        assert_eq!(
+            background(Some(&recent_chat), &mention).await,
+            [RecentChatMessage {
+                speaker: Speaker::Member("Kristofers".to_owned()),
+                reply_to: None,
+                text: "that burger was ass".to_owned(),
+            }]
+        );
+
+        let thread = detect(json!({
+            "text": "wrong spot",
+            "reply_to_message": bot_message(&json!({ "text": "Box. Now." })),
+        }));
+        let mention_of_message = detect(json!({
+            "text": "@guenther_steiner_bot thoughts?",
+            "entities": entities,
+            "reply_to_message": link,
+        }));
+        let command = json!({ "text": "/analysis", "reply_to_message": link });
+        let analysis = assert_some!(BotReply::analysis(
+            &message(&person(), &command),
+            BOT_ID,
+            ""
+        ));
+        for reply in [thread, mention_of_message, analysis] {
+            assert_eq!(background(Some(&recent_chat), &reply).await, []);
+        }
+    }
 
     #[test]
     fn cooldown_limits_each_chat_separately() {

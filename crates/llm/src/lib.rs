@@ -19,6 +19,7 @@ pub use crate::{
     error::{LlmError, Result},
     media::LocalMedia,
     prompt::ReplyAnswer,
+    recent_chat::RecentChatMessage,
 };
 
 use crate::{
@@ -40,7 +41,7 @@ use guenther_core::{
     config::{OpenRouterConfig, Platform},
     ffmpeg::Ffmpeg,
     telemetry::ErrorChain,
-    utils::MediaKind,
+    utils::{MediaKind, one_line},
 };
 use guenther_web_page::WebPage;
 use guenther_wrapped::PersonReport;
@@ -67,6 +68,16 @@ pub enum Speaker {
     Guenther,
     /// A chat member, by first name.
     Member(String),
+}
+
+impl Speaker {
+    /// The speaker's name on one line, as prompts show it.
+    fn label(&self) -> String {
+        match self {
+            Self::Guenther => "Guenther".to_owned(),
+            Self::Member(name) => one_line(name),
+        }
+    }
 }
 
 /// One earlier message of a reply thread.
@@ -111,8 +122,8 @@ pub struct ReplyRequest {
     pub replier_name: Option<String>,
     /// The member's message, or the question asked with `/analysis`.
     pub reply_text: String,
-    /// Other recent messages in the chat, oldest first, as background
-    pub recent_chat: Vec<ThreadMessage>,
+    /// Recent messages in the chat, oldest first, as background
+    pub recent_chat: Vec<RecentChatMessage>,
     /// The page the chat member linked, if any.
     pub linked_page: Option<LinkedPage>,
     /// Emoji of the stickers the answer may add; empty for no stickers.

@@ -1,25 +1,19 @@
-//! The recent group messages Guenther sees as background for an answer
+//! The recent group messages Guenther sees as background for a mention
 
 use crate::handler::reply::sticker_text;
 use chrono::{DateTime, TimeDelta, Utc};
 use guenther_chat_messages::{ChatMessageKind, ChatMessages, RecentMessage};
 use guenther_core::telemetry::ErrorChain;
-use guenther_llm::{Speaker, ThreadMessage, reply_threads::ReplyThreads};
+use guenther_llm::{RecentChatMessage, Speaker, reply_threads::ReplyThreads};
+use std::collections::HashMap;
 use teloxide::types::{ChatId, MessageId};
 use tracing::warn;
 
 /// Most messages sent to the model, counting back from the one it answers
-const MAX_MESSAGES: usize = 30;
-/// How far back messages count as recent
-const WINDOW: TimeDelta = TimeDelta::hours(6);
-
-/// The message that asked for an answer
-#[derive(Debug, Clone, Copy)]
-pub struct Trigger {
-    pub chat_id: ChatId,
-    pub message_id: MessageId,
-    pub sent_at: DateTime<Utc>,
-}
+const MAX_MESSAGES: u32 = 15;
+/// How far back messages count as recent, short enough to leave out topics
+/// the chat has moved on from
+const WINDOW: TimeDelta = TimeDelta::hours(1);
 
 /// Reads the recent chat from the recorded group messages, which respect
 /// `/wrapped optout`, and Guenther's own answers, which Telegram does not
@@ -35,30 +29,29 @@ impl RecentChat {
         Self { messages, threads }
     }
 
-    /// The messages sent before `trigger`, oldest first, without the ones in
-    /// `shown`, which the model already sees. Empty in private chats, which
-    /// are not recorded.
+    /// The messages sent to `chat_id` before the message `before`, which was
+    /// sent at `sent_at`, oldest first. Empty in private chats, which are not
+    /// recorded.
     ///
-    /// A failed query only leaves out its messages, so the answer still goes
-    /// out.
-    pub async fn before(&self, trigger: Trigger, shown: &[MessageId]) -> Vec<ThreadMessage> {
-        let Trigger {
-            chat_id,
-            message_id,
-            sent_at,
-        } = trigger;
+    /// A reply names its target only when that message was loaded too, so
+    /// members who opted out are never named. A failed query only leaves out
+    /// its messages, so the answer still goes out.
+    pub async fn before(
+        &self,
+        chat_id: ChatId,
+        before: MessageId,
+        sent_at: DateTime<Utc>,
+    ) -> Vec<RecentChatMessage> {
         if chat_id.is_user() {
             return Vec::new();
         }
         let since = sent_at
             .checked_sub_signed(WINDOW)
             .unwrap_or(DateTime::UNIX_EPOCH);
-        // Leaves enough messages once the shown ones are dropped
-        let limit = u32::try_from(MAX_MESSAGES.saturating_add(shown.len())).unwrap_or(u32::MAX);
         let (members, answers) = tokio::join!(
-            self.messages.recent(chat_id, message_id, since, limit),
+            self.messages.recent(chat_id, before, since, MAX_MESSAGES),
             self.threads
-                .recent_answers(chat_id, message_id, since, limit),
+                .recent_answers(chat_id, before, since, MAX_MESSAGES),
         );
         let members = members.unwrap_or_else(|err| {
             warn!(error = %ErrorChain(&err), "Failed to load the recent chat messages");
@@ -69,32 +62,51 @@ impl RecentChat {
             Vec::new()
         });
 
-        let members = members.into_iter().map(|message| {
-            let text = message_text(&message);
-            (
-                message.message_id,
-                Speaker::Member(message.sender_name),
-                text,
-            )
+        let members = members.into_iter().map(|message| Entry {
+            message_id: message.message_id,
+            reply_to: message.reply_to,
+            text: message_text(&message),
+            speaker: Speaker::Member(message.sender_name),
         });
-        let answers = answers
-            .into_iter()
-            .map(|(message_id, text)| (message_id, Speaker::Guenther, text));
-        let mut recent = members
-            .chain(answers)
-            .filter(|(message_id, ..)| !shown.contains(message_id))
-            .collect::<Vec<_>>();
-        recent.sort_unstable_by_key(|(message_id, ..)| message_id.0);
-        let excess = recent.len().saturating_sub(MAX_MESSAGES);
+        let answers = answers.into_iter().map(|answer| Entry {
+            message_id: answer.message_id,
+            reply_to: Some(answer.reply_to),
+            text: answer.text,
+            speaker: Speaker::Guenther,
+        });
+        let mut recent = members.chain(answers).collect::<Vec<_>>();
+        recent.sort_unstable_by_key(|entry| entry.message_id.0);
+        let speakers = recent
+            .iter()
+            .map(|entry| (entry.message_id, entry.speaker.clone()))
+            .collect::<HashMap<_, _>>();
+        let max_messages = usize::try_from(MAX_MESSAGES).unwrap_or(usize::MAX);
+        let excess = recent.len().saturating_sub(max_messages);
         recent
             .into_iter()
             .skip(excess)
-            .map(|(_, speaker, text)| ThreadMessage {
-                speaker,
-                text: Some(text),
+            .map(|entry| RecentChatMessage {
+                // Replies to oneself, such as a sticker after an answer, read
+                // better without a name
+                reply_to: entry
+                    .reply_to
+                    .and_then(|target| speakers.get(&target))
+                    .filter(|&target| *target != entry.speaker)
+                    .cloned(),
+                speaker: entry.speaker,
+                text: entry.text,
             })
             .collect()
     }
+}
+
+/// A loaded message before its reply target is resolved to a name
+#[derive(Debug)]
+struct Entry {
+    message_id: MessageId,
+    reply_to: Option<MessageId>,
+    speaker: Speaker,
+    text: String,
 }
 
 /// How `message` reads: its text, after a label when it has media
@@ -145,57 +157,100 @@ mod tests {
         assert_some!(DateTime::from_timestamp(seconds, 0))
     }
 
-    fn trigger(message_id: i32) -> Trigger {
-        Trigger {
-            chat_id: CHAT,
-            message_id: MessageId(message_id),
-            sent_at: at(message_id),
+    fn speaker(name: &str) -> Speaker {
+        match name {
+            "Guenther" => Speaker::Guenther,
+            name => Speaker::Member(name.to_owned()),
         }
     }
 
-    fn line(speaker: &Speaker, text: &str) -> ThreadMessage {
-        ThreadMessage {
-            speaker: speaker.clone(),
-            text: Some(text.to_owned()),
+    fn line(name: &str, reply_to: Option<&str>, text: &str) -> RecentChatMessage {
+        RecentChatMessage {
+            speaker: speaker(name),
+            reply_to: reply_to.map(speaker),
+            text: text.to_owned(),
         }
     }
 
-    async fn recent_chat() -> (RecentChat, SqlitePool) {
-        let pool = assert_ok!(db::connect("sqlite::memory:").await);
-        let recent_chat = RecentChat::new(
-            ChatMessages::new(pool.clone()),
-            ReplyThreads::new(pool.clone()),
-        );
-        (recent_chat, pool)
+    struct TestChat {
+        recent: RecentChat,
+        pool: SqlitePool,
     }
 
-    impl RecentChat {
-        async fn record(&self, message_id: i32, name: &str, text: &str) {
-            let message: Message = assert_ok!(serde_json::from_value(json!({
+    impl TestChat {
+        async fn new() -> Self {
+            let pool = assert_ok!(db::connect("sqlite::memory:").await);
+            let recent = RecentChat::new(
+                ChatMessages::new(pool.clone()),
+                ReplyThreads::new(pool.clone()),
+            );
+            Self { recent, pool }
+        }
+
+        async fn before(&self, message_id: i32) -> Vec<RecentChatMessage> {
+            self.recent
+                .before(CHAT, MessageId(message_id), at(message_id))
+                .await
+        }
+
+        /// Record a message of `name` with `content` fields
+        async fn record(&self, message_id: i32, name: &str, content: &Value) {
+            let mut message = json!({
                 "message_id": message_id,
                 "date": at(message_id).timestamp(),
                 "chat": { "id": CHAT.0, "type": "supergroup", "title": "Group" },
-                "from": { "id": 7, "is_bot": false, "first_name": name },
-                "text": text,
-            })));
-            assert_ok!(self.messages.record_message(&message).await);
+                "from": { "id": user_id(name).0, "is_bot": false, "first_name": name },
+            });
+            let fields = assert_some!(message.as_object_mut());
+            fields.extend(assert_some!(content.as_object()).clone());
+            let message: Message = assert_ok!(serde_json::from_value(message));
+            assert!(assert_ok!(
+                self.recent.messages.record_message(&message).await
+            ));
         }
 
-        /// Record `text` by a member who mentions Guenther, and his answer
+        async fn record_text(&self, message_id: i32, name: &str, text: &str) {
+            self.record(message_id, name, &json!({ "text": text }))
+                .await;
+        }
+
+        /// Record `text` in reply to the message `target` of `target_name`
+        async fn record_reply(&self, message_id: i32, name: &str, text: &str, target: (i32, &str)) {
+            let (target_id, target_name) = target;
+            let content = json!({
+                "text": text,
+                "reply_to_message": {
+                    "message_id": target_id,
+                    "date": at(target_id).timestamp(),
+                    "chat": { "id": CHAT.0, "type": "supergroup", "title": "Group" },
+                    "from": {
+                        "id": user_id(target_name).0,
+                        "is_bot": target_name == "Guenther",
+                        "first_name": target_name,
+                    },
+                    "text": "target",
+                },
+            });
+            self.record(message_id, name, &content).await;
+        }
+
+        /// Record Anna's mention of Guenther, and his answer with a sticker
         async fn record_exchange(&self, member_id: i32, text: &str, answer_id: i32, answer: &str) {
-            self.record(member_id, "Anna", text).await;
+            self.record_text(member_id, "Anna", text).await;
+            let sticker_id = assert_some!(answer_id.checked_add(1));
             assert_ok!(
-                self.threads
+                self.recent
+                    .threads
                     .record(&Exchange {
                         chat_id: CHAT,
                         parent: None,
                         member_message_id: MessageId(member_id),
-                        member_id: UserId(7),
+                        member_id: user_id("Anna"),
                         member_name: "Anna",
                         member_text: text,
                         answer_message_id: MessageId(answer_id),
                         answer_text: answer,
-                        follow_up: None,
+                        follow_up: Some((MessageId(sticker_id), "(sticker 😡)")),
                         media: None,
                         at: at(answer_id),
                     })
@@ -204,61 +259,92 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn guenthers_answers_are_interleaved_and_shown_messages_left_out() {
-        let (chat, _pool) = recent_chat().await;
-        let anna = Speaker::Member("Anna".to_owned());
-        let ben = Speaker::Member("Ben".to_owned());
-        chat.record(1, "Ben", "Ferrari wins").await;
-        chat.record_exchange(2, "@guenther really?", 4, "No.").await;
-        chat.record(3, "Ben", "yes").await;
-        chat.record(5, "Anna", "analysed already").await;
-        chat.record(6, "Anna", "@guenther who's right?").await;
-        chat.record(7, "Ben", "sent later").await;
+    fn user_id(name: &str) -> UserId {
+        match name {
+            "Anna" => UserId(7),
+            "Ben" => UserId(8),
+            _ => UserId(42),
+        }
+    }
 
-        let recent = chat.before(trigger(6), &[MessageId(5)]).await;
+    #[tokio::test]
+    async fn guenthers_answers_are_interleaved_and_replies_name_their_target() {
+        let chat = TestChat::new().await;
+        chat.record_text(1, "Ben", "Ferrari wins").await;
+        chat.record_exchange(2, "@guenther really?", 4, "No.").await;
+        chat.record_reply(3, "Anna", "no, Haas", (1, "Ben")).await;
+        chat.record_reply(6, "Ben", "fok you", (4, "Guenther"))
+            .await;
+        chat.record_reply(7, "Ben", "and Haas is last", (6, "Ben"))
+            .await;
+        chat.record_text(8, "Anna", "@guenther who's right?").await;
+        chat.record_text(9, "Ben", "sent later").await;
 
         assert_eq!(
-            recent,
+            chat.before(8).await,
             [
-                line(&ben, "Ferrari wins"),
-                line(&anna, "@guenther really?"),
-                line(&ben, "yes"),
-                line(&Speaker::Guenther, "No."),
+                line("Ben", None, "Ferrari wins"),
+                line("Anna", None, "@guenther really?"),
+                line("Anna", Some("Ben"), "no, Haas"),
+                line("Guenther", Some("Anna"), "No."),
+                line("Guenther", None, "(sticker 😡)"),
+                line("Ben", Some("Guenther"), "fok you"),
+                line("Ben", None, "and Haas is last"),
             ]
         );
     }
 
     #[tokio::test]
-    async fn shown_messages_do_not_use_up_the_limit() {
-        let (chat, _pool) = recent_chat().await;
-        for id in 1..=40 {
-            chat.record(id, "Ben", &id.to_string()).await;
+    async fn replies_do_not_name_members_who_opted_out() {
+        let chat = TestChat::new().await;
+        chat.record_text(1, "Ben", "Ferrari wins").await;
+        chat.record_reply(2, "Anna", "no, Haas", (1, "Ben")).await;
+        assert_ok!(
+            chat.recent
+                .messages
+                .opt_out(CHAT, user_id("Ben"), MessageId(3))
+                .await
+        );
+
+        assert_eq!(chat.before(4).await, [line("Anna", None, "no, Haas")]);
+    }
+
+    #[tokio::test]
+    async fn only_the_newest_messages_of_the_last_hour_are_kept() {
+        let chat = TestChat::new().await;
+        for id in 1..=20 {
+            chat.record_text(id, "Ben", &id.to_string()).await;
         }
 
-        let recent = chat
-            .before(trigger(41), &[MessageId(40), MessageId(39)])
-            .await;
+        let recent = chat.before(21).await;
+        assert_eq!(assert_ok!(u32::try_from(recent.len())), MAX_MESSAGES);
+        assert_eq!(recent.first(), Some(&line("Ben", None, "6")));
+        assert_eq!(recent.last(), Some(&line("Ben", None, "20")));
 
-        assert_eq!(recent.len(), MAX_MESSAGES);
-        let ben = Speaker::Member("Ben".to_owned());
-        assert_eq!(recent.first(), Some(&line(&ben, "9")));
-        assert_eq!(recent.last(), Some(&line(&ben, "38")));
+        // An hour after message 19, which is still recent
+        assert_eq!(
+            chat.before(3619).await,
+            [line("Ben", None, "19"), line("Ben", None, "20")]
+        );
     }
 
     #[tokio::test]
     async fn a_failed_query_leaves_the_other_messages() {
-        let (chat, pool) = recent_chat().await;
+        let chat = TestChat::new().await;
         chat.record_exchange(1, "@guenther box?", 2, "No.").await;
         assert_ok!(
             sqlx::raw_sql("ALTER TABLE chat_messages RENAME TO broken")
-                .execute(&pool)
+                .execute(&chat.pool)
                 .await
         );
 
-        let recent = chat.before(trigger(3), &[]).await;
-
-        assert_eq!(recent, [line(&Speaker::Guenther, "No.")]);
+        assert_eq!(
+            chat.before(4).await,
+            [
+                line("Guenther", None, "No."),
+                line("Guenther", None, "(sticker 😡)"),
+            ]
+        );
     }
 
     #[rstest]
@@ -271,19 +357,9 @@ mod tests {
     } }), "(sticker 😡)")]
     #[tokio::test]
     async fn media_reads_as_its_label(#[case] content: Value, #[case] expected: &str) {
-        let (chat, _pool) = recent_chat().await;
-        let mut message = json!({
-            "message_id": 1,
-            "date": at(1).timestamp(),
-            "chat": { "id": CHAT.0, "type": "supergroup", "title": "Group" },
-            "from": { "id": 7, "is_bot": false, "first_name": "Ben" },
-        });
-        let fields = assert_some!(message.as_object_mut());
-        fields.extend(assert_some!(content.as_object()).clone());
-        let message: Message = assert_ok!(serde_json::from_value(message));
-        assert!(assert_ok!(chat.messages.record_message(&message).await));
+        let chat = TestChat::new().await;
+        chat.record(1, "Ben", &content).await;
 
-        let ben = Speaker::Member("Ben".to_owned());
-        assert_eq!(chat.before(trigger(2), &[]).await, [line(&ben, expected)]);
+        assert_eq!(chat.before(2).await, [line("Ben", None, expected)]);
     }
 }

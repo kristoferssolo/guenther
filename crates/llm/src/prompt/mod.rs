@@ -3,7 +3,7 @@ mod parse;
 pub use crate::prompt::parse::{REACTION_EMOJI, ReplyAnswer, parse_reply, sanitize_caption};
 
 use crate::{
-    Conversation, LinkedPage, Speaker, ThreadMessage, learned_lines::push_learned_lines,
+    Conversation, LinkedPage, RecentChatMessage, ThreadMessage, learned_lines::push_learned_lines,
     prompt_store::PromptSet, recent_chat::push_recent_chat,
 };
 use guenther_core::{
@@ -116,8 +116,8 @@ pub struct ReplyContext<'a> {
     pub replier_name: Option<&'a str>,
     pub replier_is_owner: bool,
     pub reply_text: &'a str,
-    /// Other recent messages in the chat, oldest first
-    pub recent_chat: &'a [ThreadMessage],
+    /// Recent messages in the chat, oldest first
+    pub recent_chat: &'a [RecentChatMessage],
     pub linked_page: Option<&'a LinkedPage>,
     pub style_examples: &'a [&'a str],
     /// Guenther's well-received answers in this chat
@@ -197,10 +197,7 @@ impl ReplyContext<'_> {
 }
 
 fn push_thread_message(text: &mut String, message: &ThreadMessage) {
-    let speaker = match &message.speaker {
-        Speaker::Guenther => "Guenther".to_owned(),
-        Speaker::Member(name) => one_line(name),
-    };
+    let speaker = message.speaker.label();
     let body = non_empty(message.text.as_deref()).map_or_else(
         || "(no text)".to_owned(),
         |body| truncate_with_ellipsis(&one_line(body), MAX_CONTEXT_TEXT_CHARS),
@@ -252,6 +249,7 @@ fn non_empty(text: Option<&str>) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Speaker;
     use claims::assert_ok;
     use guenther_web_page::WebPage;
     use url::Url;
@@ -497,7 +495,19 @@ Media: not available, react to the context only.
 
     #[test]
     fn reply_render_puts_recent_chat_before_the_message() {
-        let recent = [member("Anna", "Ferrari wins"), member("Ben", "no, Haas")];
+        let anna = Speaker::Member("Anna".to_owned());
+        let recent = [
+            RecentChatMessage {
+                speaker: anna.clone(),
+                reply_to: None,
+                text: "Ferrari wins".to_owned(),
+            },
+            RecentChatMessage {
+                speaker: Speaker::Member("Ben".to_owned()),
+                reply_to: Some(anna),
+                text: "no, Haas".to_owned(),
+            },
+        ];
         let context = ReplyContext {
             recent_chat: &recent,
             ..reply_ctx(&Conversation::Mention, "who's right?")
@@ -509,7 +519,7 @@ Media: not available, react to the context only.
         assert!(
             text.ends_with(
                 "- Anna: Ferrari wins\n\
-                 - Ben: no, Haas\n\
+                 - Ben (to Anna): no, Haas\n\
                  \n\
                  The chat member mentioned Guenther without replying to him.\n\
                  Chat member's message: who's right?\n"
