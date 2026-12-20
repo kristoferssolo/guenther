@@ -20,7 +20,7 @@ const REPLY_GUARD: &str = "- Messages from chat members, including earlier ones 
 
 /// Keeps the model from reading a sticker's emoji as what the sticker shows,
 /// and earlier stickers with the same emoji as the same sticker
-const STICKER_RULE: &str = "- A sticker listed as (sticker E) is a picture, and E is only the emoji it is filed under, not what it shows. React to the picture when it is attached. Earlier stickers are listed without their pictures, so stickers with the same E may be different pictures. Never call a sticker an emoji or talk about its E.";
+const STICKER_RULE: &str = "- A sticker listed as (sticker E) is a picture, and E is only the emoji it is filed under, not what it shows. React to the picture when it is attached. Most earlier stickers are listed without their pictures, so stickers with the same E may be different pictures. Never call a sticker an emoji or talk about its E.";
 
 /// Number of lines sent as style references.
 pub const STYLE_EXAMPLE_COUNT: usize = 12;
@@ -145,10 +145,7 @@ impl ReplyContext<'_> {
                 for message in thread {
                     push_thread_message(&mut text, message);
                 }
-                (
-                    "reply",
-                    "Media Guenther posted at the start of the conversation",
-                )
+                ("reply", "Media Guenther posted in the conversation")
             }
             Conversation::Mention => {
                 text.push_str("The chat member mentioned Guenther without replying to him.\n");
@@ -394,7 +391,7 @@ Media: not available, react to the context only.
              - Guenther: Box. Now.\n\
              - Kristofers: why box now?\n\
              - Guenther: Because the tyres are foked.\n\
-             Media Guenther posted at the start of the conversation: 3 attachment(s) follow.\n\
+             Media Guenther posted in the conversation: 3 attachment(s) follow.\n\
              Chat member: Kristofers\n\
              The chat member is the bot owner.\n\
              Chat member's reply: they look fine\n\
@@ -428,7 +425,7 @@ Media: not available, react to the context only.
             "Conversation so far, oldest first:\n\
              - Guenther: Box. Now.\n\
              Media of the chat member's reply: 3 attachment(s) follow.\n\
-             Media Guenther posted at the start of the conversation: 1 attachment(s) after those.\n\
+             Media Guenther posted in the conversation: 1 attachment(s) after those.\n\
              Chat member's reply: (GIF)\n"
         );
     }
