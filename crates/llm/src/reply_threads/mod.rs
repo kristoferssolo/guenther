@@ -44,7 +44,7 @@ pub struct BotMessage {
     pub message_id: MessageId,
     /// Text or caption; `None` for media sent without one.
     pub text: Option<String>,
-    /// Photo or video of the message, fetched back by `file_id`.
+    /// Photo, video, GIF, or sticker of the message, fetched back by `file_id`
     pub media: Option<CachedMedia>,
 }
 
@@ -53,7 +53,8 @@ pub struct BotMessage {
 pub struct Thread {
     /// Oldest first, ending with Guenther's message.
     pub messages: Vec<ThreadMessage>,
-    /// Media Guenther posted when the thread started.
+    /// Media of the message being replied to, or else the media carried on from
+    /// earlier in the thread
     pub media: Option<CachedMedia>,
 }
 

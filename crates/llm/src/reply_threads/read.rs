@@ -15,7 +15,8 @@ impl ReplyThreads {
     /// `RETENTION` are left out even before they are pruned.
     ///
     /// `parent` keeps its current text, since Guenther's captions can be
-    /// edited after a reply was stored.
+    /// edited after a reply was stored. Its own media, such as a sticker,
+    /// replaces the media stored with the thread.
     ///
     /// # Errors
     ///
@@ -32,6 +33,9 @@ impl ReplyThreads {
             return Ok(Thread::opening(parent));
         };
         last.text.clone_from(&parent.text);
+        if parent.media.is_some() {
+            thread.media.clone_from(&parent.media);
+        }
         Ok(thread)
     }
 
@@ -193,6 +197,8 @@ mod tests {
         test_support::{CHAT, TestThreads, at, bot_message, guenther, member, video},
     };
     use claims::{assert_ok, assert_ok_eq};
+    use guenther_core::utils::MediaKind;
+    use guenther_media::cache::CachedMedia;
 
     #[tokio::test]
     async fn unknown_parent_opens_a_thread() {
@@ -360,6 +366,34 @@ mod tests {
             Some(video()),
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn a_replied_to_sticker_replaces_the_opening_media() {
+        let t = TestThreads::new().await;
+        let caption = bot_message(1, "Box. Now.", Some(video()));
+        t.record_raw(
+            Some(Parent::from(&caption)),
+            (2, "Anna", "why?"),
+            (3, "Tyres."),
+            Some((4, "(sticker 😡)")),
+            Some(&video()),
+            10,
+        )
+        .await;
+        let sticker = CachedMedia {
+            kind: MediaKind::Image,
+            file_id: "angry-sticker".to_owned(),
+        };
+        let parent = bot_message(4, "(sticker 😡)", Some(sticker.clone()));
+        let messages = vec![
+            guenther("Box. Now."),
+            member("Anna", "why?"),
+            guenther("Tyres."),
+            guenther("(sticker 😡)"),
+        ];
+
+        t.assert_thread(&parent, 10, messages, Some(sticker)).await;
     }
 
     #[tokio::test]
