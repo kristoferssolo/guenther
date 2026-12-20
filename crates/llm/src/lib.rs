@@ -122,6 +122,9 @@ pub struct ReplyRequest {
     pub replier_name: Option<String>,
     /// The member's message, or the question asked with `/analysis`.
     pub reply_text: String,
+    /// Whether the member replied with a sticker, which `reply_text` names
+    /// by its emoji
+    pub reply_is_sticker: bool,
     /// Recent messages in the chat, oldest first, as background
     pub recent_chat: Vec<RecentChatMessage>,
     /// The page the chat member linked, if any.
@@ -285,6 +288,7 @@ impl Captioner {
             replier_name: request.replier_name.as_deref(),
             replier_is_owner: self.is_owner(request.replier_id),
             reply_text: &request.reply_text,
+            reply_is_sticker: request.reply_is_sticker,
             recent_chat: &request.recent_chat,
             linked_page: request.linked_page.as_ref(),
             style_examples: &style_examples,
