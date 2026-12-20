@@ -26,6 +26,8 @@ pub struct BotReply {
     pub(super) replier_id: UserId,
     pub(super) replier_name: String,
     pub(super) reply_text: String,
+    /// Whether the person replied with a sticker
+    pub(super) reply_is_sticker: bool,
     /// The photo, video, GIF, or sticker the person replied with
     pub(super) reply_media: Option<CachedMedia>,
     pub(super) target: ReplyTarget,
@@ -118,6 +120,7 @@ impl BotReply {
             replier_id: sender.id,
             replier_name: sender.first_name.clone(),
             reply_text,
+            reply_is_sticker: msg.sticker().is_some(),
             reply_media: visual_media(msg),
             target,
             link,
@@ -139,6 +142,7 @@ impl BotReply {
             replier_id: sender.id,
             replier_name: sender.first_name.clone(),
             reply_text: question.trim().to_owned(),
+            reply_is_sticker: false,
             reply_media: None,
             target: ReplyTarget::Analysis {
                 subject: AnalysedMessage::new(subject, bot_id),
@@ -385,6 +389,7 @@ mod tests {
             detect(&content),
             BotReply {
                 reply_text: reply_text.to_owned(),
+                reply_is_sticker: content.get("sticker").is_some(),
                 reply_media: Some(CachedMedia {
                     kind,
                     file_id: file_id.to_owned(),

@@ -172,6 +172,7 @@ impl ReplyResponder {
             replier_id: Some(reply.replier_id),
             replier_name: Some(reply.replier_name.clone()),
             reply_text: reply.reply_text.clone(),
+            reply_is_sticker: reply.reply_is_sticker,
             recent_chat,
             linked_page,
             sticker_emoji: self
@@ -366,6 +367,7 @@ pub mod test_support {
             replier_id: UserId(7),
             replier_name: "Kristofers".to_owned(),
             reply_text: "why box now?".to_owned(),
+            reply_is_sticker: false,
             reply_media: None,
             target: ReplyTarget::Thread(BotMessage {
                 message_id: MessageId(1),
