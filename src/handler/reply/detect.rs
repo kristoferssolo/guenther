@@ -1,8 +1,7 @@
 use crate::handler::{
     delivery::extract_cached_media,
     reply::extract::{
-        analysed_media, first_link, mentions, poll_label, sticker_label, sticker_text,
-        visual_label, visual_media,
+        first_link, mentions, poll_label, sticker_label, sticker_text, visual_label, visual_media,
     },
 };
 use chrono::{DateTime, Utc};
@@ -27,7 +26,7 @@ pub struct BotReply {
     pub(super) replier_id: UserId,
     pub(super) replier_name: String,
     pub(super) reply_text: String,
-    /// The photo, video, or GIF the person replied with
+    /// The photo, video, GIF, or sticker the person replied with
     pub(super) reply_media: Option<CachedMedia>,
     pub(super) target: ReplyTarget,
     /// Web page to read before answering.
@@ -233,7 +232,7 @@ impl AnalysedMessage {
                     .or_else(|| msg.sticker().map(sticker_label))
                     .or_else(|| msg.poll().map(poll_label)),
             },
-            media: analysed_media(msg),
+            media: visual_media(msg),
         }
     }
 }
@@ -297,13 +296,6 @@ mod tests {
         json!({ "sticker": sticker_json("angry-sticker", "😡\u{FE0F}") }),
         "why box now?",
         Some("(sticker 😡)"),
-        None,
-    )]
-    #[case::member_sticker(
-        json!({ "sticker": sticker_json("scream-sticker", "😱") }),
-        json!({ "text": "Box. Now." }),
-        "(sticker 😱)",
-        Some("Box. Now."),
         None,
     )]
     #[case::photo_largest_size(
@@ -372,6 +364,12 @@ mod tests {
         "(GIF) why box now?",
         MediaKind::Video,
         "gif",
+    )]
+    #[case::sticker(
+        json!({ "sticker": sticker_json("scream-sticker", "😱") }),
+        "(sticker 😱)",
+        MediaKind::Image,
+        "scream-sticker",
     )]
     fn detects_media_reply_to_bot_message(
         #[case] mut content: Value,
