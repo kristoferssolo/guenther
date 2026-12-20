@@ -55,16 +55,12 @@ pub(super) fn visual_label(msg: &Message) -> Option<String> {
     )
 }
 
-/// The photo, video, or GIF of `msg`
+/// The photo, video, GIF, or sticker of `msg`
 pub(super) fn visual_media(msg: &Message) -> Option<CachedMedia> {
     extract_cached_media(msg, MediaKind::Video)
         .or_else(|| gif_media(msg))
         .or_else(|| extract_cached_media(msg, MediaKind::Image))
-}
-
-/// The photo, video, GIF, or sticker of `msg`
-pub(super) fn analysed_media(msg: &Message) -> Option<CachedMedia> {
-    visual_media(msg).or_else(|| msg.sticker().and_then(sticker_media))
+        .or_else(|| msg.sticker().and_then(sticker_media))
 }
 
 /// The GIF of `msg`, which Telegram sends as a silent MP4
