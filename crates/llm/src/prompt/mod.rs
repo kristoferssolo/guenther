@@ -142,10 +142,7 @@ impl ReplyContext<'_> {
                 for message in thread {
                     push_thread_message(&mut text, message);
                 }
-                (
-                    "reply",
-                    "Media Guenther posted at the start of the conversation",
-                )
+                ("reply", "Media Guenther posted in the conversation")
             }
             Conversation::Mention => {
                 text.push_str("The chat member mentioned Guenther without replying to him.\n");
@@ -384,7 +381,7 @@ Media: not available, react to the context only.
              - Guenther: Box. Now.\n\
              - Kristofers: why box now?\n\
              - Guenther: Because the tyres are foked.\n\
-             Media Guenther posted at the start of the conversation: 3 attachment(s) follow.\n\
+             Media Guenther posted in the conversation: 3 attachment(s) follow.\n\
              Chat member: Kristofers\n\
              The chat member is the bot owner.\n\
              Chat member's reply: they look fine\n\
@@ -418,7 +415,7 @@ Media: not available, react to the context only.
             "Conversation so far, oldest first:\n\
              - Guenther: Box. Now.\n\
              Media of the chat member's reply: 3 attachment(s) follow.\n\
-             Media Guenther posted at the start of the conversation: 1 attachment(s) after those.\n\
+             Media Guenther posted in the conversation: 1 attachment(s) after those.\n\
              Chat member's reply: (GIF)\n"
         );
     }

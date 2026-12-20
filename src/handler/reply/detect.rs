@@ -1,11 +1,8 @@
-use crate::handler::{
-    delivery::extract_cached_media,
-    reply::extract::{
-        first_link, mentions, poll_label, sticker_label, sticker_text, visual_label, visual_media,
-    },
+use crate::handler::reply::extract::{
+    first_link, mentions, poll_label, sticker_label, sticker_text, visual_label, visual_media,
 };
 use chrono::{DateTime, Utc};
-use guenther_core::utils::{MediaKind, replied_to, text_or_caption};
+use guenther_core::utils::{replied_to, text_or_caption};
 use guenther_llm::{
     Speaker, ThreadMessage,
     reply_threads::{BotMessage, Exchange, Parent},
@@ -95,8 +92,7 @@ impl BotReply {
                     let emoji = parent.sticker()?.emoji.as_deref()?;
                     Some(sticker_text(emoji))
                 }),
-                media: extract_cached_media(parent, MediaKind::Video)
-                    .or_else(|| extract_cached_media(parent, MediaKind::Image)),
+                media: visual_media(parent),
             }),
             (None, _) if !mentions(msg, bot_name) => return None,
             (None, Some(subject)) => ReplyTarget::Analysis {
@@ -250,6 +246,7 @@ mod tests {
         photo_json, sticker_json, user, video_json,
     };
     use claims::{assert_none, assert_some, assert_some_eq};
+    use guenther_core::utils::MediaKind;
     use rstest::rstest;
     use serde_json::{Value, json};
 
@@ -296,7 +293,7 @@ mod tests {
         json!({ "sticker": sticker_json("angry-sticker", "😡\u{FE0F}") }),
         "why box now?",
         Some("(sticker 😡)"),
-        None,
+        Some(CachedMedia { kind: MediaKind::Image, file_id: "angry-sticker".to_owned() }),
     )]
     #[case::photo_largest_size(
         json!({ "text": "why box now?" }),
