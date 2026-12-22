@@ -128,21 +128,23 @@ const EXPORTED_TARGET: &str = "guenther";
 
 /// Whether a field is left out of exported lines. Errors can hold `OpenRouter`
 /// bodies or model replies, URLs are links members shared, `raw` can be a
-/// misconfigured secret, and `stderr` and paths echo local details.
+/// misconfigured secret, and `stderr`, paths and hosts echo local details
+/// such as a private Bot API server.
 fn is_redacted(field: &str) -> bool {
-    matches!(field, "error" | "url" | "raw" | "stderr" | "path")
+    matches!(field, "error" | "url" | "raw" | "stderr" | "path" | "host")
         || field.ends_with("_error")
         || field.ends_with("_url")
         || field.ends_with("_path")
+        || field.ends_with("_host")
 }
 
 /// `tracing` layer that forwards Guenther's own events at info and above to
 /// `PostHog` Logs.
 ///
 /// Fields that can hold chat text, links, secrets or local details
-/// (`error`, `*_error`, `url`, `*_url`, `raw`, `stderr`, `path`, `*_path`)
-/// are left out, as is any value recorded as an error. Messages are sent as
-/// written, so they must not interpolate chat text.
+/// (`error`, `*_error`, `url`, `*_url`, `raw`, `stderr`, `path`, `*_path`,
+/// `host`, `*_host`) are left out, as is any value recorded as an error.
+/// Messages are sent as written, so they must not interpolate chat text.
 ///
 /// Install it with the other layers at startup; it sends nothing until
 /// [`setup`] has built the exporter. A global `RUST_LOG` filter still applies
@@ -379,6 +381,7 @@ mod tests {
                     cause = source,
                     cobalt_error = "cobalt chat text",
                     url = "https://example.com/shared-link",
+                    api_host = "bot-api.internal",
                     chat_id = 42_i64,
                     model = "test/model",
                     "Failed to caption media"
@@ -404,6 +407,7 @@ mod tests {
             "cobalt chat text",
             "io chat text",
             "shared-link",
+            "bot-api.internal",
             "Debug line stays local",
             "Dependency line stays local",
         ] {
