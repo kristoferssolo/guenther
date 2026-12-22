@@ -67,3 +67,5 @@ Used only when built with the `llm-captions` feature.
 | ----------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `POSTHOG_PROJECT_TOKEN` | Unset   | PostHog project token. Analytics, error tracking, AI observability, and OTLP log export stay off when unset.                              |
 | `POSTHOG_HOST`          | Unset   | PostHog ingestion host, for example `https://eu.i.posthog.com` or `https://us.i.posthog.com`. Required alongside the token for OTLP logs. |
+
+AI observability reports the model, token counts, cost, latency and failure kind of each LLM call. Prompt and reply text are never sent.

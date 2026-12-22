@@ -26,3 +26,6 @@ cookies.txt
 voice/
 data/
 cobalt-cookies.json
+
+# Written by PostHog setup tools; holds the project ID
+posthog.json
