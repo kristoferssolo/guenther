@@ -1,6 +1,9 @@
 use crate::error::{LlmError, Result};
 use base64::{Engine, encoded_len, engine::general_purpose::STANDARD};
-use guenther_core::utils::truncate_with_ellipsis;
+use guenther_core::{
+    telemetry::{AiGeneration, AiTrace, PostHogClient, capture_generation},
+    utils::truncate_with_ellipsis,
+};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -11,6 +14,7 @@ use std::{
 use tracing::info;
 
 const CHAT_COMPLETIONS_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
+const BASE_URL: &str = "https://openrouter.ai/api/v1";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 /// Covers low-effort reasoning tokens as well as the short caption itself.
 const MAX_TOKENS: u32 = 2048;
@@ -28,6 +32,8 @@ pub struct OpenRouterClient {
     http: Client,
     api_key: Arc<str>,
     model: Arc<str>,
+    /// Where completions are reported to `PostHog` AI Observability.
+    posthog: Option<Arc<PostHogClient>>,
 }
 
 impl OpenRouterClient {
@@ -40,7 +46,15 @@ impl OpenRouterClient {
             http,
             api_key: api_key.into(),
             model: model.into(),
+            posthog: None,
         })
+    }
+
+    /// Report every completion to `posthog`, when there is a client.
+    #[must_use]
+    pub fn with_posthog(mut self, posthog: Option<Arc<PostHogClient>>) -> Self {
+        self.posthog = posthog;
+        self
     }
 
     pub fn model(&self) -> &str {
@@ -54,9 +68,14 @@ impl OpenRouterClient {
     ///
     /// Returns an error on transport failures, non-success statuses, provider
     /// errors, or replies without text.
-    pub async fn complete(&self, system: &str, user: Vec<ContentPart>) -> Result<String> {
+    pub async fn complete(
+        &self,
+        system: &str,
+        user: Vec<ContentPart>,
+        trace: &AiTrace,
+    ) -> Result<String> {
         let body = ChatRequest::new(&self.model, system, user);
-        self.send(&body, REQUEST_TIMEOUT).await?.into_text()
+        self.send(&body, REQUEST_TIMEOUT, trace).await?.into_text()
     }
 
     /// Like [`Self::complete`] for a text-only request that takes notes, but
@@ -65,16 +84,83 @@ impl OpenRouterClient {
     /// # Errors
     ///
     /// Returns an error in the same cases, and when the answer was cut off.
-    pub async fn complete_notes(&self, system: &str, user: String) -> Result<String> {
+    pub async fn complete_notes(
+        &self,
+        system: &str,
+        user: String,
+        trace: &AiTrace,
+    ) -> Result<String> {
         let body = ChatRequest {
             max_tokens: NOTES_MAX_TOKENS,
             temperature: NOTES_TEMPERATURE,
             ..ChatRequest::new(&self.model, system, vec![ContentPart::text(user)])
         };
-        self.send(&body, NOTES_TIMEOUT).await?.into_whole_text()
+        self.send(&body, NOTES_TIMEOUT, trace)
+            .await?
+            .into_whole_text()
     }
 
-    async fn send(&self, body: &ChatRequest<'_>, limit: Duration) -> Result<ChatResponse> {
+    /// [`Self::request`], reported to `PostHog` whether or not it succeeds.
+    async fn send(
+        &self,
+        body: &ChatRequest<'_>,
+        limit: Duration,
+        trace: &AiTrace,
+    ) -> Result<ChatResponse> {
+        let started_at = Instant::now();
+        let result = self.request(body, limit).await;
+        self.report(body, trace, started_at.elapsed(), &result);
+        result
+    }
+
+    /// Send the completion to `PostHog` as an `$ai_generation` event.
+    fn report(
+        &self,
+        body: &ChatRequest<'_>,
+        trace: &AiTrace,
+        elapsed: Duration,
+        result: &Result<ChatResponse>,
+    ) {
+        let Some(posthog) = &self.posthog else {
+            return;
+        };
+        let response = result.as_ref().ok();
+        let first_choice = response.and_then(|response| response.choices.first());
+        let usage = response.and_then(|response| response.usage.as_ref());
+        let error = result.as_ref().err().map_or_else(
+            || {
+                first_choice
+                    .and_then(|choice| choice.error.as_ref())
+                    .map(|error| error.message.clone())
+            },
+            |err| Some(err.to_string()),
+        );
+        let http_status = match result {
+            Err(LlmError::Api { status, .. }) => Some(status.as_u16()),
+            _ => None,
+        };
+        let generation = AiGeneration {
+            trace,
+            provider: "openrouter",
+            base_url: BASE_URL,
+            model: response
+                .and_then(|response| response.model.as_deref())
+                .unwrap_or(body.model),
+            input: body.messages.iter().map(ChatMessage::describe).collect(),
+            output: first_choice
+                .and_then(|choice| choice.message.as_ref())
+                .and_then(|message| message.content.as_deref()),
+            input_tokens: usage.and_then(|usage| usage.prompt_tokens),
+            output_tokens: usage.and_then(|usage| usage.completion_tokens),
+            total_cost_usd: usage.and_then(|usage| usage.cost),
+            latency_secs: elapsed.as_secs_f64(),
+            http_status,
+            error: error.as_deref(),
+        };
+        capture_generation(posthog, &generation);
+    }
+
+    async fn request(&self, body: &ChatRequest<'_>, limit: Duration) -> Result<ChatResponse> {
         let started_at = Instant::now();
         let response = self
             .http
@@ -134,6 +220,15 @@ pub struct MediaUrl {
 impl ContentPart {
     pub fn text(text: impl Into<String>) -> Self {
         Self::Text { text: text.into() }
+    }
+
+    /// The part as text for AI Observability; media is not sent along.
+    fn describe(&self) -> &str {
+        match self {
+            Self::Text { text } => text,
+            Self::ImageUrl { .. } => "[image]",
+            Self::VideoUrl { .. } => "[video]",
+        }
     }
 
     /// Inline image bytes as a base64 data URL.
@@ -206,6 +301,23 @@ impl<'a> ChatRequest<'a> {
 enum ChatMessage<'a> {
     System { content: &'a str },
     User { content: Vec<ContentPart> },
+}
+
+impl ChatMessage<'_> {
+    /// The message as `(role, text)` for AI Observability.
+    fn describe(&self) -> (&'static str, String) {
+        match self {
+            Self::System { content } => ("system", (*content).to_owned()),
+            Self::User { content } => (
+                "user",
+                content
+                    .iter()
+                    .map(ContentPart::describe)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]

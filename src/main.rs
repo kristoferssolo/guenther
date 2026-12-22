@@ -15,14 +15,17 @@ use guenther_core::{
     db,
     ffmpeg::Ffmpeg,
     telegram_file::TelegramFiles,
-    telemetry::{ErrorChain, setup_logger},
+    telemetry::{
+        ErrorChain, PostHogErrorHandler, posthog_log_info, setup_logger, setup_posthog,
+        setup_posthog_logs, shutdown_posthog_logs,
+    },
 };
 use guenther_f1::F1;
 use guenther_media::{cache::MediaCache, download::platform::Downloader, media_posts::MediaPosts};
 use guenther_mini_app::MiniApp;
 use guenther_voice_lines::VoiceLines;
 use guenther_wrapped::{FinalePost, VerdictStore, Wrapped};
-use std::{net::SocketAddr, sync::Arc};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 use teloxide::{
     dptree,
     prelude::*,
@@ -55,6 +58,8 @@ async fn main() -> color_eyre::Result<()> {
     dotenv().ok();
     color_eyre::install()?;
     setup_logger();
+    let posthog = setup_posthog().await;
+    setup_posthog_logs().await;
 
     let comments = load_comments().await;
     let config = Config::from_env();
@@ -100,6 +105,7 @@ async fn main() -> color_eyre::Result<()> {
             memory: &memory,
             pool: &pool,
             me: &me,
+            posthog: &posthog,
         },
     )?;
     log_enabled_platforms(&handlers);
@@ -129,6 +135,7 @@ async fn main() -> color_eyre::Result<()> {
         finale_post,
         wrapped_verdicts: VerdictStore::new(pool.clone()),
         wrapped_media,
+        posthog: posthog.clone(),
         #[cfg(feature = "bingo")]
         telegram_files,
         #[cfg(feature = "llm-captions")]
@@ -146,13 +153,32 @@ async fn main() -> color_eyre::Result<()> {
         deps.insert(AdminCache::default());
     }
 
+    posthog_log_info(
+        "Bot dispatcher started",
+        &[("service.version", env!("CARGO_PKG_VERSION"))],
+    );
     Dispatcher::builder(bot, schema())
         .dependencies(deps)
+        .error_handler(PostHogErrorHandler::new(posthog.clone()))
         .enable_ctrlc_handler()
         .build()
         .dispatch()
         .await;
     info!("Bot stopped");
+    posthog_log_info("Bot dispatcher stopped", &[]);
+    shutdown_posthog_logs().await;
+
+    // `capture` is fire-and-forget, so deliver queued events before exiting.
+    if let Some(client) = &posthog {
+        let delivered = tokio::time::timeout(Duration::from_secs(3), async {
+            client.flush().await;
+            client.shutdown().await;
+        })
+        .await;
+        if delivered.is_err() {
+            warn!("Timed out delivering queued PostHog events");
+        }
+    }
 
     Ok(())
 }
@@ -251,6 +277,7 @@ struct LlmDeps<'a> {
     memory: &'a MemoryStore,
     pool: &'a SqlitePool,
     me: &'a Me,
+    posthog: &'a Option<Arc<posthog::Client>>,
 }
 
 /// Attach LLM captions to `handlers`, build in-character replies and Wrapped
@@ -280,7 +307,8 @@ fn enable_llm(
         LearnedLines::new(deps.pool.clone()),
         deps.memory.clone(),
         owner,
-    )?;
+    )?
+    .with_posthog(deps.posthog.clone());
     MemoryJob::new(deps.memory.clone(), captioner.clone()).start();
     let threads = ReplyThreads::new(deps.pool.clone());
     let recent_chat = RecentChat::new(deps.chat_messages.clone(), threads.clone());
