@@ -60,3 +60,10 @@ Used only when built with the `llm-captions` feature.
 | `OPENROUTER_CAPTION_WAIT_SECS`   | `8`     | Seconds media waits for an LLM caption before falling back to a static caption (edited once the model answers). `0` sends immediately. |
 | `OPENROUTER_REPLY_COOLDOWN_SECS` | `30`    | Minimum seconds between two in-character replies or `/analysis` calls in one chat. `0` disables the cooldown.                          |
 | `OPENROUTER_VIDEO_INPUT`         | `false` | Set `true` to send videos up to 20 MiB directly instead of extracted frames. Needs a video-capable model such as `z-ai/glm-5.3-flash`. |
+
+## PostHog
+
+| Variable                | Default | Description                                                                                                                               |
+| ----------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `POSTHOG_PROJECT_TOKEN` | Unset   | PostHog project token. Analytics, error tracking, AI observability, and OTLP log export stay off when unset.                              |
+| `POSTHOG_HOST`          | Unset   | PostHog ingestion host, for example `https://eu.i.posthog.com` or `https://us.i.posthog.com`. Required alongside the token for OTLP logs. |
