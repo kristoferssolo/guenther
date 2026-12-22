@@ -1,5 +1,0 @@
-{
-  "$schema": "https://raw.githubusercontent.com/PostHog/posthog/master/hog/posthog.schema.json",
-  "host": "https://eu.posthog.com",
-  "projectId": 412337
-}

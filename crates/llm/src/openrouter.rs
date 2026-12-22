@@ -125,16 +125,7 @@ impl OpenRouterClient {
             return;
         };
         let response = result.as_ref().ok();
-        let first_choice = response.and_then(|response| response.choices.first());
         let usage = response.and_then(|response| response.usage.as_ref());
-        let error = result.as_ref().err().map_or_else(
-            || {
-                first_choice
-                    .and_then(|choice| choice.error.as_ref())
-                    .map(|error| error.message.clone())
-            },
-            |err| Some(err.to_string()),
-        );
         let http_status = match result {
             Ok(_) => Some(200),
             Err(LlmError::Api { status, .. }) => Some(status.as_u16()),
@@ -147,16 +138,12 @@ impl OpenRouterClient {
             model: response
                 .and_then(|response| response.model.as_deref())
                 .unwrap_or(body.model),
-            input: body.messages.iter().map(ChatMessage::describe).collect(),
-            output: first_choice
-                .and_then(|choice| choice.message.as_ref())
-                .and_then(|message| message.content.as_deref()),
             input_tokens: usage.and_then(|usage| usage.prompt_tokens),
             output_tokens: usage.and_then(|usage| usage.completion_tokens),
             total_cost_usd: usage.and_then(|usage| usage.cost),
             latency_secs: elapsed.as_secs_f64(),
             http_status,
-            error: error.as_deref(),
+            error: ai_error(result),
         };
         posthog::capture_generation(posthog, &generation);
     }
@@ -196,6 +183,27 @@ impl OpenRouterClient {
     }
 }
 
+/// A fixed description of a failed completion for AI Observability.
+///
+/// Error bodies and provider messages can echo the request, so their text is
+/// never sent; the status goes in `$ai_http_status` instead.
+fn ai_error(result: &Result<ChatResponse>) -> Option<&'static str> {
+    match result {
+        Ok(response) => response
+            .choices
+            .first()
+            .and_then(|choice| choice.error.as_ref())
+            .map(|_| "OpenRouter provider error"),
+        Err(LlmError::Api { .. }) => Some("OpenRouter returned an error status"),
+        Err(LlmError::Http(err)) if err.is_timeout() => Some("OpenRouter request timed out"),
+        Err(LlmError::Http(err)) if err.is_connect() => Some("Could not connect to OpenRouter"),
+        Err(LlmError::Http(err)) if err.is_decode() => {
+            Some("OpenRouter response could not be decoded")
+        }
+        Err(_) => Some("OpenRouter request failed"),
+    }
+}
+
 impl fmt::Debug for OpenRouterClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OpenRouterClient")
@@ -221,15 +229,6 @@ pub struct MediaUrl {
 impl ContentPart {
     pub fn text(text: impl Into<String>) -> Self {
         Self::Text { text: text.into() }
-    }
-
-    /// The part as text for AI Observability; media is not sent along.
-    fn describe(&self) -> &str {
-        match self {
-            Self::Text { text } => text,
-            Self::ImageUrl { .. } => "[image]",
-            Self::VideoUrl { .. } => "[video]",
-        }
     }
 
     /// Inline image bytes as a base64 data URL.
@@ -302,23 +301,6 @@ impl<'a> ChatRequest<'a> {
 enum ChatMessage<'a> {
     System { content: &'a str },
     User { content: Vec<ContentPart> },
-}
-
-impl ChatMessage<'_> {
-    /// The message as `(role, text)` for AI Observability.
-    fn describe(&self) -> (&'static str, String) {
-        match self {
-            Self::System { content } => ("system", (*content).to_owned()),
-            Self::User { content } => (
-                "user",
-                content
-                    .iter()
-                    .map(ContentPart::describe)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-        }
-    }
 }
 
 #[derive(Debug, Serialize)]
@@ -475,6 +457,25 @@ mod tests {
             "choices": [{ "error": { "code": 502, "message": "upstream died" } }],
         });
         assert_matches!(parse(&body), Err(LlmError::Provider(message)) if message == "upstream died");
+    }
+
+    #[test]
+    fn ai_error_never_carries_response_text() {
+        let api = Err(LlmError::Api {
+            status: reqwest::StatusCode::FORBIDDEN,
+            message: r#"{"error":{"metadata":{"flagged_input":"secret chat text"}}}"#.to_owned(),
+        });
+        assert_eq!(ai_error(&api), Some("OpenRouter returned an error status"));
+
+        let provider = Ok(assert_ok!(serde_json::from_value::<ChatResponse>(json!({
+            "choices": [{ "error": { "code": 502, "message": "upstream saw secret chat text" } }],
+        }))));
+        assert_eq!(ai_error(&provider), Some("OpenRouter provider error"));
+
+        let answered = Ok(assert_ok!(serde_json::from_value::<ChatResponse>(json!({
+            "choices": [{ "message": { "content": "Box. Now." } }],
+        }))));
+        assert_eq!(ai_error(&answered), None);
     }
 
     #[test]

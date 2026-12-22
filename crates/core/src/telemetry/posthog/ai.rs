@@ -1,7 +1,6 @@
 use crate::telemetry::ErrorChain;
 use posthog::{Client, Event};
 use std::{
-    collections::HashMap,
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -48,22 +47,23 @@ impl AiTrace {
     }
 }
 
-/// One LLM call to report as an `$ai_generation` event
+/// One LLM call to report as an `$ai_generation` event.
+///
+/// Only metrics are reported: prompts and replies hold chat messages and
+/// notes on members, so they are never sent.
 #[derive(Debug)]
 pub struct AiGeneration<'a> {
     pub trace: &'a AiTrace,
     pub provider: &'static str,
     pub base_url: &'static str,
     pub model: &'a str,
-    /// Messages sent, as `(role, text)`; media is replaced by a placeholder
-    pub input: Vec<(&'static str, String)>,
-    pub output: Option<&'a str>,
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub total_cost_usd: Option<f64>,
     pub latency_secs: f64,
     pub http_status: Option<u16>,
-    pub error: Option<&'a str>,
+    /// Fixed description of the failure, never a response body
+    pub error: Option<&'static str>,
 }
 
 /// Report one LLM call to `PostHog` as an `$ai_generation` event.
@@ -101,16 +101,6 @@ pub fn capture_generation(client: &Client, generation: &AiGeneration<'_>) {
     set!("$ai_provider", generation.provider);
     set!("$ai_model", generation.model);
     set!("$ai_base_url", generation.base_url);
-    let input: Vec<HashMap<&str, &str>> = generation
-        .input
-        .iter()
-        .map(|(role, content)| HashMap::from([("role", *role), ("content", content.as_str())]))
-        .collect();
-    set!("$ai_input", input);
-    if let Some(output) = generation.output {
-        let choices = [HashMap::from([("role", "assistant"), ("content", output)])];
-        set!("$ai_output_choices", choices);
-    }
     if let Some(tokens) = generation.input_tokens {
         set!("$ai_input_tokens", tokens);
     }
@@ -206,8 +196,6 @@ mod tests {
             provider: "openrouter",
             base_url: "https://openrouter.ai/api/v1",
             model: "test/model",
-            input: vec![("user", "hello".to_owned())],
-            output: Some("reply"),
             input_tokens: Some(12),
             output_tokens: Some(5),
             total_cost_usd: Some(0.001),
@@ -237,6 +225,8 @@ mod tests {
             event.pointer("/properties/$ai_http_status"),
             Some(&json!(200))
         );
+        assert_eq!(event.pointer("/properties/$ai_input"), None);
+        assert_eq!(event.pointer("/properties/$ai_output_choices"), None);
         assert_eq!(
             event.pointer("/options/process_person_profile"),
             Some(&json!(false))
