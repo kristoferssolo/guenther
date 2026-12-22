@@ -76,7 +76,7 @@ impl AppState {
         let (Some(client), Some(user)) = (&self.posthog, user) else {
             return;
         };
-        let mut event = posthog::Event::new(event, distinct_id(user));
+        let mut event = posthog::Event::new(event, distinct_id(user).as_str());
         for (key, value) in props {
             if event.insert_prop(*key, *value).is_err() {
                 return;

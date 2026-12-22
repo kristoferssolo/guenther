@@ -136,8 +136,9 @@ impl OpenRouterClient {
             |err| Some(err.to_string()),
         );
         let http_status = match result {
+            Ok(_) => Some(200),
             Err(LlmError::Api { status, .. }) => Some(status.as_u16()),
-            _ => None,
+            Err(_) => None,
         };
         let generation = AiGeneration {
             trace,

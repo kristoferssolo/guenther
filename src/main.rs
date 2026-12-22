@@ -16,8 +16,8 @@ use guenther_core::{
     ffmpeg::Ffmpeg,
     telegram_file::TelegramFiles,
     telemetry::{
-        ErrorChain, PostHogErrorHandler, posthog_log_info, setup_logger, setup_posthog,
-        setup_posthog_logs, shutdown_posthog_logs,
+        ErrorChain, PostHogClient, PostHogErrorHandler, posthog_log_info, setup_logger,
+        setup_posthog, setup_posthog_logs, shutdown_posthog,
     },
 };
 use guenther_f1::F1;
@@ -25,9 +25,9 @@ use guenther_media::{cache::MediaCache, download::platform::Downloader, media_po
 use guenther_mini_app::MiniApp;
 use guenther_voice_lines::VoiceLines;
 use guenther_wrapped::{FinalePost, VerdictStore, Wrapped};
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc};
 use teloxide::{
-    dptree,
+    dptree::{self, di::DependencyMap},
     prelude::*,
     types::{ChatId, Me},
 };
@@ -153,34 +153,26 @@ async fn main() -> color_eyre::Result<()> {
         deps.insert(AdminCache::default());
     }
 
+    run_dispatcher(bot, deps, posthog.clone()).await;
+    shutdown_posthog(posthog.as_deref()).await;
+
+    Ok(())
+}
+
+async fn run_dispatcher(bot: Bot, deps: DependencyMap, posthog: Option<Arc<PostHogClient>>) {
     posthog_log_info(
         "Bot dispatcher started",
         &[("service.version", env!("CARGO_PKG_VERSION"))],
     );
     Dispatcher::builder(bot, schema())
         .dependencies(deps)
-        .error_handler(PostHogErrorHandler::new(posthog.clone()))
+        .error_handler(PostHogErrorHandler::new(posthog))
         .enable_ctrlc_handler()
         .build()
         .dispatch()
         .await;
     info!("Bot stopped");
     posthog_log_info("Bot dispatcher stopped", &[]);
-    shutdown_posthog_logs().await;
-
-    // `capture` is fire-and-forget, so deliver queued events before exiting.
-    if let Some(client) = &posthog {
-        let delivered = tokio::time::timeout(Duration::from_secs(3), async {
-            client.flush().await;
-            client.shutdown().await;
-        })
-        .await;
-        if delivered.is_err() {
-            warn!("Timed out delivering queued PostHog events");
-        }
-    }
-
-    Ok(())
 }
 
 async fn connect_bot(config: &Config) -> color_eyre::Result<(Bot, Me, Arc<str>, UploadLimits)> {
@@ -277,7 +269,7 @@ struct LlmDeps<'a> {
     memory: &'a MemoryStore,
     pool: &'a SqlitePool,
     me: &'a Me,
-    posthog: &'a Option<Arc<posthog::Client>>,
+    posthog: &'a Option<Arc<PostHogClient>>,
 }
 
 /// Attach LLM captions to `handlers`, build in-character replies and Wrapped
