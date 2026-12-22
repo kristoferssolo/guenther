@@ -1,10 +1,9 @@
 use crate::{
     config::env_string,
-    telemetry::{ErrorChain, shutdown_posthog_logs},
+    telemetry::{ErrorChain, posthog::logs},
 };
 use posthog::{
-    CaptureExceptionOptions, Client, ClientOptions, ClientOptionsBuilder,
-    ErrorTrackingOptionsBuilder, Event,
+    CaptureExceptionOptions, ClientOptions, ClientOptionsBuilder, ErrorTrackingOptionsBuilder,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -14,12 +13,12 @@ use std::{
     time::Duration,
 };
 use teloxide::{
-    error_handlers::{ErrorHandler, LoggingErrorHandler},
+    error_handlers::{ErrorHandler as TeloxideErrorHandler, LoggingErrorHandler},
     types::User,
 };
 use tracing::warn;
 
-pub use posthog::Client as PostHogClient;
+pub use posthog::{Client, Event};
 
 /// Telegram user ids already identified by this process
 static IDENTIFIED: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
@@ -111,7 +110,7 @@ async fn setup_panic_capture(token: &str, host: Option<&str>) {
 /// Returns `None` when the token is unset, so a missing key never stops the
 /// bot; outside production that is logged as a warning. Call it once at
 /// startup and share the returned handle.
-pub async fn setup_posthog() -> Option<Arc<Client>> {
+pub async fn setup() -> Option<Arc<Client>> {
     let Some(token) = env_string("POSTHOG_PROJECT_TOKEN") else {
         if cfg!(debug_assertions) || env_string("APP_ENV").as_deref() != Some("production") {
             warn!(
@@ -135,8 +134,8 @@ pub async fn setup_posthog() -> Option<Arc<Client>> {
 /// Flush and stop both `PostHog` event clients and the OTLP log exporter.
 ///
 /// Bounded so shutdown never hangs on an unreachable host.
-pub async fn shutdown_posthog(client: Option<&Client>) {
-    shutdown_posthog_logs().await;
+pub async fn shutdown(client: Option<&Client>) {
+    logs::shutdown().await;
 
     // `capture` is fire-and-forget, so deliver queued events before exiting.
     if let Some(client) = client {
@@ -152,12 +151,12 @@ pub async fn shutdown_posthog(client: Option<&Client>) {
 
 /// Dispatcher error handler that reports errors returned by update handlers
 /// to `PostHog` as exceptions, then logs them like teloxide's default handler.
-pub struct PostHogErrorHandler {
+pub struct ErrorHandler {
     client: Option<Arc<Client>>,
     logger: Arc<LoggingErrorHandler>,
 }
 
-impl PostHogErrorHandler {
+impl ErrorHandler {
     #[must_use]
     pub fn new(client: Option<Arc<Client>>) -> Arc<Self> {
         Arc::new(Self {
@@ -169,7 +168,7 @@ impl PostHogErrorHandler {
     }
 }
 
-impl ErrorHandler<color_eyre::Report> for PostHogErrorHandler {
+impl TeloxideErrorHandler<color_eyre::Report> for ErrorHandler {
     fn handle_error(
         self: Arc<Self>,
         error: color_eyre::Report,
@@ -303,7 +302,7 @@ mod tests {
         let options = assert_ok!(build_client_options("phc_test_token", Some(&host), false));
         let client = Arc::new(posthog::client(options).await);
 
-        let handler = PostHogErrorHandler::new(Some(Arc::clone(&client)));
+        let handler = ErrorHandler::new(Some(Arc::clone(&client)));
         handler
             .handle_error(color_eyre::eyre::eyre!("dispatcher boom"))
             .await;

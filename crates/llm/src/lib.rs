@@ -40,7 +40,10 @@ use guenther_core::{
     comments::Comments,
     config::{OpenRouterConfig, Platform},
     ffmpeg::Ffmpeg,
-    telemetry::{AiTrace, ErrorChain, PostHogClient},
+    telemetry::{
+        ErrorChain,
+        posthog::{self, AiTrace},
+    },
     utils::{MediaKind, one_line},
 };
 use guenther_web_page::WebPage;
@@ -193,7 +196,7 @@ impl Captioner {
     /// Report every model call to `posthog` as AI Observability events, when
     /// there is a client.
     #[must_use]
-    pub fn with_posthog(mut self, posthog: Option<Arc<PostHogClient>>) -> Self {
+    pub fn with_posthog(mut self, posthog: Option<Arc<posthog::Client>>) -> Self {
         self.client = self.client.with_posthog(posthog);
         self
     }

@@ -1,15 +1,4 @@
-mod posthog_ai;
-mod posthog_client;
-mod posthog_logs;
-
-pub use crate::telemetry::{
-    posthog_ai::{AiGeneration, AiTrace, capture_generation},
-    posthog_client::{
-        PostHogClient, PostHogErrorHandler, distinct_id, identify_user, setup_posthog,
-        shutdown_posthog,
-    },
-    posthog_logs::{posthog_log_info, posthog_log_warn, setup_posthog_logs, shutdown_posthog_logs},
-};
+pub mod posthog;
 
 use std::{
     error::Error,

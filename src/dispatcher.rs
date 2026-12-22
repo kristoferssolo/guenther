@@ -6,7 +6,7 @@ use guenther::{
 use guenther_chat_messages::ChatMessages;
 use guenther_core::{
     comments::{Comments, failure_comment},
-    telemetry::{ErrorChain, distinct_id, identify_user, posthog_log_info, posthog_log_warn},
+    telemetry::{ErrorChain, posthog},
     utils::{NO_LINK_PREVIEW, text_or_caption},
 };
 use guenther_f1::F1;
@@ -66,7 +66,7 @@ impl AppState {
     /// events and exceptions, must use `guenther_core::telemetry::distinct_id`.
     fn identify(&self, user: Option<&User>) {
         if let (Some(client), Some(user)) = (&self.posthog, user) {
-            identify_user(client, user);
+            posthog::identify_user(client, user);
         }
     }
 
@@ -76,7 +76,7 @@ impl AppState {
         let (Some(client), Some(user)) = (&self.posthog, user) else {
             return;
         };
-        let mut event = posthog::Event::new(event, distinct_id(user).as_str());
+        let mut event = posthog::Event::new(event, posthog::distinct_id(user).as_str());
         for (key, value) in props {
             if event.insert_prop(*key, *value).is_err() {
                 return;
@@ -320,15 +320,15 @@ async fn process_message(
             "media_link_failed"
         };
         state.capture(msg.from.as_ref(), event, &[("platform", platform.as_str())]);
-        let person = msg.from.as_ref().map(distinct_id);
+        let person = msg.from.as_ref().map(posthog::distinct_id);
         let mut attributes = vec![("platform", platform.as_str())];
         if let Some(person) = &person {
             attributes.push(("posthogDistinctId", person.as_str()));
         }
         if handled.is_ok() {
-            posthog_log_info("Media link processed", &attributes);
+            posthog::logs::info("Media link processed", &attributes);
         } else {
-            posthog_log_warn("Media link failed", &attributes);
+            posthog::logs::warn("Media link failed", &attributes);
         }
         if let Err(err) = handled {
             handlers.stats().record_failure(link.platform);

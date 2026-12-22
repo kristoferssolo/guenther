@@ -15,10 +15,7 @@ use guenther_core::{
     db,
     ffmpeg::Ffmpeg,
     telegram_file::TelegramFiles,
-    telemetry::{
-        ErrorChain, PostHogClient, PostHogErrorHandler, posthog_log_info, setup_logger,
-        setup_posthog, setup_posthog_logs, shutdown_posthog,
-    },
+    telemetry::{ErrorChain, posthog, setup_logger},
 };
 use guenther_f1::F1;
 use guenther_media::{cache::MediaCache, download::platform::Downloader, media_posts::MediaPosts};
@@ -58,8 +55,8 @@ async fn main() -> color_eyre::Result<()> {
     dotenv().ok();
     color_eyre::install()?;
     setup_logger();
-    let posthog = setup_posthog().await;
-    setup_posthog_logs().await;
+    let posthog_client = posthog::setup().await;
+    posthog::logs::setup().await;
 
     let comments = load_comments().await;
     let config = Config::from_env();
@@ -105,7 +102,7 @@ async fn main() -> color_eyre::Result<()> {
             memory: &memory,
             pool: &pool,
             me: &me,
-            posthog: &posthog,
+            posthog: &posthog_client,
         },
     )?;
     log_enabled_platforms(&handlers);
@@ -135,7 +132,7 @@ async fn main() -> color_eyre::Result<()> {
         finale_post,
         wrapped_verdicts: VerdictStore::new(pool.clone()),
         wrapped_media,
-        posthog: posthog.clone(),
+        posthog: posthog_client.clone(),
         #[cfg(feature = "bingo")]
         telegram_files,
         #[cfg(feature = "llm-captions")]
@@ -153,26 +150,30 @@ async fn main() -> color_eyre::Result<()> {
         deps.insert(AdminCache::default());
     }
 
-    run_dispatcher(bot, deps, posthog.clone()).await;
-    shutdown_posthog(posthog.as_deref()).await;
+    run_dispatcher(bot, deps, posthog_client.clone()).await;
+    posthog::shutdown(posthog_client.as_deref()).await;
 
     Ok(())
 }
 
-async fn run_dispatcher(bot: Bot, deps: DependencyMap, posthog: Option<Arc<PostHogClient>>) {
-    posthog_log_info(
+async fn run_dispatcher(
+    bot: Bot,
+    deps: DependencyMap,
+    posthog_client: Option<Arc<posthog::Client>>,
+) {
+    posthog::logs::info(
         "Bot dispatcher started",
         &[("service.version", env!("CARGO_PKG_VERSION"))],
     );
     Dispatcher::builder(bot, schema())
         .dependencies(deps)
-        .error_handler(PostHogErrorHandler::new(posthog))
+        .error_handler(posthog::ErrorHandler::new(posthog_client))
         .enable_ctrlc_handler()
         .build()
         .dispatch()
         .await;
     info!("Bot stopped");
-    posthog_log_info("Bot dispatcher stopped", &[]);
+    posthog::logs::info("Bot dispatcher stopped", &[]);
 }
 
 async fn connect_bot(config: &Config) -> color_eyre::Result<(Bot, Me, Arc<str>, UploadLimits)> {
@@ -269,7 +270,7 @@ struct LlmDeps<'a> {
     memory: &'a MemoryStore,
     pool: &'a SqlitePool,
     me: &'a Me,
-    posthog: &'a Option<Arc<PostHogClient>>,
+    posthog: &'a Option<Arc<posthog::Client>>,
 }
 
 /// Attach LLM captions to `handlers`, build in-character replies and Wrapped

@@ -11,17 +11,15 @@ use std::{
     sync::OnceLock,
     time::{Duration, SystemTime},
 };
-use tracing::warn;
 
-/// Dedicated `PostHog` Logs exporter. Only lines sent through
-/// [`posthog_log_info`] and [`posthog_log_warn`] are exported; the app's
-/// `tracing` output is not attached to it.
-struct PostHogLogs {
+/// Dedicated `PostHog` Logs exporter. Only lines sent through [`info`] and
+/// [`warn`] are exported; the app's `tracing` output is not attached to it.
+struct Logs {
     provider: SdkLoggerProvider,
     logger: SdkLogger,
 }
 
-static POSTHOG_LOGS: OnceLock<PostHogLogs> = OnceLock::new();
+static LOGS: OnceLock<Logs> = OnceLock::new();
 
 /// OTLP/HTTP log provider that batches records and sends them to `PostHog`
 fn build_log_provider(
@@ -47,10 +45,10 @@ fn build_log_provider(
 /// `POSTHOG_HOST`.
 ///
 /// Does nothing when either is unset (the missing token is already reported by
-/// [`crate::telemetry::setup_posthog`]). Failures are logged and never stop
+/// [`crate::telemetry::posthog::setup`]). Failures are logged and never stop
 /// the bot. Nothing waits on delivery: lines are queued and sent in the
 /// background.
-pub async fn setup_posthog_logs() {
+pub async fn setup() {
     let (Some(token), Some(host)) = (
         env_string("POSTHOG_PROJECT_TOKEN"),
         env_string("POSTHOG_HOST"),
@@ -62,12 +60,14 @@ pub async fn setup_posthog_logs() {
     match tokio::task::spawn_blocking(move || build_log_provider(&token, &host)).await {
         Ok(Ok(provider)) => {
             let logger = provider.logger("guenther-posthog");
-            if POSTHOG_LOGS.set(PostHogLogs { provider, logger }).is_err() {
-                warn!("PostHog log export was already set up");
+            if LOGS.set(Logs { provider, logger }).is_err() {
+                tracing::warn!("PostHog log export was already set up");
             }
         }
-        Ok(Err(err)) => warn!(error = %ErrorChain(&*err), "Failed to set up PostHog log export"),
-        Err(err) => warn!(error = %err, "Failed to set up PostHog log export"),
+        Ok(Err(err)) => {
+            tracing::warn!(error = %ErrorChain(&*err), "Failed to set up PostHog log export");
+        }
+        Err(err) => tracing::warn!(error = %err, "Failed to set up PostHog log export"),
     }
 }
 
@@ -89,13 +89,13 @@ fn emit_to_logger(
     logger.emit(record);
 }
 
-fn emit_posthog_log(
+fn emit(
     severity: Severity,
     severity_text: &'static str,
     body: &'static str,
     attributes: &[(&'static str, &str)],
 ) {
-    let Some(logs) = POSTHOG_LOGS.get() else {
+    let Some(logs) = LOGS.get() else {
         return;
     };
     emit_to_logger(&logs.logger, severity, severity_text, body, attributes);
@@ -105,32 +105,31 @@ fn emit_posthog_log(
 ///
 /// `attributes` must hold no secrets, message text or personal data; use
 /// `posthogDistinctId` to link the line to a person.
-pub fn posthog_log_info(body: &'static str, attributes: &[(&'static str, &str)]) {
-    emit_posthog_log(Severity::Info, "INFO", body, attributes);
+pub fn info(body: &'static str, attributes: &[(&'static str, &str)]) {
+    emit(Severity::Info, "INFO", body, attributes);
 }
 
 /// Send a warning line to `PostHog` Logs. A no-op when log export is not set
-/// up. The same rules as [`posthog_log_info`] apply to `attributes`.
-pub fn posthog_log_warn(body: &'static str, attributes: &[(&'static str, &str)]) {
-    emit_posthog_log(Severity::Warn, "WARN", body, attributes);
+/// up. The same rules as [`info`] apply to `attributes`.
+pub fn warn(body: &'static str, attributes: &[(&'static str, &str)]) {
+    emit(Severity::Warn, "WARN", body, attributes);
 }
 
 /// Deliver queued log lines and stop the exporter. Call it once at shutdown;
 /// it gives up after a few seconds and never fails the caller.
-pub async fn shutdown_posthog_logs() {
-    if POSTHOG_LOGS.get().is_none() {
+pub async fn shutdown() {
+    if LOGS.get().is_none() {
         return;
     }
-    let shutdown = tokio::task::spawn_blocking(|| {
-        POSTHOG_LOGS
-            .get()
+    let result = tokio::task::spawn_blocking(|| {
+        LOGS.get()
             .map(|logs| logs.provider.shutdown_with_timeout(Duration::from_secs(5)))
     })
     .await;
-    match shutdown {
-        Ok(Some(Err(err))) => warn!(error = %err, "Failed to flush PostHog logs"),
+    match result {
+        Ok(Some(Err(err))) => tracing::warn!(error = %err, "Failed to flush PostHog logs"),
         Ok(_) => {}
-        Err(err) => warn!(error = %err, "Failed to flush PostHog logs"),
+        Err(err) => tracing::warn!(error = %err, "Failed to flush PostHog logs"),
     }
 }
 

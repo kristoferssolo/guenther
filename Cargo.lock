@@ -1166,7 +1166,6 @@ dependencies = [
  "guenther-web-page",
  "guenther-wrapped",
  "jiff 1.1.1",
- "posthog",
  "rand 0.10.5",
  "regex",
  "rstest",

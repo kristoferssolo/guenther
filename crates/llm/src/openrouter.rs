@@ -1,7 +1,7 @@
 use crate::error::{LlmError, Result};
 use base64::{Engine, encoded_len, engine::general_purpose::STANDARD};
 use guenther_core::{
-    telemetry::{AiGeneration, AiTrace, PostHogClient, capture_generation},
+    telemetry::posthog::{self, AiGeneration, AiTrace},
     utils::truncate_with_ellipsis,
 };
 use reqwest::Client;
@@ -33,7 +33,7 @@ pub struct OpenRouterClient {
     api_key: Arc<str>,
     model: Arc<str>,
     /// Where completions are reported to `PostHog` AI Observability.
-    posthog: Option<Arc<PostHogClient>>,
+    posthog: Option<Arc<posthog::Client>>,
 }
 
 impl OpenRouterClient {
@@ -52,7 +52,7 @@ impl OpenRouterClient {
 
     /// Report every completion to `posthog`, when there is a client.
     #[must_use]
-    pub fn with_posthog(mut self, posthog: Option<Arc<PostHogClient>>) -> Self {
+    pub fn with_posthog(mut self, posthog: Option<Arc<posthog::Client>>) -> Self {
         self.posthog = posthog;
         self
     }
@@ -158,7 +158,7 @@ impl OpenRouterClient {
             http_status,
             error: error.as_deref(),
         };
-        capture_generation(posthog, &generation);
+        posthog::capture_generation(posthog, &generation);
     }
 
     async fn request(&self, body: &ChatRequest<'_>, limit: Duration) -> Result<ChatResponse> {
