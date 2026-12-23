@@ -225,7 +225,7 @@ mod tests {
 
         assert_eq!(
             reply,
-            "Saved version 8 of persona. It applies from the next message.\nUndo: /prompt persona revert 3"
+            "Saved version 10 of persona. It applies from the next message.\nUndo: /prompt persona revert 3"
         );
         let prompts = assert_ok!(store.active_set().await);
         assert_eq!(prompts.persona, "Calm Guenther");
@@ -240,7 +240,10 @@ mod tests {
 
         let reply = answer_prompt(&format!("persona revert {calm}"), &store, at(12)).await;
 
-        assert_eq!(reply, "Saved version 10 of persona as a copy of version 8.");
+        assert_eq!(
+            reply,
+            "Saved version 12 of persona as a copy of version 10."
+        );
         assert_ok_eq!(
             store
                 .active(PromptName::Persona)
@@ -257,7 +260,7 @@ mod tests {
 
         assert_eq!(
             answer_prompt(&format!("persona revert {rules}"), &store, at(11)).await,
-            "Version 8 of `persona` does not exist."
+            "Version 10 of `persona` does not exist."
         );
         assert_eq!(
             answer_prompt("persona 99", &store, at(11)).await,
@@ -272,7 +275,7 @@ mod tests {
 
         assert_eq!(
             answer_prompt("persona", &store, at(11)).await,
-            "persona: active version 8, saved 2026-11-17 10:00:00 UTC\n<pre>He hates &lt;b&gt; &amp; &lt;/b&gt;</pre>"
+            "persona: active version 10, saved 2026-11-17 10:00:00 UTC\n<pre>He hates &lt;b&gt; &amp; &lt;/b&gt;</pre>"
         );
     }
 
@@ -294,8 +297,8 @@ mod tests {
         assert_eq!(
             history.lines().take(2).collect::<Vec<_>>(),
             [
-                "10 (active) · 2026-11-17 11:00:00 · Angry Guenther",
-                "8 · 2026-11-17 10:00:00 · Calm Guenther",
+                "12 (active) · 2026-11-17 11:00:00 · Angry Guenther",
+                "10 · 2026-11-17 10:00:00 · Calm Guenther",
             ]
         );
         assert_eq!(history.lines().count(), 3);
@@ -309,7 +312,7 @@ mod tests {
         let overview = answer_prompt("", &store, at(11)).await;
 
         assert!(
-            overview.contains("reply_rules · version 8 · 2026-11-17 10:00:00\n"),
+            overview.contains("reply_rules · version 10 · 2026-11-17 10:00:00\n"),
             "{overview}"
         );
         assert_eq!(overview.lines().count(), PromptName::VARIANTS.len() + 1);
