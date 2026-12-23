@@ -279,8 +279,8 @@ pub(crate) mod test_support {
     use chrono::TimeZone;
     use claims::{assert_ok, assert_some};
 
-    /// A store holding only the migrated versions: the seeded 1 to 5, and the
-    /// emoji rules 6 and 7.
+    /// A store holding only the migrated versions: the seeded 1 to 5, the
+    /// emoji rules 6 and 7, and the contrast-cliché rules 8 and 9.
     pub async fn store() -> PromptStore {
         PromptStore::new(assert_ok!(db::connect("sqlite::memory:").await))
     }
@@ -317,12 +317,14 @@ mod tests {
         for rules in [&prompts.caption_rules, &prompts.reply_rules] {
             assert!(!rules.contains("emojis"), "{rules}");
             assert!(rules.contains("An emoji is fine"), "{rules}");
+            assert!(rules.contains(NO_CONTRAST_CLICHE), "{rules}");
         }
     }
 
     const NO_EMOJI: &str =
         "- No hashtags, emojis, links, @mentions, or surrounding quotation marks.";
     const ONE_EMOJI: &str = "- No hashtags, links, @mentions, or surrounding quotation marks. An emoji is fine when it adds something, but never more than one.";
+    const NO_CONTRAST_CLICHE: &str = "- Never use the \"that's not X, that's Y\" contrast formula (or variants like \"it's not X, it's Y\" or \"this isn't X, it's Y\"). Say what it is directly instead of framing it by what it is not.";
 
     #[rstest]
     #[case::first_line(format!("{NO_EMOJI}\n- Be calm."), format!("{ONE_EMOJI}\n- Be calm."))]
@@ -352,5 +354,52 @@ mod tests {
                 .map(|version| version.text),
             expected
         );
+    }
+
+    #[rstest]
+    #[case::custom_rules(
+        "- Be calm.",
+        format!("- Be calm.\n{NO_CONTRAST_CLICHE}"),
+        true
+    )]
+    #[case::trailing_newline(
+        "- Be calm.\n",
+        format!("- Be calm.\n{NO_CONTRAST_CLICHE}"),
+        true
+    )]
+    #[case::already_present(
+        format!("- Be calm.\n{NO_CONTRAST_CLICHE}"),
+        format!("- Be calm.\n{NO_CONTRAST_CLICHE}"),
+        false
+    )]
+    #[case::already_present_crlf(
+        format!("- First.\r\n{NO_CONTRAST_CLICHE}\r\n- Last."),
+        format!("- First.\r\n{NO_CONTRAST_CLICHE}\r\n- Last."),
+        false
+    )]
+    #[tokio::test]
+    async fn the_contrast_cliche_migration_appends_to_custom_rules_once(
+        #[case] saved: impl AsRef<str>,
+        #[case] expected: String,
+        #[case] inserts_new_version: bool,
+    ) {
+        let store = store().await;
+        let before = assert_ok!(
+            store
+                .save(PromptName::CaptionRules, saved.as_ref(), at(10))
+                .await
+        );
+
+        assert_ok!(
+            sqlx::raw_sql(include_str!(
+                "../../../../migrations/0018_prompt_rules_avoid_contrast_cliche.sql"
+            ))
+            .execute(&store.pool)
+            .await
+        );
+
+        let active = assert_ok!(store.active(PromptName::CaptionRules).await);
+        assert_eq!(active.text, expected);
+        assert_eq!(active.id > before, inserts_new_version);
     }
 }

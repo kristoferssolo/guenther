@@ -1279,6 +1279,7 @@ dependencies = [
  "guenther-web-page",
  "guenther-wrapped",
  "infer",
+ "regex",
  "reqwest 0.13.5",
  "rstest",
  "serde",

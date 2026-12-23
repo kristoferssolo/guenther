@@ -4,6 +4,9 @@
 //! reactions on every read, so late, changed, and removed reactions count
 //! without any bookkeeping.
 
+mod filter;
+
+use crate::learned_lines::filter::uses_contrast_cliche;
 use guenther_core::utils::one_line;
 use sqlx::SqlitePool;
 use std::fmt::Write;
@@ -19,7 +22,7 @@ const MIN_SCORE: i64 = 2;
 /// not always carry the same few lines.
 const POOL_SIZE: i64 = 40;
 /// Most learned lines in one prompt; `comments.txt` supplies the rest.
-const MAX_LEARNED_LINES: i64 = 4;
+const MAX_LEARNED_LINES: usize = 4;
 
 #[derive(Debug, Error)]
 pub enum LearnedLinesError {
@@ -151,17 +154,18 @@ impl LearnedLines {
                 text
             ORDER BY
                 random()
-            LIMIT
-                ?4
             "#,
             chat_id.0,
             MIN_SCORE,
             POOL_SIZE,
-            MAX_LEARNED_LINES,
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(lines)
+        Ok(lines
+            .into_iter()
+            .filter(|line| !uses_contrast_cliche(line))
+            .take(MAX_LEARNED_LINES)
+            .collect())
     }
 }
 
@@ -322,7 +326,32 @@ mod tests {
 
         let mut lines = sorted_sample(&store, CHAT).await;
         lines.dedup();
-        assert_ok_eq!(i64::try_from(lines.len()), MAX_LEARNED_LINES);
+        assert_eq!(lines.len(), MAX_LEARNED_LINES);
+    }
+
+    #[tokio::test]
+    async fn skips_contrast_cliche_lines() {
+        let store = store().await;
+        let answers = [
+            "A Monster can in a hot dog. That's not cooking, that's a pit stop gone foking wrong.",
+            "This is not a qualifying lap, this is a foking parade lap.",
+            "It's not smoke, it's 'unscheduled pyrotechnics'.",
+            "This isn’t strategy — it’s a coin flip.",
+            "The brakes failed. That is not a small problem.",
+            "Box. Now.",
+        ];
+        for (message_id, text) in (1..).zip(answers) {
+            answer(&store, CHAT, message_id, text).await;
+            react(&store, CHAT, message_id, &[(1, "🤣"), (2, "🔥")]).await;
+        }
+
+        assert_eq!(
+            sorted_sample(&store, CHAT).await,
+            [
+                "Box. Now.",
+                "The brakes failed. That is not a small problem.",
+            ]
+        );
     }
 
     #[tokio::test]

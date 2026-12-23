@@ -15,6 +15,7 @@ guenther-media.workspace = true
 guenther-web-page.workspace = true
 guenther-wrapped.workspace = true
 infer.workspace = true
+regex.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 sqlx.workspace = true
