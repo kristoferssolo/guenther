@@ -51,6 +51,17 @@ impl DownloadError {
     pub(crate) const fn http(context: &'static str, source: reqwest::Error) -> Self {
         Self::Http { context, source }
     }
+
+    /// The error code Cobalt rejected the download with, such as
+    /// `error.api.fetch.empty`.
+    ///
+    /// Codes hold no chat text or links, so they are safe to export.
+    pub const fn cobalt_code(&self) -> Option<&str> {
+        match self {
+            Self::CobaltRejected(code) => Some(code.as_str()),
+            _ => None,
+        }
+    }
 }
 
 /// `TempDir` guard + downloaded files. Keep this value alive until you're
@@ -97,7 +108,7 @@ impl DownloadResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use claims::assert_ok;
+    use claims::{assert_none, assert_ok, assert_some_eq};
 
     #[tokio::test]
     async fn supported_media_preserves_download_order_for_mixed_media() {
@@ -122,5 +133,12 @@ mod tests {
                 (second_image, MediaKind::Image),
             ]
         );
+    }
+
+    #[test]
+    fn exposes_only_cobalt_rejection_codes() {
+        let rejected = DownloadError::CobaltRejected("error.api.fetch.empty".to_owned());
+        assert_some_eq!(rejected.cobalt_code(), "error.api.fetch.empty");
+        assert_none!(DownloadError::NoMediaFound.cobalt_code());
     }
 }

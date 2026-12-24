@@ -63,7 +63,7 @@ Used only when built with the `llm-captions` feature.
 
 ## PostHog
 
-PostHog Logs receive info, warning and error lines from Guenther's own code. Error text, URLs, paths, hostnames and raw config values are left out; the container output keeps the full lines.
+PostHog Logs receive info, warning and error lines from Guenther's own code. Error text, URLs, paths, hostnames and raw config values are left out; the container output keeps the full lines. When Cobalt rejects a link, the `Media link failed` line and the `media_link_failed` event carry its error code as `cobalt_code`, for example `error.api.fetch.empty`.
 
 | Variable                | Default | Description                                                                                                                               |
 | ----------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |

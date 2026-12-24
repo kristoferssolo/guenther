@@ -58,6 +58,16 @@ pub enum HandlerError {
     Telegram(#[from] RequestError),
 }
 
+impl HandlerError {
+    /// The error code of a download Cobalt rejected
+    pub const fn cobalt_code(&self) -> Option<&str> {
+        match self {
+            Self::Download(err) => err.cobalt_code(),
+            Self::Telegram(_) => None,
+        }
+    }
+}
+
 type Result<T> = StdResult<T, HandlerError>;
 
 /// Matches supported URLs and dispatches them to the configured downloader.
