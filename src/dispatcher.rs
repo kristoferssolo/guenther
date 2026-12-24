@@ -319,9 +319,14 @@ async fn process_message(
         } else {
             "media_link_failed"
         };
-        state.capture(msg.from.as_ref(), event, &[("platform", platform.as_str())]);
-        let person = msg.from.as_ref().map(posthog::distinct_id);
         let mut attributes = vec![("platform", platform.as_str())];
+        if let Err(err) = &handled
+            && let Some(code) = err.cobalt_code()
+        {
+            attributes.push(("cobalt_code", code));
+        }
+        state.capture(msg.from.as_ref(), event, &attributes);
+        let person = msg.from.as_ref().map(posthog::distinct_id);
         if let Some(person) = &person {
             attributes.push(("posthogDistinctId", person.as_str()));
         }
@@ -330,9 +335,9 @@ async fn process_message(
         } else {
             posthog::logs::warn("Media link failed", &attributes);
         }
-        if let Err(err) = handled {
+        if let Err(err) = &handled {
             handlers.stats().record_failure(link.platform);
-            report_media_failure(bot, msg.chat.id, admin_chat_id, link, &err)
+            report_media_failure(bot, msg.chat.id, admin_chat_id, link, err)
                 .instrument(span)
                 .await;
         }
