@@ -96,11 +96,10 @@ const AUDIO_STALL_MS = 250;
       /[&<>"']/g,
       (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
     );
-  const arr = (value) => (Array.isArray(value) ? value : []);
   const int = (value) => (Number.isFinite(value) ? value : 0);
   const numFmt = new Intl.NumberFormat("en-US");
   const fmt = (n) => numFmt.format(int(n));
-  const reduced = () => attempt(() => matchMedia("(prefers-reduced-motion: reduce)").matches) ?? false;
+  const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const lum = (hex) => {
     const [r, g, b] = [1, 3, 5]
@@ -116,11 +115,10 @@ const AUDIO_STALL_MS = 250;
   };
   // A livery from the report: the team whose colours a member wears.
   const livery = (worn) => (worn && Object.hasOwn(LIVERIES, worn.id) ? LIVERIES[worn.id] : NO_TEAM);
-  // Card colours on a livery: text tokens are solid ink; rules and bars may be translucent.
+  // Card colours on a livery: text tokens are solid ink; rules may be translucent.
   const tone = (color) => {
     const ink = inkOn(color);
-    const dark = ink === "#000";
-    return `--bg:${color};--ink:${ink};--dim:${ink};--pb:${ink};--you:${ink};--mast:${ink};--dns-ink:${ink};--rule:${dark ? "rgba(0,0,0,.22)" : "rgba(255,255,255,.3)"};--dns:${dark ? "rgba(0,0,0,.45)" : "rgba(255,255,255,.5)"};--bar:${dark ? "rgba(0,0,0,.35)" : "rgba(255,255,255,.4)"}`;
+    return `--bg:${color};--ink:${ink};--dim:${ink};--mast:${ink};--rule:${ink === "#000" ? "rgba(0,0,0,.22)" : "rgba(255,255,255,.3)"}`;
   };
 
   const atLeast = (version) => Boolean(tg && attempt(() => tg.isVersionAtLeast(version)));
@@ -129,48 +127,36 @@ const AUDIO_STALL_MS = 250;
 
   setupTelegram();
   showMessage(COPY.loading);
-  load().then(
-    (result) => {
-      if (result.error) {
-        showError(result.error);
-        return;
-      }
-      try {
-        render(result.report);
-      } catch {
-        showError("failed");
-      }
-    },
-    () => showError("failed"),
-  );
+  load()
+    .then(render)
+    .catch((error) => {
+      console.error(error);
+      showError(error.message);
+    });
 
   function setupTelegram() {
     if (!tg) return;
     attempt(() => tg.ready());
     attempt(() => tg.expand());
     // Vertical story swipes must not close the app.
-    if (atLeast("7.7")) attempt(() => tg.disableVerticalSwipes());
+    attempt(() => tg.disableVerticalSwipes());
     if (atLeast("6.9")) attempt(() => tg.setHeaderColor(CARBON));
-    if (atLeast("6.1")) attempt(() => tg.setBackgroundColor(CARBON));
+    attempt(() => tg.setBackgroundColor(CARBON));
   }
 
   async function load() {
     // Static preview builds inject a report here instead of calling the API.
-    if (window.WRAPPED_FIXTURE) return { report: window.WRAPPED_FIXTURE };
-    if (!tg?.initData) return { error: "unauthorized" };
-    try {
-      const response = await apiFetch("/api/wrapped");
-      if (response.ok) return { report: await response.json() };
-      const body = await response.json().catch(() => null);
-      return { error: body?.error ?? "failed" };
-    } catch {
-      return { error: "failed" };
-    }
+    if (window.WRAPPED_FIXTURE) return window.WRAPPED_FIXTURE;
+    if (!tg?.initData) throw new Error("unauthorized");
+    const response = await apiFetch("/api/wrapped");
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error);
+    return body;
   }
 
   // shareMessage arrived in Bot API 8.0 and needs the signed initData.
   function canShare() {
-    return Boolean(tg?.initData && atLeast("8.0") && typeof tg.shareMessage === "function");
+    return Boolean(tg?.initData && atLeast("8.0"));
   }
 
   /** Prepare the season card as an inline message and open Telegram's chat picker for it. */
@@ -207,8 +193,7 @@ const AUDIO_STALL_MS = 250;
   /** Everything the slides and the sheet need, derived from the report only. */
   function derive(report) {
     const me = report.me;
-    if (!me || !report.group) throw new Error("incomplete report");
-    const race = me.seat?.kind === "race" ? me.seat : null;
+    const race = me.seat.kind === "race" ? me.seat : null;
     const timeZone =
       attempt(() => new Intl.DateTimeFormat("en-GB", { timeZone: report.time_zone }).resolvedOptions().timeZone) ??
       "UTC";
@@ -221,18 +206,14 @@ const AUDIO_STALL_MS = 250;
       hourCycle: "h23",
     });
 
-    const members = arr(report.members);
+    const members = report.members;
     const memberById = new Map(members.map((m) => [m.user_id, m]));
     const memberLivery = (id) => livery(memberById.get(id)?.livery);
-    const done = arr(report.rounds).filter((r) => r.completed);
-    const roundByNo = new Map(arr(report.rounds).map((r) => [r.round, r]));
+    const done = report.rounds.filter((r) => r.completed);
+    const roundByNo = new Map(report.rounds.map((r) => [r.round, r]));
 
-    const champ = report.group.championship ?? {};
-    const standings = arr(champ.standings);
-    const champRounds = arr(champ.rounds);
-    const finishersByRound = new Map(
-      arr(champ.results).map((r) => [r.round, new Map(arr(r.finishers).map((f) => [f.user_id, f]))]),
-    );
+    const { standings, rounds: champRounds, results } = report.group.championship;
+    const finishersByRound = new Map(results.map((r) => [r.round, new Map(r.finishers.map((f) => [f.user_id, f]))]));
     const finisher = (round, id) => finishersByRound.get(round)?.get(id) ?? null;
 
     // Championship position after each round, ranked like the server's final standings
@@ -254,7 +235,7 @@ const AUDIO_STALL_MS = 250;
       standings.forEach((s, k) => {
         const result = finisher(round, s.user_id);
         if (!result) return;
-        const pos = int(result.position);
+        const pos = result.position;
         const list = finishes[k];
         let insertAt = list.length;
         while (insertAt > 0 && list[insertAt - 1] > pos) insertAt -= 1;
@@ -262,10 +243,10 @@ const AUDIO_STALL_MS = 250;
       });
       ranked.sort(
         (a, b) =>
-          int(standings[b].progression?.[i]) - int(standings[a].progression?.[i]) ||
+          standings[b].progression[i] - standings[a].progression[i] ||
           countback(finishes[a], finishes[b]) ||
-          byText(String(standings[a].name), String(standings[b].name)) ||
-          int(standings[a].user_id) - int(standings[b].user_id),
+          byText(standings[a].name, standings[b].name) ||
+          standings[a].user_id - standings[b].user_id,
       );
       ranked.forEach((k, p) => {
         positions[k][i] = p + 1;
@@ -284,7 +265,7 @@ const AUDIO_STALL_MS = 250;
       report,
       me,
       race,
-      season: int(report.season),
+      season: report.season,
       members,
       memberLivery,
       myLivery: livery(me.livery),
@@ -313,7 +294,7 @@ const AUDIO_STALL_MS = 250;
     const tail = head === String(name ?? "").toUpperCase() ? "" : `<small class="gp">GRAND PRIX</small>`;
     return `<p class="xl pb" style="${fit(head, max)}">${esc(head)}${tail}</p>`;
   };
-  const code = (round) => `R${int(round)}`;
+  const code = (round) => `R${round}`;
   const initial = (name) => (Array.from(String(name ?? "").trim())[0] ?? "?").toUpperCase();
 
   // HTML fragments ported from the mocks. Keys and values passed to kv() are HTML.
@@ -358,13 +339,13 @@ const AUDIO_STALL_MS = 250;
       limit && all.length > limit
         ? [
             ...all.slice(0, limit - 1),
-            { platform: "Other", links: all.slice(limit - 1).reduce((sum, r) => sum + int(r.links), 0) },
+            { platform: "Other", links: all.slice(limit - 1).reduce((sum, r) => sum + r.links, 0) },
           ]
         : all;
-    return `<div class="stack">${rows.map((r, i) => `<span style="flex:${int(r.links)};--i:${i}"></span>`).join("")}</div><div class="lg">${rows
+    return `<div class="stack">${rows.map((r, i) => `<span style="flex:${r.links};--i:${i}"></span>`).join("")}</div><div class="lg">${rows
       .map(
         (r) =>
-          `<div><i></i><span>${esc(r.platform)}</span><span>${Math.round((int(r.links) / Math.max(1, total)) * 100)}%</span><b>${fmt(r.links)}</b></div>`,
+          `<div><i></i><span>${esc(r.platform)}</span><span>${Math.round((r.links / Math.max(1, total)) * 100)}%</span><b>${fmt(r.links)}</b></div>`,
       )
       .join("")}</div>`;
   };
@@ -383,26 +364,24 @@ const AUDIO_STALL_MS = 250;
       : "";
   const tick = (color) => `<i class="tk" style="background:${color}"></i>`;
   const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? "" : "s"}`;
-  const duration = (seconds) => {
-    const s = int(seconds);
+  const duration = (s) => {
     const h = Math.floor(s / 3600);
     const m = Math.floor((s % 3600) / 60);
     const pad = (v) => String(v).padStart(2, "0");
     return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
   };
-  const pct = (part, whole) => `${Math.round((int(part) / Math.max(1, int(whole))) * 100)}%`;
+  const pct = (part, whole) => `${Math.round((part / Math.max(1, whole)) * 100)}%`;
   const kinds = (seat) =>
     [
-      ["Text", seat.kinds?.text],
-      ["Photos", seat.kinds?.photos],
-      ["Videos", seat.kinds?.videos],
-      ["GIFs", seat.kinds?.gifs],
-      ["Stickers", seat.kinds?.stickers],
-      ["Voice", seat.kinds?.voice],
-      ["Video notes", seat.kinds?.video_notes],
-      ["Other", seat.kinds?.other],
+      ["Text", seat.kinds.text],
+      ["Photos", seat.kinds.photos],
+      ["Videos", seat.kinds.videos],
+      ["GIFs", seat.kinds.gifs],
+      ["Stickers", seat.kinds.stickers],
+      ["Voice", seat.kinds.voice],
+      ["Video notes", seat.kinds.video_notes],
+      ["Other", seat.kinds.other],
     ]
-      .map(([k, v]) => [k, int(v)])
       .filter(([, v]) => v > 0)
       .sort((a, b) => b[1] - a[1]);
 
@@ -446,8 +425,7 @@ const AUDIO_STALL_MS = 250;
   };
 
   // WebKitGTK webviews, as in Telegram Desktop on Linux, often lack an H.264 decoder; the server sends them GIFs as WebM.
-  const webmOnly =
-    attempt(() => !document.createElement("video").canPlayType('video/mp4; codecs="avc1.42E01E"')) ?? false;
+  const webmOnly = !document.createElement("video").canPlayType('video/mp4; codecs="avc1.42E01E"');
   // One request per file, shared by the story and the sheet; resolves to null on any failure.
   const mediaFiles = new Map();
   const mediaFile = (id, season) => {
@@ -480,10 +458,6 @@ const AUDIO_STALL_MS = 250;
   };
   // Runs fn once, when el is first at least half on screen; hidden elements, such as the closed sheet, are not
   const whenSeen = (el, fn) => {
-    if (!window.IntersectionObserver) {
-      fn();
-      return;
-    }
     const io = new IntersectionObserver(
       (entries) => {
         if (!entries.some((entry) => entry.intersectionRatio >= 0.5)) return;
@@ -533,12 +507,12 @@ const AUDIO_STALL_MS = 250;
   }
 
   function standingsTable(ctx, limit) {
-    const top = int(ctx.standings[0]?.points);
+    const top = ctx.standings[0].points;
     const { shown, more } = capped(ctx.standings, limit, (s) => s.user_id === ctx.me.user_id);
     return `<table class="t"><tr><th>Pos</th><th class="l">Name</th><th>Wins</th><th>Pts</th><th>Gap</th></tr>${shown
       .map(
         ([s, i]) =>
-          `<tr class="${s.user_id === ctx.me.user_id ? "me" : ""}" style="--i:${i}"><td>${i + 1}</td><td class="l nm" title="${esc(s.name)}">${tick(ctx.memberLivery(s.user_id))}${esc(s.name)}</td><td>${fmt(s.wins)}</td><td>${fmt(s.points)}</td><td>${i ? `-${fmt(top - int(s.points))}` : ""}</td></tr>`,
+          `<tr class="${s.user_id === ctx.me.user_id ? "me" : ""}" style="--i:${i}"><td>${i + 1}</td><td class="l nm" title="${esc(s.name)}">${tick(ctx.memberLivery(s.user_id))}${esc(s.name)}</td><td>${fmt(s.wins)}</td><td>${fmt(s.points)}</td><td>${i ? `-${fmt(top - s.points)}` : ""}</td></tr>`,
       )
       .join("")}</table>${moreLine(more)}`;
   }
@@ -562,7 +536,7 @@ const AUDIO_STALL_MS = 250;
   }
 
   function byMember(ctx, limit) {
-    const members = ctx.members.filter((m) => int(m.links) > 0).sort((a, b) => int(b.links) - int(a.links));
+    const members = ctx.members.filter((m) => m.links > 0).sort((a, b) => b.links - a.links);
     const { shown, more } = capped(members, limit, (m) => m.user_id === ctx.me.user_id);
     const rows = shown.map(([m]) => [
       `${tick(livery(m.livery))}${m.user_id === ctx.me.user_id ? `<span class="you">${esc(m.name)}</span>` : esc(m.name)}`,
@@ -574,15 +548,15 @@ const AUDIO_STALL_MS = 250;
   }
 
   function mostReshared(ctx) {
-    const top = ctx.report.group.links?.most_reshared;
-    if (!top?.url) return "";
-    const shown = String(top.url).replace(/^https?:\/\//, "");
-    return `<h3>Most reshared</h3><p><span class="url">${esc(shown)}</span>, posted ${plural(int(top.shares), "time")}.</p>`;
+    const top = ctx.report.group.links.most_reshared;
+    if (!top) return "";
+    const shown = top.url.replace(/^https?:\/\//, "");
+    return `<h3>Most reshared</h3><p><span class="url">${esc(shown)}</span>, posted ${plural(top.shares, "time")}.</p>`;
   }
 
   function loudestMinute(ctx) {
     const loud = ctx.report.group.loudest_minute;
-    if (!loud?.start) return null;
+    if (!loud) return null;
     const when = loud.round
       ? `${code(loud.round)} ${ctx.clock(loud.start)}`
       : `${ctx.dayOf(loud.start)} ${ctx.clock(loud.start)}`;
@@ -592,7 +566,7 @@ const AUDIO_STALL_MS = 250;
   function groupStrip(ctx, height) {
     const busy = ctx.report.group.busiest_round?.round;
     const quiet = ctx.report.group.quietest_round?.round;
-    const items = ctx.done.map((r) => ({ round: r.round, name: r.name, value: int(r.messages) }));
+    const items = ctx.done.map((r) => ({ round: r.round, name: r.name, value: r.messages }));
     return `<div>${strip(items, (x) => (x.round === busy ? "pb" : x.round === quiet ? "q" : ""), height)}${axis(ctx)}</div>`;
   }
 
@@ -642,11 +616,10 @@ const AUDIO_STALL_MS = 250;
 
   function pitWall(ctx) {
     const seat = ctx.race;
-    const sticker = seat?.top_sticker;
-    const gif = seat?.top_gif;
+    const sticker = seat.top_sticker;
+    const gif = seat.top_gif;
     // Without a favourite, such as when none reached the minimum uses, the counts still show.
-    const stickers = int(seat?.kinds?.stickers);
-    const gifs = int(seat?.kinds?.gifs);
+    const { stickers, gifs } = seat.kinds;
     if (!sticker && !gif && !stickers && !gifs) return null;
     const rows = [];
     const sent = (label, count) =>
@@ -675,10 +648,8 @@ const AUDIO_STALL_MS = 250;
     const sticker = seat.top_sticker;
     const gif = seat.top_gif;
     return (
-      (sticker
-        ? fav(sticker, "Sticker", sticker.sticker_emoji)
-        : sent(int(seat.kinds?.stickers), "sticker", "stickers")) +
-      (gif ? fav(gif, "GIF", null) : sent(int(seat.kinds?.gifs), "GIF", "GIFs"))
+      (sticker ? fav(sticker, "Sticker", sticker.sticker_emoji) : sent(seat.kinds.stickers, "sticker", "stickers")) +
+      (gif ? fav(gif, "GIF", null) : sent(seat.kinds.gifs, "GIF", "GIFs"))
     );
   }
 
@@ -693,7 +664,7 @@ const AUDIO_STALL_MS = 250;
       pos ? ["Points", num(pos.points)] : null,
       pos ? ["Weekend wins", num(pos.wins)] : null,
       ["Messages", num(me.messages)],
-      ["Rounds attended", `${num(me.attendance?.weekends)}<small>/${fmt(me.attendance?.rounds)}</small>`],
+      ["Rounds attended", `${num(me.attendance.weekends)}<small>/${fmt(me.attendance.rounds)}</small>`],
     ].filter(Boolean);
     const gp = race?.grand_prix;
     const mate = teammate(ctx);
@@ -747,7 +718,7 @@ const AUDIO_STALL_MS = 250;
 
   function messagesCard(ctx, story) {
     const { me, race } = ctx;
-    const total = int(me.messages);
+    const total = me.messages;
     const kindRows = kinds(race);
     return `${cardHead(story, "Messages", COPY.messages_quip)}
       <p class="xl" style="${fit(fmt(total), story ? 56 : 48)}">${num(total)}</p>
@@ -771,16 +742,16 @@ const AUDIO_STALL_MS = 250;
 
   function attendanceCard(ctx, story) {
     const { me } = ctx;
-    const full = int(me.attendance?.weekends) >= int(me.attendance?.rounds);
+    const full = me.attendance.weekends >= me.attendance.rounds;
     return `${cardHead(story, "Grid attendance", full ? COPY.attendance_quip_full : COPY.attendance_quip_missed)}
-      <p class="xl" style="font-size:${story ? 96 : 56}px">${num(me.attendance?.weekends)}<small>/${fmt(me.attendance?.rounds)}</small></p>
+      <p class="xl" style="font-size:${story ? 96 : 56}px">${num(me.attendance.weekends)}<small>/${fmt(me.attendance.rounds)}</small></p>
       ${attendanceGrid(ctx)}
       ${full && !story ? "" : missedLine(ctx)}`;
   }
 
   function teammateCard(mate, story) {
     if (!mate) return `${cardHead(story, "Teammate")}${emptyMsg(story, COPY.teammate_none)}`;
-    const name = String(mate.partner.name).toUpperCase();
+    const name = mate.partner.name.toUpperCase();
     return `${cardHead(story, "Teammate", COPY.teammate_quip)}
       <p class="xl" style="${fit(name, story ? 120 : 40)}">${esc(name)}</p>
       ${mate.columns}`;
@@ -795,12 +766,11 @@ const AUDIO_STALL_MS = 250;
 
   function supplierCard(ctx, story) {
     const supplier = ctx.race.parts_supplier;
-    if (int(supplier?.links) <= 0)
-      return `${cardHead(story, "Parts supplier")}${emptyMsg(story, COPY.parts_supplier_none)}`;
-    const groupLinks = int(ctx.report.group.links?.links);
+    if (!supplier.links) return `${cardHead(story, "Parts supplier")}${emptyMsg(story, COPY.parts_supplier_none)}`;
+    const groupLinks = ctx.report.group.links.links;
     return `${cardHead(story, "Parts supplier", COPY.parts_supplier_quip)}
       <p class="xl" style="${fit(`${fmt(supplier.links)} LINKS`, story ? 64 : 48)}">${num(supplier.links)} LINKS</p>
-      ${split(arr(supplier.platforms), supplier.links, story ? 5 : undefined)}
+      ${split(supplier.platforms, supplier.links, story ? 5 : undefined)}
       ${kv([["Reposts", fmt(supplier.reposts)], groupLinks ? ["Share of chat links", pct(supplier.links, groupLinks)] : null])}`;
   }
 
@@ -814,11 +784,11 @@ const AUDIO_STALL_MS = 250;
 
   function reserveCard(ctx, story) {
     const { me } = ctx;
-    const total = int(me.messages);
+    const total = me.messages;
     return `${cardHead(story, esc(COPY.reserve_title), COPY.reserve_quip)}
       <p class="xl" style="${fit(`${fmt(total)} MSGS`, story ? 96 : 48)}">${num(total)}<small> MSGS</small></p>
       ${kv([
-        ["Rounds attended", `${fmt(me.attendance?.weekends)}/${fmt(me.attendance?.rounds)}`],
+        ["Rounds attended", `${fmt(me.attendance.weekends)}/${fmt(me.attendance.rounds)}`],
         me.livery ? ["Livery", `${tick(ctx.myLivery)}${esc(me.livery.name)}`] : null,
       ])}`;
   }
@@ -846,7 +816,7 @@ const AUDIO_STALL_MS = 250;
     const links = ctx.report.group.links;
     return `${cardHead(story, "Link economy", COPY.link_economy_quip)}
       <p class="xl" style="${fit(`${fmt(links.links)} LINKS`, story ? 64 : 48)}">${num(links.links)} LINKS</p>
-      ${split(arr(links.platforms), links.links, story ? 5 : undefined)}
+      ${split(links.platforms, links.links, story ? 5 : undefined)}
       ${byMember(ctx, story ? 6 : undefined)}
       ${mostReshared(ctx)}`;
   }
@@ -858,23 +828,23 @@ const AUDIO_STALL_MS = 250;
     const slides = [];
     // `foot` sits below the scrolling body, so it stays on screen.
     const add = (group, color, html, extra = "", foot = "") => slides.push({ group, color, html, extra, foot });
-    const total = int(me.messages);
-    const name = String(me.name ?? "");
+    const total = me.messages;
+    const name = me.name.toUpperCase();
     const pos = ctx.myStanding >= 0 ? ctx.standings[ctx.myStanding] : null;
 
     add(
       "opening",
       ctx.myLivery,
       `<div class="gantry" aria-hidden="true">${"<i></i>".repeat(5)}</div>
-      <p class="xl" style="${fit(name.toUpperCase(), 140)}">${esc(name.toUpperCase())}</p>
+      <p class="xl" style="${fit(name, 140)}">${esc(name)}</p>
       <p class="xl" style="font-size:28px">${num(total)} MESSAGES</p>
       ${kv([
         me.livery ? ["Livery", esc(me.livery.name)] : null,
-        ["Rounds attended", `${fmt(me.attendance?.weekends)}/${fmt(me.attendance?.rounds)}`],
+        ["Rounds attended", `${fmt(me.attendance.weekends)}/${fmt(me.attendance.rounds)}`],
         myChampLine(ctx) ? ["Chat championship", myChampLine(ctx)] : null,
         pos ? ["Weekend wins", fmt(pos.wins)] : null,
       ])}
-      <p class="hint push">${esc(race ? COPY.cover_hint : COPY.cover_hint_reserve)}</p>`,
+      <p class="hint">${esc(race ? COPY.cover_hint : COPY.cover_hint_reserve)}</p>`,
       " cover",
     );
 
@@ -903,7 +873,7 @@ const AUDIO_STALL_MS = 250;
     }
 
     if (race && ctx.done.length) add("group", null, messagesPerRoundCard(ctx, true));
-    if (race && int(ctx.report.group.links?.links) > 0) add("group", null, linkEconomyCard(ctx, true));
+    if (race && ctx.report.group.links.links) add("group", null, linkEconomyCard(ctx, true));
 
     // Written by the LLM from the caller's stats; shown as text only, never parsed for numbers.
     const verdict = String(ctx.report.verdict ?? "").trim();
@@ -917,12 +887,12 @@ const AUDIO_STALL_MS = 250;
 
   function sheetHtml(ctx, withBackLink) {
     const { me, race } = ctx;
-    const name = String(me.name ?? "").toUpperCase();
+    const name = me.name.toUpperCase();
     const pos = ctx.myStanding >= 0 ? ctx.standings[ctx.myStanding] : null;
     const figures = [
       me.livery ? ["Livery", esc(me.livery.name)] : null,
       ["Messages", num(me.messages)],
-      ["Rounds", `${num(me.attendance?.weekends)}/${fmt(me.attendance?.rounds)}`],
+      ["Rounds", `${num(me.attendance.weekends)}/${fmt(me.attendance.rounds)}`],
       pos ? ["Position", `P${ctx.myStanding + 1}`] : null,
       pos ? ["Points", num(pos.points)] : null,
       pos ? ["Wins", num(pos.wins)] : null,
@@ -1001,7 +971,7 @@ const AUDIO_STALL_MS = 250;
     }
 
     const mpr = ctx.done.length ? sec(messagesPerRoundCard(ctx, false)) : "";
-    const le = int(ctx.report.group.links?.links) > 0 ? sec(linkEconomyCard(ctx, false)) : "";
+    const le = ctx.report.group.links.links ? sec(linkEconomyCard(ctx, false)) : "";
     out += band(mpr, le);
     return out;
   }
@@ -1009,8 +979,8 @@ const AUDIO_STALL_MS = 250;
   function chartTitle(ctx) {
     const [first, second] = ctx.standings;
     if (!first) return "";
-    const over = ctx.done.length === arr(ctx.report.rounds).length;
-    const lead = int(first.points) - int(second?.points);
+    const over = ctx.done.length === ctx.report.rounds.length;
+    const lead = first.points - int(second?.points);
     let line = `${esc(first.name)} ${over ? "won" : "leads"}${second && lead ? ` by ${plural(lead, "point")}` : ""}.`;
     if (ctx.myStanding >= 0 && ctx.champRounds.length) {
       const mine = ctx.positions[ctx.myStanding];
@@ -1060,7 +1030,7 @@ const AUDIO_STALL_MS = 250;
       const me = k === ctx.myStanding;
       const color = ctx.memberLivery(st.user_id);
       const points = ctx.positions[k].map((p, i) => `${x(i)},${y(p)}`).join(" ");
-      const label = narrow ? clip(String(st.name), 10) : `${clip(String(st.name), 12)} ${fmt(st.points)}`;
+      const label = narrow ? clip(st.name, 10) : `${clip(st.name, 12)} ${fmt(st.points)}`;
       s += `<polyline class="ln" pathLength="1" style="--i:${k}" fill="none" stroke="${color}" stroke-width="${me ? 4 : 2}" stroke-opacity="${me ? 1 : 0.85}" stroke-linejoin="round" points="${points}"/>`;
       s += `<text class="lb" x="${W - mr + 8}" y="${y(ctx.positions[k][n - 1]) + 4}" fill="${color}" font-weight="${me ? 700 : 400}">${esc(label)}</text>`;
     }
@@ -1082,12 +1052,11 @@ const AUDIO_STALL_MS = 250;
         <div class="deck" tabindex="0" aria-label="Wrapped cards, swipe up for next">${slides
           .map(
             (sl, i) =>
-              `<section class="s anim${sl.color ? " tone" : ""}${sl.extra}" data-group="${sl.group}" style="${sl.color ? tone(sl.color) : ""}">${mast(i)}<div class="body rvc">${sl.html}</div>${sl.foot}</section>`,
+              `<section class="s anim${sl.color ? " tone" : ""}${sl.extra}" style="${sl.color ? tone(sl.color) : ""}">${mast(i)}<div class="body rvc">${sl.html}</div>${sl.foot}</section>`,
           )
           .join("")}</div>
       </div>
       <div class="sheet" hidden></div>`;
-    // On :root so --you (defined there as var(--team)) follows the livery too.
     document.documentElement.style.setProperty("--team", ctx.myLivery);
     document.body.className = "story-mode";
 
@@ -1170,35 +1139,20 @@ const AUDIO_STALL_MS = 250;
       sheet.innerHTML = sheetHtml(ctx, !backButton);
       const fig = sheet.querySelector(".fig");
       if (fig) {
-        let lastSize = "";
-        let drawRaf = 0;
-        const draw = () => {
-          drawRaf = 0;
-          const size = `${fig.clientWidth}x${fig.clientHeight}`;
-          if (size === lastSize || !fig.clientWidth || !fig.clientHeight) return;
-          lastSize = size;
-          drawLapChart(ctx, fig);
-        };
-        const scheduleDraw = () => {
-          if (!drawRaf) drawRaf = requestAnimationFrame(draw);
-        };
-        if (window.ResizeObserver) new ResizeObserver(scheduleDraw).observe(fig);
-        else window.addEventListener("resize", scheduleDraw);
-        draw();
+        // Also fires once on observe, which draws the chart
+        new ResizeObserver(() => drawLapChart(ctx, fig)).observe(fig);
       }
-      const io = window.IntersectionObserver
-        ? new IntersectionObserver(
-            (entries) =>
-              entries.forEach((entry) => {
-                if (!entry.isIntersecting) return;
-                entry.target.classList.add("in");
-                countUp(entry.target);
-                io.unobserve(entry.target);
-              }),
-            { threshold: 0.15 },
-          )
-        : null;
-      sheet.querySelectorAll(".anim").forEach((el) => (io ? io.observe(el) : el.classList.add("in")));
+      const io = new IntersectionObserver(
+        (entries) =>
+          entries.forEach((entry) => {
+            if (!entry.isIntersecting) return;
+            entry.target.classList.add("in");
+            countUp(entry.target);
+            io.unobserve(entry.target);
+          }),
+        { threshold: 0.15 },
+      );
+      sheet.querySelectorAll(".anim").forEach((el) => io.observe(el));
       mountMedia(sheet, ctx.season);
     };
 
@@ -1409,9 +1363,8 @@ const AUDIO_STALL_MS = 250;
     };
 
     const startAudio = () => {
-      if (attempt(() => window.Music?.muted) || !soundFile) return false;
-      const Context = window.AudioContext ?? window.webkitAudioContext;
-      const context = Context ? attempt(() => new Context()) : null;
+      if (window.Music?.muted || !soundFile) return false;
+      const context = attempt(() => new AudioContext());
       if (!context) return false;
       const resumed = context.resume();
       const out = context.createGain();
@@ -1482,8 +1435,8 @@ const AUDIO_STALL_MS = 250;
       e.preventDefault();
       attempt(() => tg.openLink(title.href));
     });
-    window.addEventListener("wrapped-music", (e) => attempt(() => show(e.detail)));
-    show({ state: attempt(() => window.Music.state) ?? "off", track: attempt(() => window.Music.track) ?? null });
+    window.addEventListener("wrapped-music", (e) => show(e.detail));
+    show(window.Music);
     document.documentElement.classList.add("has-music");
     return box;
   }
