@@ -15,7 +15,7 @@ use tokio::{
     fs::File,
     io::{AsyncWriteExt, BufWriter},
 };
-use tracing::debug;
+use tracing::{debug, warn};
 
 const FILE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 
@@ -40,10 +40,13 @@ impl CobaltClient {
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(DownloadError::BuildHttpClient)?;
-        let auth_header = config
-            .api_key
-            .as_deref()
-            .and_then(|key| HeaderValue::from_str(&format!("Api-Key {key}")).ok());
+        let auth_header = config.api_key.as_deref().and_then(|key| {
+            HeaderValue::from_str(&format!("Api-Key {key}"))
+                .inspect_err(|_| {
+                    warn!("Ignoring COBALT_API_KEY, which is not a valid header value");
+                })
+                .ok()
+        });
         Ok(Self {
             http,
             api_url: config.api_url,

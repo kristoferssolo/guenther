@@ -87,17 +87,16 @@ const fn is_public_v6(ip: Ipv6Addr) -> bool {
         return is_public_v4(Ipv4Addr::new(a, b, c, d));
     }
     let [first, second, ..] = segments;
-    !(ip.is_unspecified()
-        || ip.is_loopback()
-        || ip.is_multicast()
-        // fc00::/7, unique local.
-        || (first & 0xfe00) == 0xfc00
-        // fe80::/10, link-local.
-        || (first & 0xffc0) == 0xfe80
-        // fec0::/10, deprecated site-local.
-        || (first & 0xffc0) == 0xfec0
+    // Only 2000::/3 is assigned for public use.
+    (first & 0xe000) == 0x2000
+        // 2001::/23, IETF protocols such as Teredo, which embeds an IPv4 address.
+        && !(first == 0x2001 && second < 0x0200)
         // 2001:db8::/32, documentation.
-        || (first == 0x2001 && second == 0x0db8))
+        && !(first == 0x2001 && second == 0x0db8)
+        // 2002::/16, 6to4, which embeds an IPv4 address.
+        && first != 0x2002
+        // 3fff::/20, documentation.
+        && !(first == 0x3fff && second < 0x1000)
 }
 
 #[cfg(test)]
@@ -129,6 +128,10 @@ mod tests {
     #[case::v6_site_local("fec0::1")]
     #[case::mapped_loopback("::ffff:127.0.0.1")]
     #[case::nat64_private("64:ff9b::a00:1")]
+    #[case::local_nat64("64:ff9b:1::a00:1")]
+    #[case::v4_compatible("::127.0.0.1")]
+    #[case::six_to_four("2002:7f00:1::")]
+    #[case::teredo("2001:0:7f00:1::")]
     fn rejects_non_public_addresses(#[case] ip: &str) {
         assert!(!is_public(assert_ok!(ip.parse())));
     }

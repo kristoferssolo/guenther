@@ -644,11 +644,10 @@ const AUDIO_STALL_MS = 250;
     const seat = ctx.race;
     const sticker = seat?.top_sticker;
     const gif = seat?.top_gif;
-    const reacted = seat?.most_reacted;
     // Without a favourite, such as when none reached the minimum uses, the counts still show.
     const stickers = int(seat?.kinds?.stickers);
     const gifs = int(seat?.kinds?.gifs);
-    if (!sticker && !gif && !stickers && !gifs && !reacted) return null;
+    if (!sticker && !gif && !stickers && !gifs) return null;
     const rows = [];
     const sent = (label, count) =>
       `<div class="sq">${label}</div><div><p class="xl" style="font-size:40px">${fmt(count)}</p><p class="dim">sent</p></div>`;
@@ -664,9 +663,7 @@ const AUDIO_STALL_MS = 250;
         `<div class="sq"${mediaAttrs(gif, "GIF")}>GIF</div><div><p class="xl" style="font-size:40px">×${fmt(gif.uses)}</p></div>`,
       );
     else if (gifs) rows.push(sent(gifs === 1 ? "GIF" : "GIFs", gifs));
-    const grid = rows.length ? `<div class="pw">${rows.map((row) => `<div>${row}</div>`).join("")}</div>` : "";
-    const most = reacted ? `<div>${kv([["Most reacted", plural(int(reacted.reactions), "reaction")]])}</div>` : "";
-    return grid + most;
+    return `<div class="pw">${rows.map((row) => `<div>${row}</div>`).join("")}</div>`;
   }
 
   // The finale's Pit wall row: each favourite small with its uses, else how many of that kind were sent.
@@ -1010,9 +1007,9 @@ const AUDIO_STALL_MS = 250;
   function chartTitle(ctx) {
     const [first, second] = ctx.standings;
     if (!first) return "";
-    let line = second
-      ? `${esc(first.name)} won by ${plural(int(first.points) - int(second.points), "point")}.`
-      : `${esc(first.name)} leads.`;
+    const over = ctx.done.length === arr(ctx.report.rounds).length;
+    const lead = int(first.points) - int(second?.points);
+    let line = `${esc(first.name)} ${over ? "won" : "leads"}${second && lead ? ` by ${plural(lead, "point")}` : ""}.`;
     if (ctx.myStanding >= 0 && ctx.champRounds.length) {
       const mine = ctx.positions[ctx.myStanding];
       const last = mine.length - 1;
@@ -1403,14 +1400,14 @@ const AUDIO_STALL_MS = 250;
     };
 
     // Turning the music off mutes the start lights too, while the lights finish silently.
-    const onMusic = (e) => {
-      if (e.detail?.state !== "off") return;
+    const onMusic = () => {
+      if (!window.Music.muted) return;
       stopAudio();
       fallbackToSilent();
     };
 
     const startAudio = () => {
-      if (attempt(() => window.Music?.state) === "off" || !soundFile) return false;
+      if (attempt(() => window.Music?.muted) || !soundFile) return false;
       const Context = window.AudioContext ?? window.webkitAudioContext;
       const context = Context ? attempt(() => new Context()) : null;
       if (!context) return false;

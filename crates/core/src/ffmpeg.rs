@@ -16,6 +16,9 @@ pub enum FfmpegError {
 
     #[error("ffmpeg failed: {0}")]
     Failed(String),
+
+    #[error("ffmpeg did not finish within {0:?}")]
+    Timeout(Duration),
 }
 
 #[derive(Debug, Clone)]
@@ -32,23 +35,25 @@ impl Ffmpeg {
         }
     }
 
-    /// Run ffmpeg quietly with `args`. Dropping the future kills the process,
-    /// so callers can bound it with a timeout.
+    /// Run ffmpeg quietly with `args`, killing it after `limit`.
     ///
     /// # Errors
     ///
-    /// Returns an error if ffmpeg cannot be started or exits unsuccessfully.
-    pub async fn run<I, S>(&self, args: I) -> Result<(), FfmpegError>
+    /// Returns an error if ffmpeg cannot be started, exits unsuccessfully, or
+    /// does not finish within `limit`.
+    pub async fn run<I, S>(&self, args: I, limit: Duration) -> Result<(), FfmpegError>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let output = Command::new(&*self.ffmpeg)
+        let process = Command::new(&*self.ffmpeg)
             .args(["-nostdin", "-v", "error", "-y"])
             .args(args)
             .kill_on_drop(true)
-            .output()
+            .output();
+        let output = timeout(limit, process)
             .await
+            .map_err(|_| FfmpegError::Timeout(limit))?
             .map_err(FfmpegError::Spawn)?;
         if output.status.success() {
             return Ok(());
@@ -88,4 +93,33 @@ impl Ffmpeg {
 
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).trim().to_owned()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use claims::{assert_matches, assert_ok};
+    use std::{fs, os::unix::fs::PermissionsExt};
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn a_stuck_ffmpeg_times_out() {
+        let dir = assert_ok!(tempdir());
+        let ffmpeg = dir.path().join("ffmpeg");
+        assert_ok!(fs::write(&ffmpeg, "#!/bin/sh\nexec sleep 30\n"));
+        assert_ok!(fs::set_permissions(
+            &ffmpeg,
+            fs::Permissions::from_mode(0o755)
+        ));
+        let config = FfmpegConfig {
+            ffmpeg,
+            ..FfmpegConfig::default()
+        };
+
+        let result = Ffmpeg::new(&config)
+            .run(["-version"], Duration::from_millis(50))
+            .await;
+
+        assert_matches!(result, Err(FfmpegError::Timeout(_)));
+    }
 }

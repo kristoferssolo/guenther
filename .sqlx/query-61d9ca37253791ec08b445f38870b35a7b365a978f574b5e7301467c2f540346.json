@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            DELETE FROM\n                bingo_entries\n            WHERE\n                game_id = ?\n                AND normalized_text = ?\n                AND active = 0\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "61d9ca37253791ec08b445f38870b35a7b365a978f574b5e7301467c2f540346"
+}

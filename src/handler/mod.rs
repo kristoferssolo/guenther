@@ -214,25 +214,27 @@ impl MediaHandlers {
     ) -> Result<Option<bool>> {
         let started_at = Instant::now();
         info!("Handling media URL");
-        match self.try_send_cached(bot, msg, link, cache).await {
-            Ok(Some(media_count)) => {
+        if let Some(Delivery { sent, failure }) = self.send_cached(bot, msg, link, cache).await {
+            let Some(DeliveryFailure { unsent, error }) = failure else {
                 info!(
-                    media_count,
+                    media_count = sent.cached.len(),
                     cache_hit = true,
                     elapsed = ?started_at.elapsed(),
                     "Handled media URL"
                 );
                 return Ok(Some(true));
+            };
+            warn!(
+                error = %ErrorChain(&error),
+                unsent,
+                "Cached media send failed; invalidating entry"
+            );
+            if let Err(err) = cache.invalidate(&link.cache_key).await {
+                warn!(error = %ErrorChain(&err), "Failed to invalidate the cache entry");
             }
-            Ok(None) => {}
-            Err(err) => {
-                warn!(
-                    error = %ErrorChain(&err),
-                    "Cached media send failed; invalidating entry and falling back to download"
-                );
-                if let Err(err) = cache.invalidate(&link.cache_key).await {
-                    warn!(error = %ErrorChain(&err), "Failed to invalidate the cache entry");
-                }
+            // A download would repeat the albums that already reached the chat
+            if !sent.captioned.is_empty() {
+                return Err(error);
             }
         }
         let delivered = self
@@ -354,31 +356,23 @@ impl MediaHandlers {
         Ok(true)
     }
 
-    /// Send media from cached Telegram `file_id`s for a link's cache key,
-    /// returning how many items were sent.
-    ///
-    /// Returns `Ok(None)` when the key has no cache entry or the lookup
-    /// fails; send failures propagate so the caller can invalidate the entry
-    /// and fall back to a fresh download.
-    async fn try_send_cached(
+    /// Send media from cached Telegram `file_id`s for a link's cache key, or
+    /// return `None` when the key has no cache entry or the lookup fails.
+    async fn send_cached(
         &self,
         bot: &Bot,
         msg: &Message,
         link: &MediaLink,
         cache: &MediaCache,
-    ) -> Result<Option<usize>> {
+    ) -> Option<Delivery> {
         let cached = match cache.get(&link.cache_key).await {
             Ok(cached) => cached,
             Err(err) => {
                 warn!(error = %ErrorChain(&err), "Media cache lookup failed");
-                return Ok(None);
+                return None;
             }
-        };
-        let Some(cached) = cached else {
-            return Ok(None);
-        };
+        }?;
 
-        let media_count = cached.len();
         #[cfg(feature = "llm-captions")]
         let (caption, late_caption) = self
             .initial_caption(bot, msg, link.platform, JobMedia::Cached(cached.clone()))
@@ -389,19 +383,16 @@ impl MediaHandlers {
             .into_iter()
             .map(|item| (InputFile::file_id(FileId(item.file_id)), item.kind))
             .collect::<Vec<_>>();
-        #[cfg_attr(
-            not(feature = "llm-captions"),
-            expect(unused_variables, reason = "only LLM captions edit sent captions")
-        )]
-        let sent = send_media(bot, msg.chat.id, inputs, &caption)
-            .await
-            .complete()?;
+        let delivery = send_media(bot, msg.chat.id, inputs, &caption).await;
 
         #[cfg(feature = "llm-captions")]
-        if let Some(late_caption) = late_caption {
-            late_caption.apply_later(bot.clone(), msg.chat.id, sent.captioned, None);
+        if let Some(late_caption) = late_caption
+            && !delivery.sent.captioned.is_empty()
+        {
+            let captioned = delivery.sent.captioned.clone();
+            late_caption.apply_later(bot.clone(), msg.chat.id, captioned, None);
         }
-        Ok(Some(media_count))
+        Some(delivery)
     }
 
     /// Start an LLM caption for `media` and wait the configured time, falling
@@ -473,4 +464,94 @@ async fn send_too_large(
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Json, Router, http::Uri};
+    use claims::{assert_matches, assert_none, assert_ok};
+    use guenther_core::{
+        config::{CobaltConfig, FfmpegConfig},
+        db,
+        ffmpeg::Ffmpeg,
+        utils::MediaKind,
+    };
+    use guenther_media::cache::CachedMedia;
+    use serde_json::{Value, json};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::net::TcpListener;
+
+    fn message_json(message_id: usize) -> Value {
+        json!({
+            "message_id": message_id,
+            "date": 1_700_000_000,
+            "chat": { "id": -100, "type": "supergroup", "title": "Pit wall" },
+            "text": "sent",
+        })
+    }
+
+    /// A bot whose Bot API accepts `accepted` albums and rejects later ones,
+    /// and the number of albums it was asked to send
+    async fn bot_accepting(accepted: usize) -> (Bot, Arc<AtomicUsize>) {
+        let listener = assert_ok!(TcpListener::bind("127.0.0.1:0").await);
+        let addr = assert_ok!(listener.local_addr());
+        let albums = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&albums);
+        let app = Router::new().fallback(move |uri: Uri| {
+            let sends_album = uri.path().to_ascii_lowercase().ends_with("sendmediagroup");
+            let album = if sends_album {
+                counter.fetch_add(1, Ordering::SeqCst)
+            } else {
+                0
+            };
+            async move {
+                Json(if album < accepted {
+                    json!({ "ok": true, "result": [message_json(album.saturating_add(9))] })
+                } else {
+                    json!({ "ok": false, "error_code": 400, "description": "Bad Request: broken" })
+                })
+            }
+        });
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let api_url = assert_ok!(format!("http://{addr}").parse());
+        (Bot::new("1:token").set_api_url(api_url), albums)
+    }
+
+    #[tokio::test]
+    async fn a_partly_sent_cached_gallery_is_not_downloaded_again() {
+        let (bot, albums) = bot_accepting(1).await;
+        let handlers = assert_ok!(MediaHandlers::new(
+            &PlatformConfig::default(),
+            assert_ok!(Downloader::new(CobaltConfig {
+                api_url: "http://127.0.0.1:1/".to_owned(),
+                api_key: None,
+            })),
+            MediaFitter::new(Ffmpeg::new(&FfmpegConfig::default()), UploadLimits::CLOUD),
+            Arc::new(Comments::default()),
+        ));
+        let cache = MediaCache::new(assert_ok!(db::connect("sqlite::memory:").await));
+        let link = MediaLink {
+            platform: Platform::Instagram,
+            original_url: "https://www.instagram.com/p/abc/".to_owned(),
+            cache_key: "instagram:abc".to_owned(),
+            source_position: 0,
+        };
+        let items = (0..12)
+            .map(|index| CachedMedia {
+                kind: MediaKind::Image,
+                file_id: format!("photo-{index}"),
+            })
+            .collect::<Vec<_>>();
+        assert_ok!(cache.put(&link.cache_key, &items).await);
+        let msg: Message = assert_ok!(serde_json::from_value(message_json(1)));
+
+        let result = handlers.deliver(&bot, &msg, &link, &cache).await;
+
+        assert_matches!(result, Err(HandlerError::Telegram(_)));
+        assert_eq!(albums.load(Ordering::SeqCst), 2);
+        assert_none!(assert_ok!(cache.get(&link.cache_key).await));
+    }
 }

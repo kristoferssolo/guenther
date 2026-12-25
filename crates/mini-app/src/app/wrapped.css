@@ -79,7 +79,7 @@ button {
   padding-bottom: 8px;
   border-bottom: 3px solid var(--mast, var(--team));
 }
-.mast > span:last-child {
+.mast > * + * {
   font-weight: 400;
   white-space: nowrap;
 }
@@ -339,7 +339,7 @@ h3 {
 }
 .t th,
 .t td {
-  padding: 4px 6px;
+  padding: 4px var(--cell, 6px);
   text-align: right;
   white-space: nowrap;
   border-bottom: 1px solid var(--rule);
@@ -762,7 +762,7 @@ svg text {
 }
 .cell i {
   position: absolute;
-  left: 6px;
+  left: var(--cell, 6px);
   top: 4px;
   bottom: 4px;
   background: var(--rule);
@@ -969,11 +969,8 @@ svg text {
     height: 280px;
   }
   .t {
+    --cell: 4px;
     font-size: 13px;
-  }
-  .t th,
-  .t td {
-    padding: 4px 4px;
   }
 }
 
