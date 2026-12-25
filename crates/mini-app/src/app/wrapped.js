@@ -28,7 +28,7 @@ const COPY = {
   finale_quip: "Your season readout is filed, so let me lock the foking garage.",
   finale_sheet_link: "Open timing sheet",
   finale_restart: "Replay from start",
-  finale_share: "Share your cover to a chat",
+  finale_share: "Share your card",
   share_failed: "The share stalled in the pit lane, so try again later.",
   sheet_title: "Season Classification",
   // Masthead link to the sheet; short so it fits beside the slide counter at 360px.
@@ -47,7 +47,7 @@ const COPY = {
 };
 
 // Team id from the report → livery colour (the teams' broadcast hues). Keep in sync with
-// `LIVERIES` in `crates/wrapped/src/album/theme.rs`.
+// `LIVERIES` in `crates/wrapped/src/card/theme.rs`.
 const LIVERIES = {
   mclaren: "#ff8000",
   ferrari: "#e8002d",
@@ -173,10 +173,10 @@ const AUDIO_STALL_MS = 250;
     return Boolean(tg?.initData && atLeast("8.0") && typeof tg.shareMessage === "function");
   }
 
-  /** Prepare the album cover as an inline message and open Telegram's chat picker for it. */
-  async function shareCover(link, season) {
-    if (link.getAttribute("aria-disabled") === "true") return;
-    link.setAttribute("aria-disabled", "true");
+  /** Prepare the season card as an inline message and open Telegram's chat picker for it. */
+  async function shareCard(button, season) {
+    if (button.disabled) return;
+    button.disabled = true;
     try {
       const response = await apiFetch(`/api/wrapped/share?season=${encodeURIComponent(season)}`, {
         method: "POST",
@@ -187,7 +187,7 @@ const AUDIO_STALL_MS = 250;
     } catch {
       attempt(() => tg.showAlert(COPY.share_failed));
     } finally {
-      link.removeAttribute("aria-disabled");
+      button.disabled = false;
     }
   }
 
@@ -715,9 +715,11 @@ const AUDIO_STALL_MS = 250;
     const acts = [
       ["sheet", COPY.finale_sheet_link],
       ["top", COPY.finale_restart],
-      canShare() ? ["share", COPY.finale_share] : null,
-    ].filter(Boolean);
-    return `<p class="acts">${acts.map(([act, label]) => `<a href="#" class="act" data-act="${act}">${esc(label)}</a>`).join("")}</p>`;
+    ];
+    const share = canShare()
+      ? `<button type="button" class="act share" data-act="share">${esc(COPY.finale_share)}</button>`
+      : "";
+    return `${share}<p class="acts">${acts.map(([act, label]) => `<a href="#" class="act" data-act="${act}">${esc(label)}</a>`).join("")}</p>`;
   }
 
   function driverRows(ctx) {
@@ -1242,7 +1244,7 @@ const AUDIO_STALL_MS = 250;
       if (act) {
         e.preventDefault();
         if (act.dataset.act === "sheet") openSheet();
-        else if (act.dataset.act === "share") shareCover(act, ctx.season);
+        else if (act.dataset.act === "share") shareCard(act, ctx.season);
         else go(0);
         return;
       }

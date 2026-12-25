@@ -1,27 +1,22 @@
-//! `/wrapped`: Wrapped albums, recording opt-outs, and the admin commands.
+//! `/wrapped`: recording opt-outs and the admin commands.
 
 use crate::commands::{
     CommandContext, is_admin_chat, sender,
     wrapped::admin::{WrappedAdminCommand, answer as answer_admin},
 };
-use axum::body::Bytes;
 use chrono::{DateTime, Utc};
 use guenther_chat_messages::{ChatMessages, is_recorded_chat};
 use guenther_core::{telemetry::ErrorChain, utils::split_first_word};
 use guenther_f1::{F1, ScheduledRace};
-use guenther_mini_app::MediaFiles;
-use guenther_wrapped::{Seat, TopFile, Wrapped, WrappedReport, album};
+use guenther_wrapped::{Wrapped, WrappedReport};
 use strum::EnumString;
-use teloxide::{
-    prelude::*,
-    types::{InputFile, InputMedia, InputMediaPhoto, ReplyParameters},
-};
+use teloxide::{prelude::*, types::ReplyParameters};
 use tracing::warn;
 
 mod admin;
 
-/// Answer `/wrapped optout|optin` and `/wrapped album [season]`, or one of
-/// the [`WrappedAdminCommand`]s, which only work in the admin chat.
+/// Answer `/wrapped optout|optin`, or one of the [`WrappedAdminCommand`]s,
+/// which only work in the admin chat.
 pub async fn answer_wrapped(
     bot: &Bot,
     message: &Message,
@@ -29,9 +24,6 @@ pub async fn answer_wrapped(
     input: &str,
 ) -> ResponseResult<()> {
     let (argument, rest) = split_first_word(input);
-    if argument.eq_ignore_ascii_case("album") {
-        return send_wrapped_album(bot, message, context, rest).await;
-    }
     let Ok(command) = argument.parse::<WrappedAdminCommand>() else {
         let usage = if is_admin_chat(message.chat.id, context.admin.chat_id) {
             USAGE_ADMIN
@@ -47,8 +39,8 @@ pub async fn answer_wrapped(
     answer_admin(bot, message.chat.id, command, rest, context).await
 }
 
-const USAGE: &str = "Usage: /wrapped album|optout|optin";
-const USAGE_ADMIN: &str = "Usage: /wrapped album [season] | optout | optin\nAdmin: /wrapped preview [season] | post [group] | refresh [season]";
+const USAGE: &str = "Usage: /wrapped optout|optin";
+const USAGE_ADMIN: &str = "Usage: /wrapped optout | optin\nAdmin: /wrapped preview [season] | post [group] | refresh [season]";
 /// The `[season]` argument of a `/wrapped` command; the current year when
 /// it is empty.
 fn wrapped_season(wrapped: &Wrapped, input: &str, now: DateTime<Utc>) -> Option<u32> {
@@ -87,130 +79,6 @@ async fn season_races(f1: &F1, year: u32) -> Result<Vec<ScheduledRace>, String> 
 
 fn no_messages(year: u32) -> String {
     format!("No messages recorded in the {year} season.")
-}
-
-/// Answer `/wrapped album [season]` with the sender's album, or the reason
-/// they get none.
-///
-/// The album names other members, so it is only sent in the Wrapped chat
-/// itself or in a private chat with the bot.
-async fn send_wrapped_album(
-    bot: &Bot,
-    message: &Message,
-    context: CommandContext<'_>,
-    input: &str,
-) -> ResponseResult<()> {
-    let reply_to = ReplyParameters::new(message.id);
-    let chat_id = message.chat.id;
-    let album = match wrapped_album(message, context, input, Utc::now()).await {
-        Ok(album) => album,
-        Err(reply) => {
-            bot.send_message(chat_id, reply)
-                .reply_parameters(reply_to)
-                .await?;
-            return Ok(());
-        }
-    };
-    let mut photos: Vec<InputFile> = album
-        .slides
-        .into_iter()
-        .zip(1_u32..)
-        .map(|(png, number)| InputFile::memory(png).file_name(format!("wrapped-{number}.png")))
-        .collect();
-    // A media group needs at least two items; the short summary is one slide.
-    if photos.len() == 1
-        && let Some(photo) = photos.pop()
-    {
-        bot.send_photo(chat_id, photo)
-            .caption(album.caption)
-            .reply_parameters(reply_to)
-            .await?;
-        return Ok(());
-    }
-    let mut caption = Some(album.caption);
-    let media = photos.into_iter().map(|photo| {
-        let photo = InputMediaPhoto::new(photo);
-        InputMedia::Photo(match caption.take() {
-            Some(caption) => photo.caption(caption),
-            None => photo,
-        })
-    });
-    bot.send_media_group(chat_id, media)
-        .reply_parameters(reply_to)
-        .await?;
-    Ok(())
-}
-
-/// The album of the sender of `message` for the `[season]` in `input`, or a
-/// reply saying why there is none.
-async fn wrapped_album(
-    message: &Message,
-    context: CommandContext<'_>,
-    input: &str,
-    now: DateTime<Utc>,
-) -> Result<album::Album, String> {
-    let user_id = sender(message)
-        .and_then(|user| i64::try_from(user.id.0).ok())
-        .ok_or("Send /wrapped album from your own account.")?;
-    let year =
-        wrapped_season(context.wrapped, input, now).ok_or("Usage: /wrapped album [season]")?;
-    let report = busiest_chat_report(context.f1, context.wrapped, year, now).await?;
-    if !message.chat.is_private() && message.chat.id.0 != report.chat_id {
-        return Err(
-            "Wrapped albums are sent in the Wrapped chat or in a private chat with me.".to_owned(),
-        );
-    }
-    let Some(person_index) = report
-        .people
-        .iter()
-        .position(|person| person.user_id == user_id)
-    else {
-        return Err(format!(
-            "Nothing of yours was recorded in the {year} season."
-        ));
-    };
-    let (sticker, gif) = match report.people.get(person_index).map(|person| &person.seat) {
-        Some(Seat::Race(stats)) => {
-            let media = context.wrapped_media;
-            tokio::join!(
-                still(media, stats.top_sticker.as_ref()),
-                still(media, stats.top_gif.as_ref()),
-            )
-        }
-        _ => (None, None),
-    };
-    let rendered = tokio::task::spawn_blocking(move || {
-        let Some(person) = report.people.get(person_index) else {
-            return Err(format!(
-                "Nothing of yours was recorded in the {year} season."
-            ));
-        };
-        let pit_wall = album::PitWall::decode(sticker.as_deref(), gif.as_deref());
-        album::render(&report, person, &pit_wall).map_err(|err| {
-            warn!(error = %ErrorChain(&err), "Failed to render a Wrapped album");
-            "Failed to render your Wrapped album.".to_owned()
-        })
-    })
-    .await;
-    match rendered {
-        Ok(result) => result,
-        Err(err) => {
-            warn!(error = %ErrorChain(&err), "Wrapped album rendering stopped");
-            Err("Failed to render your Wrapped album.".to_owned())
-        }
-    }
-}
-
-/// The PNG still of `file` for the album's Pit wall, or `None` when it has
-/// none, such as an animated (TGS) sticker.
-async fn still(media: &MediaFiles, file: Option<&TopFile>) -> Option<Bytes> {
-    let file = file?;
-    media
-        .still(file)
-        .await
-        .inspect_err(|err| warn!(error = %ErrorChain(err), id = file.id, "No Pit wall still"))
-        .ok()
-        .map(|still| still.bytes)
 }
 
 /// `/wrapped` arguments that change whether the sender is recorded.

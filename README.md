@@ -94,7 +94,7 @@ None of these features is enabled by default. The SQLite database always opens a
 - `/weekend`, `/f1`, `/quali`, `/race`, `/countdown`, `/standings`: F1 schedules and standings
 - `/predict [P1 P2 P3]`, `/predictions`: F1 podium picks and chat standings
 - `/stats [week|month|year|all]`: chat link stats
-- `/wrapped album [season]`, `/wrapped optout`, `/wrapped optin`: Wrapped album and recording toggle
+- `/wrapped optout`, `/wrapped optin`: Wrapped recording toggle
 - `/analysis [your question]`: reply to a message for in-character analysis with `llm-captions`
 - `/bingo`: F1 bingo help with `bingo`
 

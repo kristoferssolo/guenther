@@ -122,7 +122,7 @@ impl Tally<'_> {
 
 /// F1 countback on sorted finishing positions: more wins first, then more
 /// second places, and so on.
-pub fn countback(left: &[u32], right: &[u32]) -> Ordering {
+fn countback(left: &[u32], right: &[u32]) -> Ordering {
     for (left, right) in left.iter().zip(right) {
         match left.cmp(right) {
             Ordering::Equal => {}

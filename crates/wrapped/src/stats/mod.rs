@@ -3,7 +3,6 @@ mod links;
 mod person;
 
 pub use crate::stats::{
-    championship::countback,
     links::LinkRow,
     person::{MessageRow, PersonTally},
 };

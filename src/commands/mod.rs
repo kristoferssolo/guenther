@@ -78,7 +78,7 @@ pub enum Command {
     /// Show link stats for this chat: /stats [week|month|year|all]
     #[command(parse_with = whole_argument)]
     Stats(String),
-    /// Get your Wrapped album, or stop or resume recording your messages and reactions: /wrapped album|optout|optin
+    /// Stop or resume recording your messages and reactions for Wrapped: /wrapped optout|optin
     #[command(parse_with = whole_argument)]
     Wrapped(String),
     /// Reply to a message for Guenther's analysis: /analysis [your question]

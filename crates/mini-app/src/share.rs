@@ -1,11 +1,10 @@
-//! Sharing a person's album cover to a chat.
+//! Sharing a person's season card to a chat.
 //!
 //! `POST /api/wrapped/share` saves a prepared inline message for the Mini App
 //! to pass to `Telegram.WebApp.shareMessage`. An inline message holds one
-//! photo, so it carries the album's first slide; `/wrapped album` sends the
-//! whole album. Telegram fetches the photo from `GET /api/wrapped/cover/...`,
-//! a link signed with a key derived from the bot token that expires after a
-//! day, so it needs no `initData`.
+//! photo, so it carries a card that sums up the season. Telegram fetches the
+//! photo from `GET /api/wrapped/cover/...`, a link signed with a key derived
+//! from the bot token that expires after a day, so it needs no `initData`.
 
 use crate::{
     MiniApp,
@@ -23,7 +22,7 @@ use axum::{
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use guenther_core::telemetry::ErrorChain;
-use guenther_wrapped::album;
+use guenther_wrapped::card;
 use serde::Serialize;
 use teloxide::{
     prelude::*,
@@ -126,9 +125,9 @@ async fn prepare(
     };
     let url = cover_url(&origin, cover, &app.covers.sign(cover));
     let photo = InlineQueryResultPhoto::new(format!("wrapped-{season}"), url.clone(), url)
-        .photo_width(album::WIDTH)
-        .photo_height(album::HEIGHT)
-        .caption(album::caption(&report, person));
+        .photo_width(card::WIDTH)
+        .photo_height(card::HEIGHT)
+        .caption(card::caption(&report, person));
     let user_id = UserId(u64::try_from(user.id).map_err(|_| ApiError::Unauthorized)?);
     let prepared = app
         .bot
@@ -165,7 +164,7 @@ pub async fn cover(
     };
     let rendered = tokio::task::spawn_blocking(move || {
         let person = report.person(user_id)?;
-        Some(album::render_cover_jpeg(&report, person))
+        Some(card::render_jpeg(&report, person))
     })
     .await;
     match rendered {

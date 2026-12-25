@@ -1,10 +1,9 @@
-//! Slide colours: the F1 carbon ground and each person's team livery.
+//! Card colours: each person's team livery and an ink readable on it
 
 use crate::report::Livery;
 
 pub type Color = [u8; 4];
 
-pub const CARBON: Color = rgb(0x15, 0x15, 0x1e);
 /// The colour of anyone without a livery
 pub const NO_TEAM: Color = rgb(0x6e, 0x6e, 0x80);
 const WHITE: Color = rgb(0xff, 0xff, 0xff);
@@ -44,7 +43,7 @@ pub fn livery(livery: Option<&Livery>) -> Color {
 
 /// Solid black or white, whichever contrasts more with `background` by WCAG
 /// relative luminance.
-pub fn ink_on(background: Color) -> Color {
+fn ink_on(background: Color) -> Color {
     let luminance = luminance(background);
     if (luminance + 0.05) / 0.05 > 1.05 / (luminance + 0.05) {
         BLACK
@@ -70,68 +69,28 @@ fn luminance([red, green, blue, _]: Color) -> f64 {
 
 /// `foreground` laid over `background` at `alpha` out of 255, as an opaque
 /// colour.
-pub fn mix([br, bg, bb, _]: Color, [fr, fg, fb, _]: Color, alpha: u8) -> Color {
+fn mix([br, bg, bb, _]: Color, [fr, fg, fb, _]: Color, alpha: u8) -> Color {
     let [red, green, blue] = guenther_raster::blend_rgb([br, bg, bb], [fr, fg, fb], alpha);
     rgb(red, green, blue)
 }
 
-/// The colours of one slide. Text is always solid: `dim` is a grey on carbon
-/// and the ink itself on a livery.
+/// The colours of a card
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub background: Color,
     pub ink: Color,
-    pub dim: Color,
     pub rule: Color,
-    /// Timing purple: the best of something.
-    pub accent: Color,
-    /// The reader's own row or name.
-    pub you: Color,
-    /// Did not start: a round without messages.
-    pub dns: Color,
-    /// The rule under the masthead.
-    pub mast: Color,
 }
 
 impl Theme {
-    /// The carbon ground, with `livery` for the masthead and the reader.
-    pub const fn carbon(livery: Color) -> Self {
-        Self {
-            background: CARBON,
-            ink: WHITE,
-            dim: rgb(0x9b, 0x9b, 0xab),
-            rule: rgb(0x2d, 0x2d, 0x3b),
-            accent: rgb(0xb6, 0x5c, 0xff),
-            you: livery,
-            dns: NO_TEAM,
-            mast: livery,
-        }
-    }
-
-    /// A full-bleed `livery` with solid black or white ink.
+    /// A full-bleed `livery` with solid black or white ink
     pub fn livery(livery: Color) -> Self {
         let ink = ink_on(livery);
         Self {
             background: livery,
             ink,
-            dim: ink,
             rule: mix(livery, ink, 64),
-            accent: ink,
-            you: ink,
-            dns: mix(livery, ink, 120),
-            mast: ink,
         }
-    }
-
-    /// The `index`th shade for parts of a whole, from the ink towards the
-    /// background.
-    pub fn shade(self, index: usize) -> Color {
-        const ALPHAS: [u8; 5] = [255, 200, 145, 95, 55];
-        mix(
-            self.background,
-            self.ink,
-            ALPHAS.get(index).copied().unwrap_or(55),
-        )
     }
 }
 
