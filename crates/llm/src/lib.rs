@@ -53,6 +53,14 @@ use teloxide::types::{ChatId, UserId};
 use tracing::{debug, warn};
 use url::Url;
 
+/// Number of media items behind `parts`, which are in item order. A video
+/// sent as frames has several parts.
+fn count_items(parts: &[LabeledPart]) -> usize {
+    parts
+        .chunk_by(|left, right| left.item_index == right.item_index)
+        .count()
+}
+
 /// Start the AI Observability trace of one model turn for `user`, grouped by
 /// `chat_id` into one session.
 fn ai_trace(name: &'static str, user: Option<UserId>, chat_id: Option<i64>) -> AiTrace {
@@ -270,7 +278,7 @@ impl Captioner {
             source_text: request.source_text.as_deref(),
             style_examples: &style_examples,
             learned_lines: &learned_lines,
-            visual_count: visuals.len(),
+            visual_count: count_items(&visuals),
         };
 
         let mut system = caption_system_prompt(&active_prompts);
@@ -301,10 +309,8 @@ impl Captioner {
             self.recall(request.chat_id, request.replier_id),
         );
         let active_prompts = active_prompts?;
-        let reply_visual_count = visuals
-            .iter()
-            .filter(|visual| visual.item_index < request.reply_media.len())
-            .count();
+        let split = visuals.partition_point(|visual| visual.item_index < request.reply_media.len());
+        let (reply_visuals, thread_visuals) = visuals.split_at(split);
         let context = ReplyContext {
             conversation: &request.conversation,
             replier_name: request.replier_name.as_deref(),
@@ -315,8 +321,8 @@ impl Captioner {
             linked_page: request.linked_page.as_ref(),
             style_examples: &style_examples,
             learned_lines: &learned_lines,
-            reply_visual_count,
-            visual_count: visuals.len().saturating_sub(reply_visual_count),
+            reply_visual_count: count_items(reply_visuals),
+            visual_count: count_items(thread_visuals),
         };
         let mut system = reply_system_prompt(&active_prompts, &request.sticker_emoji);
         let mut context = context.render();
