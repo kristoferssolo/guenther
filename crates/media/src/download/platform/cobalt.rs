@@ -5,7 +5,8 @@ use reqwest::{
     Client, RequestBuilder,
     header::{ACCEPT, AUTHORIZATION, HeaderValue},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use serde_json::json;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -106,7 +107,16 @@ impl CobaltClient {
             self.http
                 .post(&self.api_url)
                 .header(ACCEPT, "application/json")
-                .json(&CobaltRequest::new(source_url)),
+                .json(&json!({
+                    "url": source_url,
+                    "videoQuality": "1080",
+                    "youtubeVideoCodec": "h264",
+                    "youtubeVideoContainer": "mp4",
+                    "convertGif": false,
+                    "filenameStyle": "basic",
+                    "alwaysProxy": true,
+                    "localProcessing": "disabled",
+                })),
         );
 
         debug!("Requesting Cobalt download");
@@ -174,34 +184,6 @@ impl CobaltClient {
     }
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CobaltRequest<'a> {
-    url: &'a str,
-    video_quality: &'static str,
-    youtube_video_codec: &'static str,
-    youtube_video_container: &'static str,
-    convert_gif: bool,
-    filename_style: &'static str,
-    always_proxy: bool,
-    local_processing: &'static str,
-}
-
-impl<'a> CobaltRequest<'a> {
-    const fn new(url: &'a str) -> Self {
-        Self {
-            url,
-            video_quality: "1080",
-            youtube_video_codec: "h264",
-            youtube_video_container: "mp4",
-            convert_gif: false,
-            filename_style: "basic",
-            always_proxy: true,
-            local_processing: "disabled",
-        }
-    }
-}
-
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "status")]
 enum CobaltResponse {
@@ -262,7 +244,7 @@ mod tests {
     use super::*;
     use claims::{assert_ok, assert_ok_eq, assert_some};
     use rstest::rstest;
-    use serde_json::{from_str, json, to_value};
+    use serde_json::from_str;
     use std::fs;
     use tokio::{
         io::{AsyncBufReadExt, BufReader},
@@ -324,24 +306,6 @@ mod tests {
             headers
                 .iter()
                 .any(|line| line == "authorization: api-key secret")
-        );
-    }
-
-    #[test]
-    fn serializes_cobalt_request_with_api_field_names() {
-        let url = "https://www.youtube.com/shorts/example";
-        assert_ok_eq!(
-            to_value(CobaltRequest::new(url)),
-            json!({
-                "url": url,
-                "videoQuality": "1080",
-                "youtubeVideoCodec": "h264",
-                "youtubeVideoContainer": "mp4",
-                "convertGif": false,
-                "filenameStyle": "basic",
-                "alwaysProxy": true,
-                "localProcessing": "disabled",
-            })
         );
     }
 
