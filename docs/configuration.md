@@ -63,7 +63,7 @@ Used only when built with the `llm-captions` feature.
 
 ## PostHog
 
-PostHog Logs receive info, warning and error lines from Guenther's own code. Each line carries the chat, message, person, command and platform it belongs to, so you can filter by `chat_id`, `user_id`, `command` or `platform`. Error text, URLs, paths, hostnames and raw config values are left out; the container output keeps the full lines. `error_cause` names the failure instead, for example `Telegram.Api.BotBlocked` or `Http.Error.Status.503`. When Cobalt rejects a link, the `Media link failed` line and the `media_link_failed` event carry its error code as `cobalt_code`, for example `error.api.fetch.empty`.
+PostHog Logs receive info, warning and error lines from Guenther's own code. Lines logged while handling an update carry its chat, message, person, command and platform, so you can filter by `chat_id`, `user_id`, `command` or `platform`. Error text, URLs, paths, hostnames and raw config values are left out; the container output keeps the full lines. `error_cause` names the failure instead, for example `Telegram.Api.BotBlocked` or `Download.Http: Error.Status.503`. When Cobalt rejects a link, the `Media link failed` line and the `media_link_failed` event carry its error code as `cobalt_code`, for example `error.api.fetch.empty`.
 
 | Variable                | Default | Description                                                                                                                               |
 | ----------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |

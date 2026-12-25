@@ -23,8 +23,8 @@ use tracing::{
 };
 use tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
 
-/// Dedicated `PostHog` Logs exporter. It exports lines sent through [`info`]
-/// and [`warn`], and Guenther's own `tracing` events through [`ExportLayer`].
+/// Dedicated `PostHog` Logs exporter for Guenther's own `tracing` events,
+/// which reach it through [`ExportLayer`]
 struct Logs {
     provider: SdkLoggerProvider,
     logger: SdkLogger,
@@ -80,50 +80,6 @@ pub async fn setup() {
         }
         Err(err) => tracing::warn!(error = %err, "Failed to set up PostHog log export"),
     }
-}
-
-fn emit_to_logger(
-    logger: &SdkLogger,
-    severity: Severity,
-    severity_text: &'static str,
-    body: &'static str,
-    attributes: &[(&'static str, &str)],
-) {
-    let mut record = logger.create_log_record();
-    record.set_timestamp(SystemTime::now());
-    record.set_severity_number(severity);
-    record.set_severity_text(severity_text);
-    record.set_body(AnyValue::from(body));
-    for (key, value) in attributes {
-        record.add_attribute(*key, AnyValue::from((*value).to_owned()));
-    }
-    logger.emit(record);
-}
-
-fn emit(
-    severity: Severity,
-    severity_text: &'static str,
-    body: &'static str,
-    attributes: &[(&'static str, &str)],
-) {
-    let Some(logs) = LOGS.get() else {
-        return;
-    };
-    emit_to_logger(&logs.logger, severity, severity_text, body, attributes);
-}
-
-/// Send an info line to `PostHog` Logs. A no-op when log export is not set up.
-///
-/// `attributes` must hold no secrets, message text or personal data; use
-/// `posthogDistinctId` to link the line to a person.
-pub fn info(body: &'static str, attributes: &[(&'static str, &str)]) {
-    emit(Severity::Info, "INFO", body, attributes);
-}
-
-/// Send a warning line to `PostHog` Logs. A no-op when log export is not set
-/// up. The same rules as [`info`] apply to `attributes`.
-pub fn warn(body: &'static str, attributes: &[(&'static str, &str)]) {
-    emit(Severity::Warn, "WARN", body, attributes);
 }
 
 /// Crate prefix of the events [`ExportLayer`] exports. Dependencies are left
@@ -388,39 +344,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn otlp_exporter_posts_bearer_authorized_logs_to_posthog_endpoint() {
-        let (host, server) = spawn_log_server().await;
-        let export_result = tokio::task::spawn_blocking(move || {
-            let provider = assert_ok!(build_log_provider("phc_log_token", &host));
-            let logger = provider.logger("guenther-posthog");
-            emit_to_logger(
-                &logger,
-                Severity::Info,
-                "INFO",
-                "Media link processed",
-                &[("platform", "youtube")],
-            );
-            assert_ok!(provider.shutdown_with_timeout(Duration::from_secs(5)));
-        })
-        .await;
-        assert_ok!(export_result);
-
-        let (raw, header_end) = assert_ok!(server.await);
-        let head = String::from_utf8_lossy(raw.get(..header_end).unwrap_or_default());
-        assert!(head.starts_with("POST /i/v1/logs HTTP/1.1"), "{head}");
-        assert!(
-            head.to_ascii_lowercase()
-                .contains("authorization: bearer phc_log_token"),
-            "{head}"
-        );
-        let body = raw.get(header_end..).unwrap_or_default();
-        assert!(
-            contains(body, "Media link processed"),
-            "expected log body in protobuf payload"
-        );
-    }
-
-    #[tokio::test]
     async fn export_layer_sends_own_events_without_redacted_fields() {
         let (host, server) = spawn_log_server().await;
         let export_result = tokio::task::spawn_blocking(move || {
@@ -463,6 +386,13 @@ mod tests {
         assert_ok!(export_result);
 
         let (raw, header_end) = assert_ok!(server.await);
+        let head = String::from_utf8_lossy(raw.get(..header_end).unwrap_or_default());
+        assert!(head.starts_with("POST /i/v1/logs HTTP/1.1"), "{head}");
+        assert!(
+            head.to_ascii_lowercase()
+                .contains("authorization: bearer phc_log_token"),
+            "{head}"
+        );
         let body = raw.get(header_end..).unwrap_or_default();
         for expected in [
             "Failed to caption media",

@@ -326,20 +326,13 @@ async fn process_message(
             attributes.push(("cobalt_code", code));
         }
         state.capture(msg.from.as_ref(), event, &attributes);
-        let person = msg.from.as_ref().map(posthog::distinct_id);
-        if let Some(person) = &person {
-            attributes.push(("posthogDistinctId", person.as_str()));
-        }
-        if handled.is_ok() {
-            posthog::logs::info("Media link processed", &attributes);
-        } else {
-            posthog::logs::warn("Media link failed", &attributes);
-        }
         if let Err(err) = &handled {
             handlers.stats().record_failure(link.platform);
             report_media_failure(bot, msg.chat.id, admin_chat_id, link, err)
                 .instrument(span)
                 .await;
+        } else {
+            span.in_scope(|| info!("Media link processed"));
         }
     }
 }
@@ -351,7 +344,7 @@ async fn report_media_failure(
     link: &MediaLink,
     err: &HandlerError,
 ) {
-    error!(error = %ErrorChain(err), "Media handler failed");
+    error!(error = %ErrorChain(err), cobalt_code = err.cobalt_code(), "Media link failed");
     // Rendered up front: the borrowed `dyn Error` is not `Send` across awaits.
     let err = ErrorChain(err).to_string();
     if let Err(err) = bot.send_message(chat_id, failure_comment()).await {
