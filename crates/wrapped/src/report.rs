@@ -112,8 +112,6 @@ pub struct DriverStats {
     pub parts_supplier: PartsSupplier,
     /// This person's place in the chat's race predictions.
     pub predictions: Option<PredictionResult>,
-    /// Always `None` until reactions are recorded (#62).
-    pub most_reacted: Option<ReactedPost>,
 }
 
 /// Messages by content.
@@ -199,13 +197,6 @@ pub struct PredictionResult {
     pub points: u32,
     pub exact_hits: u32,
     pub scored_races: u32,
-}
-
-/// A person's message with the most reactions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct ReactedPost {
-    pub message_id: i32,
-    pub reactions: u32,
 }
 
 /// Stats of the whole chat.
