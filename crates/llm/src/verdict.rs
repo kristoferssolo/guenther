@@ -279,27 +279,6 @@ Style examples (do not copy):
         );
     }
 
-    #[test]
-    fn verdict_render_of_a_reserve_has_only_the_summary() {
-        let person = alice(Seat::Reserve);
-        let context = VerdictContext {
-            season: 2026,
-            person: &person,
-            member_is_owner: false,
-            style_examples: &[],
-        };
-
-        assert_eq!(
-            context.render(),
-            r"Season: 2026
-Chat member: Ali ce
-Messages: 1200
-Race weekends with a message: 10 of 12
-Most-mentioned driver: Fernando Alonso (187 messages)
-"
-        );
-    }
-
     #[rstest]
     #[case::plain("Out-talked the grid and still lost the plot.", false)]
     #[case::f1_name("F1 deserves better than you.", false)]

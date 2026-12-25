@@ -387,7 +387,11 @@ mod tests {
             guenther("(sticker 😡)"),
         ];
 
-        t.assert_thread(&parent, 10, messages, Some(sticker)).await;
+        t.assert_thread(&parent, 10, messages.clone(), Some(sticker))
+            .await;
+        let without_media = bot_message(4, "(sticker 😡)", None);
+        t.assert_thread(&without_media, 10, messages, Some(video()))
+            .await;
     }
 
     #[tokio::test]

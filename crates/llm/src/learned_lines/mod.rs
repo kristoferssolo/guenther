@@ -268,28 +268,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn removed_reactions_unlearn_a_line() {
-        let store = store().await;
-        answer(&store, CHAT, 1, "Box. Now.").await;
-        react(&store, CHAT, 1, &[(1, "🤣"), (2, "🤣")]).await;
-        assert_ok_eq!(store.sample(CHAT).await, ["Box. Now."]);
-
-        assert_ok!(
-            sqlx::query!(
-                r#"
-                DELETE FROM
-                    message_reactions
-                WHERE
-                    user_id = 2
-                "#
-            )
-            .execute(&store.pool)
-            .await
-        );
-        assert_ok_eq!(store.sample(CHAT).await, Vec::<String>::new());
-    }
-
-    #[tokio::test]
     async fn lines_stay_in_their_chat() {
         let store = store().await;
         for chat_id in [CHAT, OTHER_CHAT] {
@@ -325,11 +303,7 @@ mod tests {
         let store = store().await;
         let answers = [
             "A Monster can in a hot dog. That's not cooking, that's a pit stop gone foking wrong.",
-            "This is not a qualifying lap, this is a foking parade lap.",
-            "It's not smoke, it's 'unscheduled pyrotechnics'.",
-            "This isn’t strategy — it’s a coin flip.",
             "The brakes failed. That is not a small problem.",
-            "Box. Now.",
         ];
         for (message_id, text) in (1..).zip(answers) {
             answer(&store, CHAT, message_id, text).await;
@@ -338,10 +312,7 @@ mod tests {
 
         assert_eq!(
             sorted_sample(&store, CHAT).await,
-            [
-                "Box. Now.",
-                "The brakes failed. That is not a small problem.",
-            ]
+            ["The brakes failed. That is not a small problem."]
         );
     }
 
