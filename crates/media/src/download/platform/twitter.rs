@@ -17,17 +17,14 @@ const IMAGE_CONCURRENCY: usize = 4;
 /// Extract the numeric post ID that follows `status` in a Twitter/X URL path,
 /// such as `/<user>/status/<id>` or `/i/status/<id>`.
 pub fn status_id(url: &Url) -> Option<&str> {
-    let mut segments = url.path_segments()?;
-    while let Some(segment) = segments.next() {
-        if segment == "status"
-            && let Some(id) = segments.next()
-            && !id.is_empty()
-            && id.bytes().all(|byte| byte.is_ascii_digit())
-        {
-            return Some(id);
-        }
-    }
-    None
+    let segments = url.path_segments()?;
+    segments
+        .clone()
+        .zip(segments.skip(1))
+        .find(|(name, id)| {
+            *name == "status" && !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .map(|(_, id)| id)
 }
 
 #[derive(Debug, Clone)]
