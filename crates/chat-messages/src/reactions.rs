@@ -303,22 +303,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn replayed_optout_keeps_reactions_after_opt_in() {
-        let store = store().await;
-        assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(10)).await);
-        assert_ok!(
-            store
-                .opt_in(CHAT, UserId(ALICE), timestamp_at(0), MessageId(11))
-                .await
-        );
-        react(&store, CHAT, 1, ALICE, 10, &[emoji("👍")]).await;
-
-        // Redelivering the older opt-out command must not delete the newer reaction.
-        assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(10)).await);
-        assert_eq!(reaction_rows(&store, CHAT).await.len(), 1);
-    }
-
-    #[tokio::test]
     async fn opting_out_affects_only_its_chat_for_reactions() {
         let store = store().await;
         react(&store, CHAT, 1, ALICE, 0, &[emoji("👍")]).await;

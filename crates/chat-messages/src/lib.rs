@@ -458,6 +458,12 @@ pub(crate) mod test_support {
         )
     }
 
+    pub async fn only_row(store: &ChatMessages) -> Row {
+        let mut rows = rows(store, CHAT).await;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_some!(rows.pop())
+    }
+
     pub async fn row_ids(store: &ChatMessages, chat_id: ChatId) -> Vec<i64> {
         rows(store, chat_id)
             .await
@@ -499,6 +505,10 @@ pub(crate) mod test_support {
         message_in(CHAT, message_id, content)
     }
 
+    pub fn text(message_id: i32, text: &str) -> Message {
+        message(message_id, json!({ "text": text }))
+    }
+
     pub fn from(sender: u64, name: &str, message_id: i32) -> Message {
         message(
             message_id,
@@ -509,20 +519,9 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::test_support::{CHAT, Row, SENT_AT, message, rows, store};
-    use claims::{assert_ok, assert_some};
+    use crate::test_support::{CHAT, SENT_AT, message, only_row, rows, store, text};
+    use claims::assert_ok;
     use serde_json::json;
-
-    async fn only_row(store: &ChatMessages) -> Row {
-        let mut rows = rows(store, CHAT).await;
-        assert_eq!(rows.len(), 1, "{rows:?}");
-        assert_some!(rows.pop())
-    }
-
-    fn text(message_id: i32, text: &str) -> Message {
-        message(message_id, json!({ "text": text }))
-    }
 
     #[tokio::test]
     async fn redelivered_messages_are_recorded_once() {
