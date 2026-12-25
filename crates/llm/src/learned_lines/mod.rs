@@ -8,10 +8,9 @@ mod filter;
 
 use crate::learned_lines::filter::uses_contrast_cliche;
 use guenther_core::utils::one_line;
-use sqlx::SqlitePool;
+use sqlx::{Result, SqlitePool};
 use std::fmt::Write;
 use teloxide::types::{ChatId, MessageId};
-use thiserror::Error;
 
 /// Answers kept per chat. Older ones are dropped, also well-received ones, so
 /// the examples follow the chat's current taste.
@@ -23,14 +22,6 @@ const MIN_SCORE: i64 = 2;
 const POOL_SIZE: i64 = 40;
 /// Most learned lines in one prompt; `comments.txt` supplies the rest.
 const MAX_LEARNED_LINES: usize = 4;
-
-#[derive(Debug, Error)]
-pub enum LearnedLinesError {
-    #[error("Database error: {0}")]
-    Database(#[from] sqlx::Error),
-}
-
-pub type Result<T> = std::result::Result<T, LearnedLinesError>;
 
 /// Persistent store of Guenther's text answers, read back by how well the
 /// chat received them.

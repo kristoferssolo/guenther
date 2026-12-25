@@ -6,7 +6,7 @@ use crate::{
     error::{LlmError, Result},
     openrouter::event::generation_event,
 };
-use base64::{Engine, encoded_len, engine::general_purpose::STANDARD};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use guenther_core::{telemetry::analytics, utils::truncate_with_ellipsis};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -184,18 +184,7 @@ impl ContentPart {
 }
 
 fn data_url(mime_type: &str, bytes: &[u8]) -> String {
-    let encoded = encoded_len(bytes.len(), true).unwrap_or(0);
-    let capacity = "data:"
-        .len()
-        .saturating_add(mime_type.len())
-        .saturating_add(";base64,".len())
-        .saturating_add(encoded);
-    let mut url = String::with_capacity(capacity);
-    url.push_str("data:");
-    url.push_str(mime_type);
-    url.push_str(";base64,");
-    STANDARD.encode_string(bytes, &mut url);
-    url
+    format!("data:{mime_type};base64,{}", STANDARD.encode(bytes))
 }
 
 #[derive(Debug, Serialize)]

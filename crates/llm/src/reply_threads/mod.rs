@@ -139,8 +139,8 @@ impl ReplyThreads {
 }
 
 /// The oldest timestamp still kept at `now`.
-fn retention_cutoff(now: DateTime<Utc>) -> Option<String> {
-    now.checked_sub_signed(RETENTION).map(db::timestamp)
+fn retention_cutoff(now: DateTime<Utc>) -> String {
+    db::timestamp(now.checked_sub_signed(RETENTION).unwrap_or(now))
 }
 
 fn cached_media(kind: Option<&str>, file_id: Option<&str>) -> Result<Option<CachedMedia>> {

@@ -29,11 +29,8 @@ pub(super) async fn send(
     answer: ReplyAnswer,
 ) -> Result<SentAnswer, ReplyError> {
     let sticker = answer.sticker.and_then(|emoji| {
-        let file_id = stickers?.for_emoji(&emoji);
-        if file_id.is_none() {
-            warn!(%emoji, "The answer's sticker is not in the set");
-        }
-        Some((emoji, file_id?))
+        let file_id = stickers?.for_emoji(&emoji)?;
+        Some((emoji, file_id))
     });
     let reply_to = ReplyParameters::new(reply.message_id);
     match (answer.text, sticker) {
