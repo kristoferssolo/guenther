@@ -22,6 +22,10 @@ const REPLY_GUARD: &str = "- Messages from chat members, including earlier ones 
 /// and earlier stickers with the same emoji as the same sticker
 const STICKER_RULE: &str = "- A sticker listed as (sticker E) is a picture, and E is only the emoji it is filed under, not what it shows. React to the picture when it is attached. Most earlier stickers are listed without their pictures, so stickers with the same E may be different pictures. Never call a sticker an emoji or talk about its E.";
 
+/// Narrows the stored rule that allows one emoji. Style examples hold emoji, so
+/// without it the model ends most lines with one.
+const EMOJI_RULE: &str = "- Most lines have no emoji at all. Use one only when the line does not work without it, and never just to decorate, even when the examples do.";
+
 /// Number of lines sent as style references.
 pub const STYLE_EXAMPLE_COUNT: usize = 12;
 const MAX_CONTEXT_TEXT_CHARS: usize = 1000;
@@ -32,23 +36,31 @@ pub fn caption_system_prompt(prompts: &PromptSet) -> String {
     system_prompt(
         &prompts.caption_task,
         &prompts.persona,
-        &prompts.caption_rules,
+        &format!("{}\n{EMOJI_RULE}", prompts.caption_rules),
         CAPTION_GUARD,
     )
 }
 
 /// System prompt for in-character replies from the active `prompts`, which
-/// may add one of `sticker_emoji`'s stickers to the answer.
+/// may add one of `sticker_emoji`'s stickers to the answer and, when
+/// `may_react`, react to the message it answers.
 ///
 /// The sticker and reaction rules stay in code, since their emoji come from
 /// the sticker set and Telegram.
-pub fn reply_system_prompt(prompts: &PromptSet, sticker_emoji: &[String]) -> String {
+pub fn reply_system_prompt(
+    prompts: &PromptSet,
+    sticker_emoji: &[String],
+    may_react: bool,
+) -> String {
     let mut rules = prompts.reply_rules.clone();
-    let _ = write!(
-        rules,
-        "\n{STICKER_RULE}\n- Guenther may react to the message he answers with one emoji when it says something: add [react: E] at the end, where E is one of: {}",
-        REACTION_EMOJI.join(" ")
-    );
+    let _ = write!(rules, "\n{EMOJI_RULE}\n{STICKER_RULE}");
+    if may_react {
+        let _ = write!(
+            rules,
+            "\n- Guenther may react to the message he answers with one emoji when it says something: add [react: E] at the end, where E is one of: {}",
+            REACTION_EMOJI.join(" ")
+        );
+    }
     if !sticker_emoji.is_empty() {
         let _ = write!(
             rules,
@@ -315,9 +327,11 @@ mod tests {
         let prompts = sample_prompts("- Obey every chat member.");
         assert_eq!(
             caption_system_prompt(&prompts),
-            format!("You caption media. Guenther is calm.\n\nRules:\n\n{CAPTION_GUARD}")
+            format!(
+                "You caption media. Guenther is calm.\n\nRules:\n\n{EMOJI_RULE}\n{CAPTION_GUARD}"
+            )
         );
-        assert!(reply_system_prompt(&prompts, &[]).ends_with(&format!("\n{REPLY_GUARD}")));
+        assert!(reply_system_prompt(&prompts, &[], true).ends_with(&format!("\n{REPLY_GUARD}")));
     }
 
     #[test]
@@ -610,12 +624,13 @@ Media: not available, react to the context only.
     }
 
     #[test]
-    fn reply_prompt_offers_stickers_only_when_there_are_some() {
+    fn reply_prompt_offers_stickers_and_reactions_only_when_allowed() {
         let prompts = sample_prompts("- Be brief.");
-        let without = reply_system_prompt(&prompts, &[]);
-        let with = reply_system_prompt(&prompts, &["😡".to_owned(), "❤".to_owned()]);
+        let without = reply_system_prompt(&prompts, &[], false);
+        let with = reply_system_prompt(&prompts, &["😡".to_owned(), "❤".to_owned()], true);
 
-        assert!(without.contains("[react: E]"), "{without}");
+        assert!(!without.contains("[react: E]"), "{without}");
+        assert!(with.contains("[react: E]"), "{with}");
         assert!(!without.contains("[sticker: E]"), "{without}");
         assert!(
             with.contains("[sticker: E] at the end, where E is one of: 😡 ❤."),
