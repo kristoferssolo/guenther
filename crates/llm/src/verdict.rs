@@ -248,7 +248,6 @@ mod tests {
                 exact_hits: 4,
                 scored_races: 10,
             }),
-            most_reacted: None,
         };
         let person = alice(Seat::Race(Box::new(stats)));
         let context = VerdictContext {

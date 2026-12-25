@@ -259,7 +259,6 @@ mod tests {
                 exact_hits: 3,
                 scored_races: 3,
             }),
-            ..DriverStats::default()
         }
     }
 

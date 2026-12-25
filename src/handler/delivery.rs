@@ -50,16 +50,6 @@ pub(super) struct DeliveryFailure {
     pub error: HandlerError,
 }
 
-impl Delivery {
-    /// The sent media, or the error if anything was left unsent.
-    pub(super) fn complete(self) -> Result<SentMedia> {
-        match self.failure {
-            Some(failure) => Err(failure.error),
-            None => Ok(self.sent),
-        }
-    }
-}
-
 /// Send media, grouping multiple items into a single album message.
 ///
 /// Only the first item of each message carries the caption, so Telegram shows

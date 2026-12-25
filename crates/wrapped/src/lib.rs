@@ -19,8 +19,8 @@ pub use crate::{
     report::{
         Attendance, Championship, ChampionshipEntry, DriverStats, Finisher, GroupReport,
         KindCounts, LinkEconomy, Livery, LoudestMinute, Mention, PartsSupplier, PersonReport,
-        PlatformCount, PredictionResult, ReactedPost, ReplyPartner, ResharedLink, RoundCount,
-        RoundResult, RoundSummary, Seat, Teammate, TopFile, WrappedReport,
+        PlatformCount, PredictionResult, ReplyPartner, ResharedLink, RoundCount, RoundResult,
+        RoundSummary, Seat, Teammate, TopFile, WrappedReport,
     },
     season::{Season, Weekend},
     stats::Thresholds,

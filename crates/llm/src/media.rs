@@ -7,6 +7,7 @@ use guenther_core::{ffmpeg::Ffmpeg, telemetry::ErrorChain, utils::MediaKind};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
+    time::Duration,
 };
 use tempfile::tempdir;
 use tokio::fs;
@@ -20,6 +21,8 @@ const FRAMES_PER_VIDEO: u32 = 3;
 const VIDEO_INPUT_MAX_BYTES: u64 = 20_971_520;
 /// Caps frame width; `-2` keeps the aspect ratio with an even height.
 const FRAME_SCALE_FILTER: &str = "scale='min(768,iw)':-2";
+/// Reading one downscaled frame is quick; an extraction this slow is stuck
+const FRAME_TIMEOUT: Duration = Duration::from_secs(30);
 const FRAME_MIME_TYPE: &str = "image/jpeg";
 const DEFAULT_VIDEO_MIME_TYPE: &str = "video/mp4";
 
@@ -198,19 +201,22 @@ impl MediaTools {
     async fn extract_frame(&self, input: &Path, timestamp: f64, output_path: &Path) -> Result<()> {
         let timestamp = format!("{timestamp:.3}");
         self.ffmpeg
-            .run([
-                OsStr::new("-ss"),
-                OsStr::new(&timestamp),
-                OsStr::new("-i"),
-                input.as_os_str(),
-                OsStr::new("-frames:v"),
-                OsStr::new("1"),
-                OsStr::new("-vf"),
-                OsStr::new(FRAME_SCALE_FILTER),
-                OsStr::new("-q:v"),
-                OsStr::new("4"),
-                output_path.as_os_str(),
-            ])
+            .run(
+                [
+                    OsStr::new("-ss"),
+                    OsStr::new(&timestamp),
+                    OsStr::new("-i"),
+                    input.as_os_str(),
+                    OsStr::new("-frames:v"),
+                    OsStr::new("1"),
+                    OsStr::new("-vf"),
+                    OsStr::new(FRAME_SCALE_FILTER),
+                    OsStr::new("-q:v"),
+                    OsStr::new("4"),
+                    output_path.as_os_str(),
+                ],
+                FRAME_TIMEOUT,
+            )
             .await?;
         Ok(())
     }

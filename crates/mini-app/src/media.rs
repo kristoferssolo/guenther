@@ -19,7 +19,7 @@ use std::{
 };
 use teloxide::{Bot, RequestError, prelude::Requester, types::FileId};
 use thiserror::Error;
-use tokio::{fs, sync::Mutex as AsyncMutex, task::spawn_blocking, time::timeout};
+use tokio::{fs, sync::Mutex as AsyncMutex, task::spawn_blocking};
 
 /// Larger files are not fetched. Stickers are at most 512 KB; GIFs are
 /// usually a few MB.
@@ -46,9 +46,6 @@ pub enum MediaError {
 
     #[error("Failed to pass the file to ffmpeg: {0}")]
     ConvertFile(#[source] io::Error),
-
-    #[error("Converting the file took longer than {CONVERT_TIMEOUT:?}")]
-    ConvertTimeout,
 
     /// Too large, or a format the page cannot show, such as an animated
     /// (TGS) sticker.
@@ -274,9 +271,7 @@ impl MediaFiles {
             .chain([OsStr::new("-i"), input_path.as_os_str()])
             .chain(output.iter().map(OsStr::new))
             .chain([output_path.as_os_str()]);
-        timeout(CONVERT_TIMEOUT, self.ffmpeg.run(args))
-            .await
-            .map_err(|_| MediaError::ConvertTimeout)??;
+        self.ffmpeg.run(args, CONVERT_TIMEOUT).await?;
         let bytes = fs::read(&output_path)
             .await
             .map_err(MediaError::ConvertFile)?;

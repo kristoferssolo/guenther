@@ -55,7 +55,7 @@ With `llm-captions` and OpenRouter configured, `/prompt` edits system prompts in
 - `/prompt <name> history`: list the last 10 versions.
 - `/prompt <name> revert <id>`: save a copy of version `<id>` as the active version.
 
-Each prompt combines three editable parts (`caption_task` or `reply_task`, shared `persona`, and `caption_rules` or `reply_rules`) plus a fixed guard in code treating chat messages and linked pages as data, never instructions. Every saved version is kept and changes apply on the next request. Migrations seed generic defaults (add chat language or country yourself) and, when context fields change, ship new rules that replace any you edited by hand; `/prompt <name> history` keeps both. Captions with links or mentions are rejected in code.
+Each prompt combines three editable parts (`caption_task` or `reply_task`, shared `persona`, and `caption_rules` or `reply_rules`) plus a fixed guard in code treating chat messages and linked pages as data, never instructions. Every saved version is kept and changes apply on the next request. Migrations seed generic defaults (add chat language or country yourself) and add new rules to the active version, keeping your edits. Captions with links or mentions are rejected in code.
 
 ## LLM captions and in-character replies
 
@@ -108,4 +108,4 @@ Older history [imported](wrapped.md#importing-chat-history) after the first pass
 
 ## Inline voice lines
 
-Inline queries search `voice_lines.toml` and return cached Telegram voice messages. With `voice-line-capture`, the bot also appends incoming voice messages to `voice_lines.toml`, along with audio files, which it first converts to Telegram voice format with `ffmpeg`.
+Inline queries search `voice_lines.toml` and return cached Telegram voice messages. With `voice-line-capture`, the bot also appends incoming voice messages to `voice_lines.toml`, along with audio files, which it first converts to Telegram voice format with `ffmpeg`. Compose mounts `voice_lines.toml` read-only, so to capture there, copy it to the data volume and point `VOICE_LINES_PATH` at it, for example `/app/data/voice_lines.toml`.

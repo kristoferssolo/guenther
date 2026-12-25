@@ -228,8 +228,9 @@ fn fit_text(text: &str, bounds: Rect, fonts: &[Font]) -> TextBlock {
     let mut lines = wrap_text(text, columns);
     lines.truncate(max_lines);
     if let Some(last) = lines.last_mut() {
-        let keep = columns.saturating_sub(1);
-        *last = format!("{}…", last.chars().take(keep).collect::<String>());
+        // The card font has no `…` glyph
+        let keep = columns.saturating_sub(3);
+        *last = format!("{}...", last.chars().take(keep).collect::<String>());
     }
     TextBlock { lines, font }
 }
@@ -322,7 +323,12 @@ mod tests {
     fn fits_and_truncates_text_within_bounds() {
         let text = "Safety car during a wet race creates an unexpected strategy gamble for every driver on the grid before the restart";
         let fitted = fit_text(format!("{text:<128}").trim(), CELL_BOUNDS, &CELL_FONTS);
-        assert!(fitted.lines.last().is_some_and(|line| !line.ends_with('…')));
+        assert!(
+            fitted
+                .lines
+                .last()
+                .is_some_and(|line| !line.ends_with("..."))
+        );
         assert!(fitted.width() <= CELL_BOUNDS.width && fitted.height() <= CELL_BOUNDS.height);
 
         let ellipsized = fit_text(&"x\n".repeat(128), CELL_BOUNDS, &CELL_FONTS);
@@ -330,7 +336,7 @@ mod tests {
             ellipsized
                 .lines
                 .last()
-                .is_some_and(|line| line.ends_with('…'))
+                .is_some_and(|line| line.ends_with("..."))
         );
         assert!(
             ellipsized.width() <= CELL_BOUNDS.width && ellipsized.height() <= CELL_BOUNDS.height

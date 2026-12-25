@@ -1,6 +1,6 @@
 #[cfg(feature = "capture")]
 use guenther_core::{
-    config::FfmpegConfig,
+    config::{FfmpegConfig, env_string},
     ffmpeg::{Ffmpeg, FfmpegError},
     telegram_file::{TelegramFileError, TelegramFiles},
 };
@@ -70,10 +70,6 @@ pub enum VoiceLinesError {
     Ffmpeg(#[from] FfmpegError),
 
     #[cfg(feature = "capture")]
-    #[error("ffmpeg timed out while converting audio")]
-    FfmpegTimeout,
-
-    #[cfg(feature = "capture")]
     #[error("Telegram did not return a voice message after send_voice")]
     MissingVoice,
 }
@@ -126,9 +122,7 @@ impl VoiceLines {
         #[cfg(feature = "capture")]
         let ffmpeg = {
             let mut config = FfmpegConfig::default();
-            if let Ok(bin) = env::var("FFMPEG_BIN")
-                && !bin.is_empty()
-            {
+            if let Some(bin) = env_string("FFMPEG_BIN") {
                 config.ffmpeg = PathBuf::from(bin);
             }
             Ffmpeg::new(&config)
