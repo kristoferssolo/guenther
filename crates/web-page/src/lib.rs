@@ -102,11 +102,7 @@ impl PageFetcher {
             return Err(WebPageError::NotHtml(content_type));
         }
 
-        let initial_capacity = response
-            .content_length()
-            .and_then(|len| usize::try_from(len).ok())
-            .map_or(0, |len| len.min(MAX_HTML_BYTES));
-        let mut html = Vec::with_capacity(initial_capacity);
+        let mut html = Vec::new();
         while let Some(chunk) = response.chunk().await? {
             let room = MAX_HTML_BYTES.saturating_sub(html.len());
             html.extend_from_slice(chunk.get(..room).unwrap_or(&chunk));

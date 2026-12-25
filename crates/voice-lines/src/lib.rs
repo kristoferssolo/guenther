@@ -81,13 +81,10 @@ pub struct VoiceLine {
     pub id: String,
     pub title: String,
     pub file_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unique_file_id: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_file_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_unique_file_id: Option<String>,
 }
 
@@ -311,7 +308,7 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use claims::{assert_none, assert_ok};
+    use claims::assert_ok;
     #[cfg(all(unix, feature = "capture"))]
     use std::os::unix::fs::PermissionsExt;
 
@@ -350,25 +347,6 @@ mod tests {
             &sample_line("line_2", "We look like amateurs", &["team", "mess"]),
             "mess"
         ));
-    }
-
-    #[test]
-    fn missing_file_ids_load_as_none_and_are_not_serialized() {
-        let parsed = assert_ok!(toml::from_str::<VoiceLine>(
-            r#"
-id = "line_1"
-title = "Sample"
-file_id = "file-1"
-"#,
-        ));
-
-        assert_none!(&parsed.unique_file_id);
-        assert_none!(&parsed.source_file_id);
-        assert_none!(&parsed.source_unique_file_id);
-
-        let serialized = assert_ok!(toml::to_string(&parsed));
-        assert!(!serialized.contains("unique_file_id"));
-        assert!(!serialized.contains("source_file_id"));
     }
 
     #[tokio::test]

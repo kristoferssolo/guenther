@@ -300,12 +300,11 @@ fn enable_llm(
         deps.files.clone(),
         threads,
         PageFetcher::new()?,
-        deps.me.id,
-        deps.me.username().into(),
+        deps.me,
         openrouter.reply_cooldown,
+        recent_chat,
     )
-    .with_stickers(handlers.stickers().cloned())
-    .with_recent_chat(recent_chat);
+    .with_stickers(handlers.stickers().cloned());
     let verdicts = Verdicts::new(deps.pool.clone(), captioner.clone());
     Ok((
         handlers.with_captioner(captioner, deps.files.clone()),

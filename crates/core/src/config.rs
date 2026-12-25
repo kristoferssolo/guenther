@@ -8,7 +8,6 @@ use std::{
     time::Duration,
 };
 use strum::{Display, EnumString, IntoStaticStr, VariantArray};
-use thiserror::Error;
 use tracing::warn;
 use url::Url;
 
@@ -187,12 +186,7 @@ pub struct PlatformConfig {
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Display, EnumString, IntoStaticStr, VariantArray,
 )]
-#[strum(
-    serialize_all = "lowercase",
-    ascii_case_insensitive,
-    parse_err_ty = ParsePlatformError,
-    parse_err_fn = ParsePlatformError::new
-)]
+#[strum(serialize_all = "lowercase", ascii_case_insensitive)]
 pub enum Platform {
     Instagram,
     Reddit,
@@ -200,16 +194,6 @@ pub enum Platform {
     #[strum(to_string = "twitter", serialize = "x")]
     Twitter,
     Youtube,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("Unknown platform `{0}`")]
-pub struct ParsePlatformError(String);
-
-impl ParsePlatformError {
-    fn new(value: &str) -> Self {
-        Self(value.to_owned())
-    }
 }
 
 impl PlatformConfig {
@@ -226,11 +210,10 @@ impl PlatformConfig {
             if name.eq_ignore_ascii_case("all") {
                 return Self::default();
             }
-            match name.parse() {
-                Ok(platform) => {
-                    enabled.insert(platform);
-                }
-                Err(error) => warn!(%error, "Unknown platform in ENABLED_PLATFORMS"),
+            if let Ok(platform) = name.parse() {
+                enabled.insert(platform);
+            } else {
+                warn!(platform = name, "Unknown platform in ENABLED_PLATFORMS");
             }
         }
         Self { enabled }

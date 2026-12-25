@@ -1,5 +1,5 @@
 use guenther::{
-    commands::{AppState, RouteAction, answer, route_message},
+    commands::{AppState, Command, answer},
     handler::HandlerError,
 };
 use guenther_core::{
@@ -18,6 +18,7 @@ use teloxide::{
     dptree,
     prelude::*,
     types::{ChatId, InlineQuery, MessageReactionUpdated, User},
+    utils::command::BotCommands,
 };
 use tracing::{Instrument, Span, debug, error, error_span, info, warn};
 
@@ -84,47 +85,41 @@ async fn message_handler(bot: Bot, msg: Message, state: AppState) -> color_eyre:
         warn!(error = %ErrorChain(&err), "Failed to remember Telegram user for bingo");
     }
 
-    match route_message(text_or_caption(&msg), &state.bot_name) {
-        RouteAction::HandleCommand(cmd) => {
-            span.record("route", "command");
-            let command = <&'static str>::from(&cmd);
-            span.record("command", command);
-            let started_at = Instant::now();
-            let answered = answer(&bot, &msg, cmd, &state).await;
-            match answered {
-                Ok(()) => {
-                    info!(elapsed = ?started_at.elapsed(), "Handled command");
-                    capture(
-                        msg.from.as_ref(),
-                        "bot_command_used",
-                        &[("command", command)],
-                    );
-                }
-                Err(err) => error!(error = %ErrorChain(&err), "Failed to answer command"),
+    let command = text_or_caption(&msg).and_then(|text| Command::parse(text, &state.bot_name).ok());
+    if let Some(cmd) = command {
+        span.record("route", "command");
+        let command = <&'static str>::from(&cmd);
+        span.record("command", command);
+        let started_at = Instant::now();
+        let answered = answer(&bot, &msg, cmd, &state).await;
+        match answered {
+            Ok(()) => {
+                info!(elapsed = ?started_at.elapsed(), "Handled command");
+                capture(
+                    msg.from.as_ref(),
+                    "bot_command_used",
+                    &[("command", command)],
+                );
             }
+            Err(err) => error!(error = %ErrorChain(&err), "Failed to answer command"),
         }
-        action @ (RouteAction::HandleMessage | RouteAction::Ignore) => {
-            let links = state.handlers.extract(msg.text(), msg.caption());
-            // Supported links take precedence over an in-character reply.
-            // Messages without text can still be sticker or media replies.
-            #[cfg(feature = "llm-captions")]
-            if let Some(replies) = &state.replies
-                && let Some(reply) = replies.detect(&msg)
-                && links.is_empty()
-            {
-                span.record("route", "reply");
-                replies.answer(&bot, reply);
-                return Ok(());
-            }
-            if matches!(action, RouteAction::Ignore) {
-                span.record("route", "ignored");
-                return Ok(());
-            }
-            span.record("route", "message");
-            process_message(&bot, &msg, &links, &state).await;
-        }
+        return Ok(());
     }
 
+    let links = state.handlers.extract(msg.text(), msg.caption());
+    // Supported links take precedence over an in-character reply.
+    // Messages without text can still be sticker or media replies.
+    #[cfg(feature = "llm-captions")]
+    if let Some(replies) = &state.replies
+        && let Some(reply) = replies.detect(&msg)
+        && links.is_empty()
+    {
+        span.record("route", "reply");
+        replies.answer(&bot, reply);
+        return Ok(());
+    }
+    span.record("route", "message");
+    process_message(&bot, &msg, &links, &state).await;
     Ok(())
 }
 

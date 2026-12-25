@@ -124,7 +124,8 @@ mod tests {
         BotReply,
         detect::{AnalysedMessage, ReplyTarget},
         test_support::{
-            BOT_ID, BOT_NAME, bot_message, extend, message, person, photo_json, sticker_json, user,
+            BOT_ID, analysis_command, bot_message, detect, extend, mention_entity, photo_json,
+            sticker_json, user,
         },
     };
     use claims::{assert_some, assert_some_eq};
@@ -135,23 +136,6 @@ mod tests {
 
     fn url_entity(offset: usize, length: usize) -> Value {
         json!({ "type": "url", "offset": offset, "length": length })
-    }
-
-    fn mention_entity() -> Value {
-        json!({ "type": "mention", "offset": 0, "length": 21 })
-    }
-
-    fn detect(content: &Value) -> Option<BotReply> {
-        BotReply::detect(&message(&person(), content), BOT_ID, BOT_NAME)
-    }
-
-    fn analysis_command(content: &Value) -> Message {
-        let mut command = json!({
-            "text": "/analysis",
-            "entities": [{ "type": "bot_command", "offset": 0, "length": 9 }],
-        });
-        extend(&mut command, content);
-        message(&person(), &command)
     }
 
     #[rstest]

@@ -178,21 +178,6 @@ async fn send_chunks(bot: &Bot, chat_id: ChatId, text: &str) -> ResponseResult<(
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RouteAction {
-    HandleCommand(Command),
-    HandleMessage,
-    Ignore,
-}
-
-pub fn route_message(text: Option<&str>, bot_name: &str) -> RouteAction {
-    let Some(text) = text else {
-        return RouteAction::Ignore;
-    };
-    Command::parse(text, bot_name)
-        .map_or_else(|_| RouteAction::HandleMessage, RouteAction::HandleCommand)
-}
-
 /// Reply to a parsed bot command.
 ///
 /// Admin commands outside the admin chat are ignored without a reply.
@@ -218,33 +203,9 @@ pub async fn answer(
             bot.send_message(chat_id, state.comments.build_caption())
                 .await?;
         }
-        Command::Weekend => {
-            send_f1(
-                bot,
-                chat_id,
-                "schedule",
-                f1.schedule(ScheduleView::Weekend).await,
-            )
-            .await?;
-        }
-        Command::Quali => {
-            send_f1(
-                bot,
-                chat_id,
-                "schedule",
-                f1.schedule(ScheduleView::Qualifying).await,
-            )
-            .await?;
-        }
-        Command::Race => {
-            send_f1(
-                bot,
-                chat_id,
-                "schedule",
-                f1.schedule(ScheduleView::Race).await,
-            )
-            .await?;
-        }
+        Command::Weekend => send_schedule(bot, chat_id, f1, ScheduleView::Weekend).await?,
+        Command::Quali => send_schedule(bot, chat_id, f1, ScheduleView::Qualifying).await?,
+        Command::Race => send_schedule(bot, chat_id, f1, ScheduleView::Race).await?,
         Command::Countdown => send_f1(bot, chat_id, "schedule", f1.countdown().await).await?,
         Command::Standings => send_f1(bot, chat_id, "standings", f1.standings().await).await?,
         Command::Predict(input) => send_f1_predict(bot, message, f1, &input).await?,
@@ -354,6 +315,15 @@ async fn send_prompt(
     Ok(())
 }
 
+async fn send_schedule(
+    bot: &Bot,
+    chat_id: ChatId,
+    f1: &F1,
+    view: ScheduleView,
+) -> ResponseResult<()> {
+    send_f1(bot, chat_id, "schedule", f1.schedule(view).await).await
+}
+
 async fn send_f1(
     bot: &Bot,
     chat_id: ChatId,
@@ -428,32 +398,15 @@ async fn send_link_stats(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::assert_matches;
-
-    #[test]
-    fn routes_commands_plain_messages_and_missing_text() {
-        assert_matches!(
-            route_message(Some("/help"), "guenther_bot"),
-            RouteAction::HandleCommand(Command::Help)
-        );
-        assert_eq!(
-            route_message(Some("hello"), "guenther_bot"),
-            RouteAction::HandleMessage
-        );
-        assert_eq!(route_message(None, "guenther_bot"), RouteAction::Ignore);
-    }
+    #[cfg(feature = "llm-captions")]
+    use claims::assert_ok_eq;
 
     #[cfg(feature = "llm-captions")]
     #[test]
     fn prompt_keeps_the_line_breaks_of_its_argument() {
-        assert_eq!(
-            route_message(
-                Some("/prompt persona set Line one\nLine two"),
-                "guenther_bot"
-            ),
-            RouteAction::HandleCommand(Command::Prompt(
-                "persona set Line one\nLine two".to_owned()
-            ))
+        assert_ok_eq!(
+            Command::parse("/prompt persona set Line one\nLine two", "guenther_bot"),
+            Command::Prompt("persona set Line one\nLine two".to_owned())
         );
     }
 
