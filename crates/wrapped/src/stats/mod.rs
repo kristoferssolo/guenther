@@ -133,7 +133,6 @@ impl<'a> Tally<'a> {
                             .get(&user_id)
                             .map_or_else(PartsSupplier::default, LinkTally::parts_supplier),
                         predictions: prediction_result(user_id, predictions),
-                        most_reacted: None,
                     }))
                 } else {
                     Seat::Reserve
@@ -500,6 +499,5 @@ mod tests {
                 scored_races: 2,
             })
         );
-        assert_eq!(stats(&report, ALICE).most_reacted, None);
     }
 }
