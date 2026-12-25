@@ -199,7 +199,7 @@ fn parse_callback(data: &str) -> Option<CardCallback> {
         None => (ids, None),
     };
     Some(CardCallback {
-        card_id: card_id.parse().ok()?,
+        card_id: card_id.parse::<i64>().ok()?.into(),
         image_message_id,
         position: position.parse::<usize>().ok()?.try_into().ok()?,
     })

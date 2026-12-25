@@ -3,12 +3,12 @@ mod load;
 use crate::{
     error::{BingoError, Result},
     model::{
-        CELL_COUNT, Card, CardId, EntryId, EntryNumber, GameId, ImportedCell, KnownUser, Position,
+        Card, CardId, EntryId, EntryNumber, GameId, ImportedCell, KnownUser, Position,
         REQUIRED_ENTRIES, ToggleResult,
     },
     store::{
         BingoStore,
-        card::load::{card_not_found, fetch_card, fetch_cards},
+        card::load::{card_not_found, fetch_card},
         db_user_id, ensure_active, ensure_editable,
     },
 };
@@ -18,23 +18,10 @@ use std::collections::HashMap;
 use teloxide::types::{ChatId, UserId};
 
 struct NewCell<'a> {
-    position: Position,
+    /// `None` for the free cell
     entry_id: Option<EntryId>,
     text: &'a str,
     marked: bool,
-    is_free: bool,
-}
-
-impl<'a> NewCell<'a> {
-    const fn free(position: Position, text: &'a str) -> Self {
-        Self {
-            position,
-            entry_id: None,
-            text,
-            marked: true,
-            is_free: true,
-        }
-    }
 }
 
 impl BingoStore {
@@ -57,29 +44,15 @@ impl BingoStore {
         let (entries, _) = entries.partial_shuffle(&mut rand::rng(), REQUIRED_ENTRIES);
         let mut transaction = self.pool.begin().await?;
         let card_id = create_card_row(&mut transaction, game.id, owner, replace).await?;
-        insert_cell(
-            &mut transaction,
-            card_id,
-            NewCell::free(Position::FREE, &game.center_text),
-        )
-        .await?;
-        for (position, entry) in Position::iter()
-            .filter(|position| *position != Position::FREE)
-            .zip(entries)
-        {
-            insert_cell(
-                &mut transaction,
-                card_id,
-                NewCell {
-                    position,
-                    entry_id: Some(entry.id),
-                    text: &entry.text,
-                    marked: false,
-                    is_free: false,
-                },
-            )
-            .await?;
-        }
+        let cells = entries
+            .iter()
+            .map(|entry| NewCell {
+                entry_id: Some(entry.id),
+                text: &entry.text,
+                marked: false,
+            })
+            .collect();
+        insert_cells(&mut transaction, card_id, &game.center_text, cells).await?;
         let card = fetch_card(&mut transaction, card_id).await?;
         transaction.commit().await?;
         Ok(card)
@@ -94,7 +67,7 @@ impl BingoStore {
         chat_id: ChatId,
         slug: &str,
         owner: &KnownUser,
-        imported: &[ImportedCell; CELL_COUNT],
+        imported: &[ImportedCell; REQUIRED_ENTRIES],
         replace: bool,
     ) -> Result<Card> {
         let (game, entries) = self.list_entries(chat_id, Some(slug)).await?;
@@ -105,42 +78,22 @@ impl BingoStore {
             .collect();
         let mut transaction = self.pool.begin().await?;
         let card_id = create_card_row(&mut transaction, game.id, owner, replace).await?;
-        for (position, cell) in Position::iter().zip(imported) {
-            match (position == Position::FREE, cell) {
-                (true, _) => {
-                    insert_cell(
-                        &mut transaction,
-                        card_id,
-                        NewCell::free(position, &game.center_text),
-                    )
-                    .await?;
-                }
-                (false, ImportedCell::Free) => {
-                    return Err(BingoError::InvalidCommand(
-                        "Non-free imported cells must contain entry numbers".to_owned(),
-                    ));
-                }
-                (false, ImportedCell::Entry { number, marked }) => {
-                    let (entry_id, text) = entries_by_number.get(number).ok_or_else(|| {
-                        BingoError::NotFound(format!(
-                            "Active entry #{number} was not found in game `{slug}`"
-                        ))
-                    })?;
-                    insert_cell(
-                        &mut transaction,
-                        card_id,
-                        NewCell {
-                            position,
-                            entry_id: Some(*entry_id),
-                            text,
-                            marked: *marked,
-                            is_free: false,
-                        },
-                    )
-                    .await?;
-                }
-            }
-        }
+        let cells = imported
+            .iter()
+            .map(|ImportedCell { number, marked }| {
+                let (entry_id, text) = entries_by_number.get(number).ok_or_else(|| {
+                    BingoError::NotFound(format!(
+                        "Active entry #{number} was not found in game `{slug}`"
+                    ))
+                })?;
+                Ok(NewCell {
+                    entry_id: Some(*entry_id),
+                    text,
+                    marked: *marked,
+                })
+            })
+            .collect::<Result<_>>()?;
+        insert_cells(&mut transaction, card_id, &game.center_text, cells).await?;
         let card = fetch_card(&mut transaction, card_id).await?;
         transaction.commit().await?;
         Ok(card)
@@ -167,8 +120,27 @@ impl BingoStore {
     pub(crate) async fn cards(&self, chat_id: ChatId) -> Result<Vec<Card>> {
         let game = self.game(chat_id, None).await?;
         ensure_active(&game)?;
-        let mut connection = self.pool.acquire().await?;
-        fetch_cards(&mut connection, game.id).await
+        let mut transaction = self.pool.begin().await?;
+        let card_ids = sqlx::query_scalar!(
+            r#"
+            SELECT
+                id
+            FROM
+                bingo_cards
+            WHERE
+                game_id = ?
+            ORDER BY
+                id
+            "#,
+            game.id.get(),
+        )
+        .fetch_all(&mut *transaction)
+        .await?;
+        let mut cards = Vec::with_capacity(card_ids.len());
+        for card_id in card_ids {
+            cards.push(fetch_card(&mut transaction, card_id.into()).await?);
+        }
+        Ok(cards)
     }
 
     pub(crate) async fn set_card_cell(
@@ -431,36 +403,48 @@ async fn fetch_active_entry(
     })
 }
 
-async fn insert_cell(
+/// Insert the entry `cells` of a card in position order, with the free cell in the center
+async fn insert_cells(
     transaction: &mut Transaction<'_, Sqlite>,
     card_id: CardId,
-    cell: NewCell<'_>,
+    center_text: &str,
+    mut cells: Vec<NewCell<'_>>,
 ) -> Result<()> {
-    let position = i64::from(cell.position);
-    let entry_id = cell.entry_id.map(EntryId::get);
-    let text = cell.text.trim();
-    sqlx::query!(
-        r#"
-        INSERT INTO
-            bingo_card_cells (
-                card_id,
-                position,
-                entry_id,
-                text,
-                marked,
-                is_free
-            )
-        VALUES
-            (?, ?, ?, ?, ?, ?)
-        "#,
-        card_id.get(),
-        position,
-        entry_id,
-        text,
-        cell.marked,
-        cell.is_free,
-    )
-    .execute(&mut **transaction)
-    .await?;
+    cells.insert(
+        Position::FREE.index(),
+        NewCell {
+            entry_id: None,
+            text: center_text,
+            marked: true,
+        },
+    );
+    for (position, cell) in Position::iter().zip(cells) {
+        let entry_id = cell.entry_id.map(EntryId::get);
+        let text = cell.text.trim();
+        let is_free = position == Position::FREE;
+        sqlx::query!(
+            r#"
+            INSERT INTO
+                bingo_card_cells (
+                    card_id,
+                    position,
+                    entry_id,
+                    text,
+                    marked,
+                    is_free
+                )
+            VALUES
+                (?, ?, ?, ?, ?, ?)
+            "#,
+            card_id.get(),
+            i64::from(position),
+            entry_id,
+            text,
+            cell.marked,
+            is_free,
+        )
+        .execute(&mut **transaction)
+        .await?;
+    }
     Ok(())
 }

@@ -1,66 +1,48 @@
-use crate::{ChatMessage, ChatMessages, Result, memory::delete_for_opt_out};
+use crate::{ChatMessages, Result, memory::delete_for_opt_out};
 use chrono::{DateTime, Utc};
 use guenther_core::{db, utils::user_id_to_i64};
 use sqlx::SqliteConnection;
-use std::collections::HashMap;
 use teloxide::types::{ChatId, MessageId, UserId};
 
-/// One row from `chat_message_optouts`, cached for a batch import transaction.
-pub struct OptOutRule {
-    recorded_since: Option<String>,
-    recorded_from_message_id: Option<i64>,
-}
-
-impl OptOutRule {
-    /// Whether `message` is excluded under this rule (matching the SQLite
-    /// `chat_message_optouts` predicate).
-    pub fn excludes(&self, message: &ChatMessage) -> bool {
-        let Some(recorded_since) = &self.recorded_since else {
-            return true;
-        };
-        let created_at = db::timestamp(message.created_at);
-        if created_at < *recorded_since {
-            return true;
-        }
-        created_at == *recorded_since
-            && self
-                .recorded_from_message_id
-                .is_some_and(|from_id| i64::from(message.message_id.0) < from_id)
-    }
-}
-
-/// Load every opt-out rule for `chat_id` in one query.
-pub async fn load_opt_outs(
+/// Whether `user_id` is opted out of `chat_id`, or opted back in only after `message_id`, sent at
+/// `created_at`. `insert_row` applies the same rule.
+pub async fn is_excluded(
     connection: &mut SqliteConnection,
-    chat_id: i64,
-) -> Result<HashMap<i64, OptOutRule>> {
-    let rows = sqlx::query!(
+    chat_id: ChatId,
+    user_id: i64,
+    created_at: DateTime<Utc>,
+    message_id: i64,
+) -> Result<bool> {
+    let created_at = db::timestamp(created_at);
+    let excluded = sqlx::query_scalar!(
         r#"
         SELECT
-            user_id,
-            recorded_since,
-            recorded_from_message_id
-        FROM
-            chat_message_optouts
-        WHERE
-            chat_id = ?
+            EXISTS(
+                SELECT
+                    1
+                FROM
+                    chat_message_optouts
+                WHERE
+                    chat_id = ?1
+                    AND user_id = ?2
+                    AND (
+                        recorded_since IS NULL
+                        OR ?3 < recorded_since
+                        OR (
+                            ?3 = recorded_since
+                            AND ?4 < recorded_from_message_id
+                        )
+                    )
+            ) AS "excluded!: bool"
         "#,
-        chat_id,
+        chat_id.0,
+        user_id,
+        created_at,
+        message_id,
     )
-    .fetch_all(connection)
+    .fetch_one(connection)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            (
-                row.user_id,
-                OptOutRule {
-                    recorded_since: row.recorded_since,
-                    recorded_from_message_id: row.recorded_from_message_id,
-                },
-            )
-        })
-        .collect())
+    Ok(excluded)
 }
 
 impl ChatMessages {
@@ -265,7 +247,7 @@ async fn clear_reply_threads(
 mod tests {
     use super::*;
     use crate::{
-        MessageSource,
+        ChatMessage, MessageSource,
         test_support::{
             ALICE, BOB, CHAT, OTHER_CHAT, from, message, message_in, raw_message_in, row_ids, rows,
             store, timestamp_at, user,

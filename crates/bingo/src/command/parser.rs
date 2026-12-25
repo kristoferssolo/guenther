@@ -1,7 +1,7 @@
 use crate::{
     command::{BingoCommand, CardAdmin, EntryAdmin, GameAdmin},
     error::{BingoError, Result},
-    model::{CELL_COUNT, EntryNumber, GRID_SIDE, GameState, ImportedCell, Position},
+    model::{EntryNumber, GRID_SIDE, GameState, ImportedCell, Position, REQUIRED_ENTRIES},
 };
 use guenther_core::utils::split_first_word;
 
@@ -160,7 +160,8 @@ fn parse_import(input: &str, replace: bool) -> Result<BingoCommand> {
         )));
     }
 
-    let mut cells = Vec::with_capacity(CELL_COUNT);
+    let mut cells = Vec::with_capacity(REQUIRED_ENTRIES);
+    let mut positions = Position::iter();
     for (row_index, row) in grid.into_iter().enumerate() {
         let columns: Vec<_> = row.split('|').collect();
         if columns.len() != GRID_SIDE {
@@ -169,31 +170,31 @@ fn parse_import(input: &str, replace: bool) -> Result<BingoCommand> {
                 row_index.saturating_add(1)
             )));
         }
-        for raw in columns {
+        for (raw, position) in columns.into_iter().zip(positions.by_ref()) {
             let raw = raw.trim();
             let (marked, value) = raw
                 .strip_prefix("[x]")
                 .or_else(|| raw.strip_prefix("[X]"))
                 .map_or((false, raw), |value| (true, value.trim()));
-            let cell = if cells.len() == Position::FREE.index() {
+            if position == Position::FREE {
                 if value != "*" {
                     return Err(BingoError::InvalidCommand(
                         "The center import cell (C3) must be `*`".to_owned(),
                     ));
                 }
-                ImportedCell::Free
             } else {
-                ImportedCell::Entry {
+                cells.push(ImportedCell {
                     number: parse_entry_number(value)?,
                     marked,
-                }
-            };
-            cells.push(cell);
+                });
+            }
         }
     }
 
-    let cells = Box::<[ImportedCell; CELL_COUNT]>::try_from(cells).map_err(|_| {
-        BingoError::InvalidCommand(format!("An imported card must contain {CELL_COUNT} cells"))
+    let cells = Box::<[ImportedCell; REQUIRED_ENTRIES]>::try_from(cells).map_err(|_| {
+        BingoError::InvalidCommand(format!(
+            "An imported card must contain {REQUIRED_ENTRIES} entries"
+        ))
     })?;
     Ok(BingoCommand::Card(CardAdmin::Import {
         slug,

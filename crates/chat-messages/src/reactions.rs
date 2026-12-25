@@ -1,4 +1,4 @@
-use crate::{ChatMessages, Result, is_recorded_chat};
+use crate::{ChatMessages, Result, is_recorded_chat, optout::is_excluded};
 use guenther_core::{db, utils::user_id_to_i64};
 use teloxide::types::{MaybeAnonymousUser, MessageReactionUpdated, ReactionType};
 
@@ -39,30 +39,16 @@ impl ChatMessages {
         // Acquire the write lock up front so the opt-out check and writes stay
         // atomic under concurrent writers without WAL upgrade failures.
         let mut transaction = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let excluded = sqlx::query_scalar!(
-            r#"
-            SELECT
-                EXISTS(
-                    SELECT
-                        1
-                    FROM
-                        chat_message_optouts
-                    WHERE
-                        chat_id = ?
-                        AND user_id = ?
-                        AND (
-                            recorded_since IS NULL
-                            OR ? < recorded_since
-                        )
-                ) AS "excluded!: bool"
-            "#,
-            chat_id,
+        // Any reaction in the second of the opt-in counts as after it
+        if is_excluded(
+            &mut transaction,
+            update.chat.id,
             user_id,
-            created_at,
+            update.date,
+            i64::MAX,
         )
-        .fetch_one(&mut *transaction)
-        .await?;
-        if excluded {
+        .await?
+        {
             return Ok(false);
         }
         sqlx::query!(
@@ -314,22 +300,6 @@ mod tests {
                 row(1, 8, "🔥", "2025-11-13 12:00:00"),
             ]
         );
-    }
-
-    #[tokio::test]
-    async fn replayed_optout_keeps_reactions_after_opt_in() {
-        let store = store().await;
-        assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(10)).await);
-        assert_ok!(
-            store
-                .opt_in(CHAT, UserId(ALICE), timestamp_at(0), MessageId(11))
-                .await
-        );
-        react(&store, CHAT, 1, ALICE, 10, &[emoji("👍")]).await;
-
-        // Redelivering the older opt-out command must not delete the newer reaction.
-        assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(10)).await);
-        assert_eq!(reaction_rows(&store, CHAT).await.len(), 1);
     }
 
     #[tokio::test]

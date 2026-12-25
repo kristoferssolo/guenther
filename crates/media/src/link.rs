@@ -1,6 +1,6 @@
 use crate::download::platform::twitter_status_id;
 use guenther_core::config::{Platform, PlatformConfig};
-use regex::{Error as RegexError, Match, Regex};
+use regex::{Error as RegexError, Regex};
 use std::{collections::HashSet, sync::Arc};
 use url::Url;
 
@@ -113,27 +113,16 @@ impl LinkPattern {
     /// Push links matched in `text`, positioned `source_offset` bytes into the
     /// message.
     fn push_matches(&self, text: &str, source_offset: usize, links: &mut Vec<MediaLink>) {
-        let mut push = |matched: Match<'_>| {
+        links.extend(self.regex.captures_iter(text).filter_map(|captures| {
+            let matched = captures.name("url").or_else(|| captures.get(0))?;
             let original_url = matched.as_str().to_owned();
-            links.push(MediaLink {
+            Some(MediaLink {
                 platform: self.platform,
-                cache_key: normalize_cache_key(self.platform, &original_url),
+                cache_key: cache_key_for_url(&Url::parse(&original_url).ok()?)?,
                 original_url,
                 source_position: source_offset.saturating_add(matched.start()),
-            });
-        };
-
-        if self.platform == Platform::Instagram {
-            for captures in self.regex.captures_iter(text) {
-                if let Some(matched) = captures.name("url").or_else(|| captures.get(0)) {
-                    push(matched);
-                }
-            }
-        } else {
-            for matched in self.regex.find_iter(text) {
-                push(matched);
-            }
-        }
+            })
+        }));
     }
 }
 
@@ -162,28 +151,6 @@ pub fn cache_key_for_url(url: &Url) -> Option<String> {
         host if host == "reddit.com" || host.ends_with(".reddit.com") => reddit_post_key(url),
         _ => None,
     }
-}
-
-fn normalize_cache_key(platform: Platform, original_url: &str) -> String {
-    let Ok(url) = Url::parse(original_url) else {
-        return format!(
-            "{platform}:url:{}",
-            original_url
-                .split(['?', '#'])
-                .next()
-                .unwrap_or(original_url)
-                .trim_end_matches('/')
-        );
-    };
-
-    let stable_key = match platform {
-        Platform::Instagram => instagram_media_key(&url),
-        Platform::Reddit => reddit_post_key(&url),
-        Platform::Tiktok => tiktok_video_key(&url),
-        Platform::Twitter => twitter_status_id(&url).map(|id| format!("twitter:status:{id}")),
-        Platform::Youtube => youtube_video_key(&url),
-    };
-    stable_key.unwrap_or_else(|| format!("{platform}:url:{}", canonical_url(&url)))
 }
 
 /// Reels, TV posts, and `/p/` posts share one shortcode namespace, so all of
@@ -289,19 +256,11 @@ pub(crate) fn path_segments(url: &Url) -> impl Iterator<Item = &str> {
     url.path_segments().into_iter().flatten()
 }
 
-fn canonical_url(url: &Url) -> String {
-    let mut url = url.clone();
-    url.set_query(None);
-    url.set_fragment(None);
-    let path = url.path().trim_end_matches('/').to_owned();
-    url.set_path(if path.is_empty() { "/" } else { &path });
-    url.to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::links as extractor;
+    use claims::assert_some;
     use rstest::rstest;
 
     fn original_urls(text: &str) -> Vec<String> {
@@ -401,64 +360,52 @@ mod tests {
 
     #[test]
     fn cache_key_normalizes_equivalent_url_variants() {
-        for (platform, url, expected) in [
+        for (url, expected) in [
+            ("https://x.com/status/status/123", "twitter:status:123"),
             (
-                Platform::Twitter,
                 "https://twitter.com/driver/status/123?utm_source=telegram#replies",
                 "twitter:status:123",
             ),
             (
-                Platform::Twitter,
-                "https://x.com/another-name/status/123",
+                "https://x.com/another_name/status/123",
                 "twitter:status:123",
             ),
             (
-                Platform::Youtube,
                 "https://www.youtube.com/shorts/video-123?si=tracking#comments",
                 "youtube:shorts:video-123",
             ),
             (
-                Platform::Reddit,
                 "https://www.reddit.com/r/formuladank/comments/1y23htn/hear_me_out/?share_id=x",
                 "reddit:post:1y23htn",
             ),
             (
-                Platform::Reddit,
                 "https://old.reddit.com/r/formuladank/comments/1y23htn/",
                 "reddit:post:1y23htn",
             ),
             (
-                Platform::Reddit,
                 "https://www.reddit.com/r/formuladank/s/TyBtJCUyRz",
                 "reddit:share:TyBtJCUyRz",
             ),
+            ("https://v.redd.it/abc123", "reddit:video:abc123"),
             (
-                Platform::Reddit,
-                "https://v.redd.it/abc123",
-                "reddit:video:abc123",
-            ),
-            (
-                Platform::Instagram,
                 "https://www.instagram.com/reel/reel-123?utm_source=share#comments",
                 "instagram:post:reel-123",
             ),
             (
-                Platform::Instagram,
                 "https://www.instagram.com/p/post-123/?xtok=tracking",
                 "instagram:post:post-123",
             ),
             (
-                Platform::Instagram,
                 "https://www.instagram.com/f1/p/post-123",
                 "instagram:post:post-123",
             ),
             (
-                Platform::Instagram,
                 "https://www.instagram.com/reel/post-123",
                 "instagram:post:post-123",
             ),
         ] {
-            assert_eq!(normalize_cache_key(platform, url), expected);
+            let links = extractor().extract(Some(url), None);
+            assert_eq!(assert_some!(links.first(), "{url}").cache_key, expected);
         }
     }
 

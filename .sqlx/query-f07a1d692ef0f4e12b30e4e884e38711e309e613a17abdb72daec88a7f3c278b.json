@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            UPDATE\n                memory_progress\n            SET\n                read_created_at = ?1,\n                read_message_id = ?2,\n                history_read_at = COALESCE(history_read_at, ?3),\n                messages_read = messages_read + ?4,\n                batches_read = batches_read + 1,\n                next_run_at = ?5,\n                failures = 0,\n                rejections = 0,\n                revision = revision + 1\n            WHERE\n                chat_id = ?6\n                AND revision = ?7\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "f07a1d692ef0f4e12b30e4e884e38711e309e613a17abdb72daec88a7f3c278b"
+}

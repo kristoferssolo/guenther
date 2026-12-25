@@ -1,8 +1,7 @@
 use chrono::DateTime;
 use claims::{assert_err, assert_ok, assert_some};
 use guenther_chat_messages::{
-    ChatMessages, ImportError, ImportSummary, StoredMedia, content_hash, import_chat_export,
-    import_chat_export_file,
+    ChatMessages, ImportError, ImportSummary, StoredMedia, content_hash, import_chat_export_file,
 };
 use guenther_core::db;
 use guenther_wrapped::{Seat, Wrapped};
@@ -107,8 +106,16 @@ async fn import_json(
     messages: Value,
 ) -> Result<ImportSummary, ImportError> {
     let export = json!({ "name": "Group", "type": chat_type, "id": id, "messages": messages });
-    let bytes = assert_ok!(serde_json::to_vec(&export));
-    import_chat_export(store, &bytes, &[]).await
+    import_bytes(store, &assert_ok!(serde_json::to_vec(&export))).await
+}
+
+/// Import the export `bytes` without its sticker and GIF files
+async fn import_bytes(store: &ChatMessages, bytes: &[u8]) -> Result<ImportSummary, ImportError> {
+    let dir = assert_ok!(tempfile::tempdir());
+    let path = dir.path().join("result.json");
+    assert_ok!(std::fs::write(&path, bytes));
+    let media = StoredMedia::new(dir.path().join("media"));
+    import_chat_export_file(store, &path, &media, &[]).await
 }
 
 fn live_sticker(
@@ -532,8 +539,7 @@ async fn media_import_upgrades_earlier_rows_once() {
     let (pool, store) = setup().await;
     let live = live_sticker(MEDIA_CHAT, 1, 1_772_359_260, false, None);
     assert!(assert_ok!(store.record_message(&live).await));
-    let text_only =
-        assert_ok!(import_chat_export(&store, &media_fixture_file("result.json"), &[]).await);
+    let text_only = assert_ok!(import_bytes(&store, &media_fixture_file("result.json")).await);
     assert_eq!(
         (
             text_only.inserted,

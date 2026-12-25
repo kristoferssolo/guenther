@@ -173,77 +173,10 @@ async fn fetch_new_results(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        predictions::scoring::{PickRejection, Podium, validate_pick},
-        schedule::ScheduledRace,
-    };
-    use claims::{assert_err, assert_none, assert_ok, assert_some};
-    use guenther_core::db;
-    use std::collections::HashSet;
-
-    async fn save_validated_pick(
-        store: &PredictionStore,
-        chat_id: ChatId,
-        user: &PredictionUser,
-        race: &ScheduledRace,
-        input: &str,
-        valid_drivers: &HashSet<String>,
-        now: DateTime<Utc>,
-    ) -> Result<std::result::Result<(Podium, SaveOutcome), PickRejection>> {
-        let podium = match validate_pick(input, valid_drivers, now, race.start) {
-            Ok(podium) => podium,
-            Err(rejection) => return Ok(Err(rejection)),
-        };
-
-        let outcome = store
-            .save_pick(&NewPrediction {
-                chat_id,
-                season: race.season,
-                round: race.round,
-                user_id: user.id,
-                user_name: &user.name,
-                podium: &podium,
-                submitted_at: now,
-            })
-            .await?;
-
-        Ok(Ok((podium, outcome)))
-    }
+    use claims::{assert_none, assert_ok};
     use serde_json::json;
 
     const CHAT: ChatId = ChatId(-100);
-
-    fn utc(rfc3339: &str) -> DateTime<Utc> {
-        assert_ok!(DateTime::parse_from_rfc3339(rfc3339)).with_timezone(&Utc)
-    }
-
-    #[tokio::test]
-    async fn save_validated_pick_rejects_after_lock_without_writing() {
-        let offset = assert_some!(FixedOffset::east_opt(3 * 3_600));
-        let store = PredictionStore::new(assert_ok!(db::connect("sqlite::memory:").await));
-        let start = utc("2026-06-28T13:00:00Z");
-        let race = ScheduledRace {
-            season: 2026,
-            round: 10,
-            name: "Austrian Grand Prix".to_owned(),
-            start,
-        };
-        let valid = HashSet::from(["VER".to_owned(), "NOR".to_owned(), "LEC".to_owned()]);
-        let user = PredictionUser {
-            id: 7,
-            name: "Alice".to_owned(),
-        };
-
-        let rejection = assert_err!(assert_ok!(
-            save_validated_pick(&store, CHAT, &user, &race, "VER NOR LEC", &valid, start).await
-        ));
-
-        assert_eq!(
-            format_rejection(&rejection, Some(&race), offset),
-            "Predictions for Round 10 – Austrian Grand Prix locked at Sun, 28 Jun 16:00 (UTC+3)."
-        );
-        assert_none!(assert_ok!(store.find_pick(CHAT, 2026, 10, 7).await));
-    }
 
     #[test]
     fn prediction_user_rejects_sender_chat_messages() {

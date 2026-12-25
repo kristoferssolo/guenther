@@ -94,25 +94,12 @@ impl ChatMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        ChatMessages,
-        test_support::{
-            ALICE, BOB, CHAT, Row, SENT_AT, message, raw_message_in, rows, store, user, with,
-        },
+    use crate::test_support::{
+        ALICE, BOB, CHAT, SENT_AT, message, only_row, raw_message_in, rows, store, text, user, with,
     };
-    use claims::{assert_ok, assert_some};
+    use claims::assert_ok;
     use rstest::rstest;
     use serde_json::{Value, json};
-
-    async fn only_row(store: &ChatMessages) -> Row {
-        let mut rows = rows(store, CHAT).await;
-        assert_eq!(rows.len(), 1, "{rows:?}");
-        assert_some!(rows.pop())
-    }
-
-    fn text(message_id: i32, text: &str) -> Message {
-        message(message_id, json!({ "text": text }))
-    }
 
     fn file(unique_id: &str) -> Value {
         json!({ "file_id": format!("id-{unique_id}"), "file_unique_id": unique_id, "file_size": 1 })

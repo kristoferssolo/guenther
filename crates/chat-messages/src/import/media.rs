@@ -28,17 +28,6 @@ pub struct MediaCounts {
     pub missing: usize,
 }
 
-impl MediaCounts {
-    /// Every sticker and GIF in `messages` counted as missing, for an import
-    /// without files
-    pub fn all_missing(messages: &[ChatMessage]) -> Self {
-        Self {
-            files: 0,
-            missing: messages.iter().filter(|message| is_media(message)).count(),
-        }
-    }
-}
-
 /// Files by their content hash, read but not stored yet
 pub struct HashedFiles(HashMap<String, PathBuf>);
 
@@ -100,17 +89,6 @@ impl ExportMedia<'_> {
     ) -> Result<(), ImportError> {
         for (hash, path) in &hashed.0 {
             if !keep.contains(hash) {
-                continue;
-            }
-            if self
-                .stored
-                .exists(hash)
-                .await
-                .map_err(|source| ImportError::MediaFile {
-                    path: self.stored.dir().join(hash),
-                    source,
-                })?
-            {
                 continue;
             }
             let Some(bytes) = read_file(path).await? else {

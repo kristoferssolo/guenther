@@ -33,15 +33,6 @@ impl StoredMedia {
         &self.dir
     }
 
-    /// Whether a file is already stored under `hash`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the filesystem check fails.
-    pub async fn exists(&self, hash: &str) -> io::Result<bool> {
-        tokio::fs::try_exists(self.dir.join(hash)).await
-    }
-
     /// Store `bytes`, whose [`content_hash`] is `hash`, unless a file is
     /// already stored under it or it is larger than
     /// `MAX_STORED_MEDIA_BYTES`. Returns whether the file is stored.

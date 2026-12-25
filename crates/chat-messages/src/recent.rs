@@ -89,7 +89,7 @@ mod tests {
     use crate::test_support::{ALICE, BOB, CHAT, OTHER_CHAT, SENT_AT, store, timestamp_at};
     use claims::{assert_ok, assert_some};
     use serde_json::json;
-    use teloxide::types::{Message, UserId};
+    use teloxide::types::Message;
 
     async fn record(store: &ChatMessages, chat: ChatId, id: i32, offset: i64, sender: u64) {
         let date = assert_some!(SENT_AT.checked_add(offset));
@@ -161,15 +161,5 @@ mod tests {
             .map(|message| message.sender_name)
             .collect::<Vec<_>>();
         assert_eq!(names, ["Pit Wall", "Alice"]);
-    }
-
-    #[tokio::test]
-    async fn recent_leaves_out_opted_out_members() {
-        let store = store().await;
-        record(&store, CHAT, 1, 0, ALICE).await;
-        record(&store, CHAT, 2, 1, BOB).await;
-        assert_ok!(store.opt_out(CHAT, UserId(ALICE), MessageId(3)).await);
-
-        assert_eq!(recent_ids(&store, 10).await, [2]);
     }
 }

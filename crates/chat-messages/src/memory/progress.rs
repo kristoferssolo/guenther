@@ -76,6 +76,7 @@ impl MemoryStore {
 
     /// Apply `changes` and move past the messages of `batch`, in one
     /// transaction, and read the chat again no sooner than `next_run_at`.
+    /// [`Self::postpone`] must have been called for the chat before.
     ///
     /// Nothing is saved, and `false` returned, when someone opted out, forgot
     /// their notes, or an admin reset the chat since `batch` was loaded. Its
@@ -97,39 +98,28 @@ impl MemoryStore {
         let mut transaction = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let advanced = sqlx::query!(
             r#"
-            INSERT INTO
-                memory_progress (
-                    chat_id,
-                    read_created_at,
-                    read_message_id,
-                    history_read_at,
-                    messages_read,
-                    batches_read,
-                    next_run_at,
-                    revision
-                )
-            VALUES
-                (?1, ?2, ?3, ?4, ?5, 1, ?6, 1) ON CONFLICT (chat_id) DO
             UPDATE
+                memory_progress
             SET
-                read_created_at = excluded.read_created_at,
-                read_message_id = excluded.read_message_id,
-                history_read_at = COALESCE(history_read_at, excluded.history_read_at),
-                messages_read = messages_read + excluded.messages_read,
+                read_created_at = ?1,
+                read_message_id = ?2,
+                history_read_at = COALESCE(history_read_at, ?3),
+                messages_read = messages_read + ?4,
                 batches_read = batches_read + 1,
-                next_run_at = excluded.next_run_at,
+                next_run_at = ?5,
                 failures = 0,
                 rejections = 0,
                 revision = revision + 1
             WHERE
-                revision = ?7
+                chat_id = ?6
+                AND revision = ?7
             "#,
-            batch.chat_id,
             batch.read_to.created_at,
             batch.read_to.message_id,
             history_read_at,
             batch.covered,
             next_run_at,
+            batch.chat_id,
             batch.revision,
         )
         .execute(&mut *transaction)

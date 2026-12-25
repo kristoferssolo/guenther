@@ -394,6 +394,7 @@ mod test_support {
 
     pub async fn save(memory: &MemoryStore, batch: &MemoryBatch, changes: &[NoteChange]) -> bool {
         let now = timestamp_at(LATER);
+        assert_ok!(memory.postpone(batch.chat_id, now).await);
         assert_ok!(memory.save(batch, changes, now, now).await)
     }
 

@@ -2,12 +2,11 @@ use chrono::{FixedOffset, Offset, Utc};
 use jiff::tz::TimeZone;
 use std::{
     collections::HashSet,
-    env,
+    env, fmt,
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     path::PathBuf,
+    time::Duration,
 };
-#[cfg(feature = "openrouter")]
-use std::{fmt, time::Duration};
 use strum::{Display, EnumString, IntoStaticStr, VariantArray};
 use thiserror::Error;
 use tracing::warn;
@@ -21,9 +20,7 @@ const DEFAULT_FFMPEG_BIN: &str = "ffmpeg";
 const DEFAULT_FFPROBE_BIN: &str = "ffprobe";
 const DEFAULT_MEDIA_CHANCE: f64 = 0.1;
 const DEFAULT_LOCAL_DIR: &str = "/var/lib/telegram-bot-api";
-#[cfg(feature = "openrouter")]
 const DEFAULT_CAPTION_WAIT: Duration = Duration::from_secs(8);
-#[cfg(feature = "openrouter")]
 const DEFAULT_REPLY_COOLDOWN: Duration = Duration::from_secs(30);
 
 /// Where chat imports store sticker and GIF files unless `WRAPPED_MEDIA_DIR`
@@ -52,7 +49,6 @@ pub struct Config {
     /// The sticker set to send stickers from; `None` sends no stickers.
     pub stickers: Option<StickerConfig>,
     /// LLM caption settings; `None` keeps the `comments.txt` captions.
-    #[cfg(feature = "openrouter")]
     pub openrouter: Option<OpenRouterConfig>,
 }
 
@@ -78,7 +74,6 @@ impl Config {
             telegram: TelegramConfig::from_env(),
             ffmpeg: FfmpegConfig::from_env(),
             stickers: StickerConfig::from_env(),
-            #[cfg(feature = "openrouter")]
             openrouter: OpenRouterConfig::from_env(),
         }
     }
@@ -313,7 +308,6 @@ impl TelegramConfig {
 }
 
 /// `OpenRouter` settings for LLM-written media captions and replies.
-#[cfg(feature = "openrouter")]
 #[derive(Clone)]
 pub struct OpenRouterConfig {
     pub api_key: String,
@@ -328,7 +322,6 @@ pub struct OpenRouterConfig {
     pub reply_cooldown: Duration,
 }
 
-#[cfg(feature = "openrouter")]
 impl OpenRouterConfig {
     /// Read the settings, or `None` unless both `OPENROUTER_API_KEY` and
     /// `OPENROUTER_MODEL` are set.
@@ -360,7 +353,6 @@ impl OpenRouterConfig {
     }
 }
 
-#[cfg(feature = "openrouter")]
 impl fmt::Debug for OpenRouterConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OpenRouterConfig")
@@ -373,7 +365,6 @@ impl fmt::Debug for OpenRouterConfig {
     }
 }
 
-#[cfg(feature = "openrouter")]
 fn env_secs(key: &str, default: Duration) -> Duration {
     env_parse(key, "a whole number of seconds", |raw| {
         raw.parse().ok().map(Duration::from_secs)

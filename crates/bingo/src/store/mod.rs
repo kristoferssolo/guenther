@@ -499,17 +499,9 @@ mod tests {
         let owner = user(10, "driver");
         let original = setup_card(&store, &owner).await;
         let (_, entries) = assert_ok!(store.list_entries(CHAT_ID, Some("season")).await);
-        let mut entries = entries.iter();
-        let imported = std::array::from_fn(|index| {
-            let cell_position = position(index);
-            if cell_position == Position::FREE {
-                ImportedCell::Free
-            } else {
-                ImportedCell::Entry {
-                    number: assert_some!(entries.next()).number,
-                    marked: cell_position == position(0),
-                }
-            }
+        let imported = std::array::from_fn(|index| ImportedCell {
+            number: assert_some!(entries.get(index)).number,
+            marked: index == 0,
         });
         let card = assert_ok!(
             store
@@ -521,7 +513,7 @@ mod tests {
         assert!(assert_some!(card.cells.get(Position::FREE.index())).is_free);
 
         let mut invalid = imported;
-        invalid[0] = ImportedCell::Entry {
+        invalid[0] = ImportedCell {
             number: assert_ok!(EntryNumber::try_from(i64::MAX)),
             marked: true,
         };
