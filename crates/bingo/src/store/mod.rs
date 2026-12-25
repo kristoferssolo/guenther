@@ -251,6 +251,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn edits_an_entry_to_the_text_of_a_deleted_one() {
+        let store = store().await;
+        assert_ok!(
+            store
+                .create_game(CHAT_ID, "season", "Season", UserId(10))
+                .await
+        );
+        let deleted = assert_ok!(store.add_entry(CHAT_ID, None, "Red flag").await);
+        let kept = assert_ok!(store.add_entry(CHAT_ID, None, "Wet race").await);
+        assert_ok!(store.delete_entry(CHAT_ID, None, deleted.number).await);
+
+        let edited = assert_ok!(
+            store
+                .edit_entry(CHAT_ID, None, kept.number, "red flag")
+                .await
+        );
+        assert_eq!(edited.text, "red flag");
+        assert_eq!(edited.number, kept.number);
+    }
+
+    #[tokio::test]
     async fn deletes_games_with_their_contents_and_promotes_a_new_default() {
         let store = store().await;
         let owner = user(10, "driver");
