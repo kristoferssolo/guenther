@@ -19,14 +19,14 @@ pub use crate::{
     stored_media::{StoredMedia, content_hash},
 };
 
-use crate::optout::{OptOutRule, load_opt_outs};
+use crate::optout::is_excluded;
 use chrono::Utc;
 use guenther_core::{
     db,
     utils::{UserIdOutOfRange, text_or_caption},
 };
 use sqlx::{SqliteExecutor, SqlitePool};
-use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::collections::HashSet;
 use teloxide::types::{ChatId, Message, MessageId};
 use thiserror::Error;
 
@@ -82,31 +82,26 @@ impl ChatMessages {
     ///
     /// Returns an error when the transaction or any query fails.
     pub async fn record_batch(&self, messages: &[ChatMessage]) -> Result<RecordBatchSummary> {
-        // Acquire the write lock up front: reading the opt-outs first would fail
-        // the import when the running bot writes in between
-        let mut transaction = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let mut opt_outs: HashMap<i64, HashMap<i64, OptOutRule>> = HashMap::new();
+        let mut transaction = self.pool.begin().await?;
         let mut summary = RecordBatchSummary::default();
         for message in messages {
-            let chat_opt_outs = match opt_outs.entry(message.chat_id.0) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => {
-                    let loaded = load_opt_outs(&mut transaction, message.chat_id.0).await?;
-                    entry.insert(loaded)
-                }
-            };
-            if chat_opt_outs
-                .get(&message.sender.id)
-                .is_some_and(|rule| rule.excludes(message))
+            let message_id = i64::from(message.message_id.0);
+            let count = if insert_row(&mut *transaction, message).await? {
+                &mut summary.inserted
+            } else if is_excluded(
+                &mut transaction,
+                message.chat_id,
+                message.sender.id,
+                message.created_at,
+                message_id,
+            )
+            .await?
             {
-                summary.opted_out = summary.opted_out.saturating_add(1);
-                continue;
-            }
-            if insert_row(&mut *transaction, message).await? {
-                summary.inserted = summary.inserted.saturating_add(1);
+                &mut summary.opted_out
             } else {
-                summary.duplicates = summary.duplicates.saturating_add(1);
-            }
+                &mut summary.duplicates
+            };
+            *count = count.saturating_add(1);
         }
         transaction.commit().await?;
         Ok(summary)
