@@ -77,9 +77,9 @@ pub fn fill_rect(image: &mut RgbaImage, bounds: Rect, color: [u8; 4]) {
     }
 }
 
-/// Draw `text` on one line from its top-left corner at `x`, `y`, keeping
-/// pixels inside `clip`, and return the line's width. Characters the font
-/// lacks are drawn as `?`.
+/// Draw `text` on one line from its top-left corner at `x`, `y` in the opaque
+/// `color`, keeping pixels inside `clip`. Characters the font lacks are drawn
+/// as `?`.
 pub fn draw_line(
     image: &mut RgbaImage,
     clip: Rect,
@@ -87,35 +87,27 @@ pub fn draw_line(
     text: &str,
     font: Font,
     color: [u8; 4],
-) -> u32 {
-    let advance = font.character_width();
-    let clip_bounds = (font.scale > 0 && color[3] > 0)
-        .then(|| ClipBounds::of(image, clip))
-        .flatten()
-        .filter(|bounds| y < bounds.y1);
+) {
+    let Some(bounds) = ClipBounds::of(image, clip) else {
+        return;
+    };
     let mut cursor = x;
     for character in text.chars() {
-        if let Some(bounds) = clip_bounds
-            && cursor < bounds.x1
-        {
-            draw_character(image, bounds, cursor, y, character, font, color);
-        }
-        cursor = cursor.saturating_add(advance);
+        draw_character(image, bounds, (cursor, y), character, font, color);
+        cursor = cursor.saturating_add(font.character_width());
     }
-    cursor.saturating_sub(x)
 }
 
 fn draw_character(
     image: &mut RgbaImage,
     clip: ClipBounds,
-    origin_x: u32,
-    origin_y: u32,
+    (origin_x, origin_y): (u32, u32),
     character: char,
     font: Font,
-    color: [u8; 4],
+    [red, green, blue, _]: [u8; 4],
 ) {
-    let Some(raster) = get_raster(character, font.weight.into(), font.size.into())
-        .or_else(|| get_raster('?', font.weight.into(), font.size.into()))
+    let Some(raster) = get_raster(character, font.weight, font.size)
+        .or_else(|| get_raster('?', font.weight, font.size))
     else {
         return;
     };
@@ -124,7 +116,6 @@ fn draw_character(
     };
     let (pixels, _) = image.as_chunks_mut::<4>();
     let scale = font.scale;
-    let [fr, fg, fb, fg_alpha] = color;
     for (row_index, row) in (0_u32..).zip(raster.rows()) {
         let y = origin_y.saturating_add(row_index.saturating_mul(scale));
         if y >= clip.y1 {
@@ -154,54 +145,9 @@ fn draw_character(
             let (Ok(x0), Ok(x1)) = (usize::try_from(x0), usize::try_from(x1)) else {
                 continue;
             };
-            let alpha = if fg_alpha == 255 {
-                coverage
-            } else {
-                u8::try_from(u16::from(coverage).saturating_mul(u16::from(fg_alpha)) / 255)
-                    .unwrap_or(u8::MAX)
-            };
-            if alpha == 0 {
-                continue;
-            }
-            let alpha_u16 = u16::from(alpha);
-            let inverse = 255_u16.saturating_sub(alpha_u16);
-            let wr = u16::from(fr).saturating_mul(alpha_u16);
-            let wg = u16::from(fg).saturating_mul(alpha_u16);
-            let wb = u16::from(fb).saturating_mul(alpha_u16);
             for target_row in pixels.chunks_exact_mut(image_width).take(y1).skip(y0) {
-                let Some(span) = target_row.get_mut(x0..x1) else {
-                    continue;
-                };
-                if alpha == 255 {
-                    for pixel in span {
-                        pixel[0] = fr;
-                        pixel[1] = fg;
-                        pixel[2] = fb;
-                    }
-                } else {
-                    for pixel in span {
-                        pixel[0] = u8::try_from(
-                            u16::from(pixel[0])
-                                .saturating_mul(inverse)
-                                .saturating_add(wr)
-                                / 255,
-                        )
-                        .unwrap_or(u8::MAX);
-                        pixel[1] = u8::try_from(
-                            u16::from(pixel[1])
-                                .saturating_mul(inverse)
-                                .saturating_add(wg)
-                                / 255,
-                        )
-                        .unwrap_or(u8::MAX);
-                        pixel[2] = u8::try_from(
-                            u16::from(pixel[2])
-                                .saturating_mul(inverse)
-                                .saturating_add(wb)
-                                / 255,
-                        )
-                        .unwrap_or(u8::MAX);
-                    }
+                for [r, g, b, _] in target_row.get_mut(x0..x1).into_iter().flatten() {
+                    [*r, *g, *b] = blend_rgb([*r, *g, *b], [red, green, blue], coverage);
                 }
             }
         }
@@ -233,33 +179,18 @@ mod tests {
 
     #[test]
     fn blending_respects_foreground_alpha() {
-        let mut transparent = RgbaImage::from_pixel(16, 16, Rgba([255, 255, 255, 255]));
-        draw_line(
-            &mut transparent,
-            Rect::new(0, 0, 16, 16),
-            (0, 0),
-            "A",
-            Font::new(Size::Small, Weight::Regular),
-            [0, 0, 0, 0],
-        );
-        assert!(
-            transparent
-                .pixels()
-                .all(|pixel| *pixel == Rgba([255, 255, 255, 255]))
-        );
-
         assert_eq!(blend_rgb([255, 255, 255], [0, 0, 0], 255), [0, 0, 0]);
         assert_eq!(blend_rgb([255, 255, 255], [0, 0, 0], 0), [255, 255, 255]);
     }
 
     #[test]
-    fn clipped_scaled_text_keeps_its_width_and_background_alpha() {
-        let font = Font::new(Size::Medium, Weight::Bold);
+    fn clipped_scaled_text_keeps_the_background_alpha() {
+        let font = Font::new(Size::Size24, Weight::Bold);
         let paper = Rgba([220, 210, 200, 91]);
         let mut original = RgbaImage::from_pixel(80, 32, paper);
         let mut scaled = RgbaImage::from_pixel(150, 64, paper);
-        let ink = [20, 40, 60, 180];
-        let width = draw_line(
+        let ink = [20, 40, 60, 255];
+        draw_line(
             &mut original,
             Rect::new(0, 0, 80, 32),
             (0, 0),
@@ -267,7 +198,7 @@ mod tests {
             font,
             ink,
         );
-        let actual = draw_line(
+        draw_line(
             &mut scaled,
             Rect::new(9, 7, 120, 35),
             (0, 0),
@@ -275,7 +206,6 @@ mod tests {
             font.scaled(2),
             ink,
         );
-        assert_eq!(actual, width.saturating_mul(2));
         for (x, y, pixel) in scaled.enumerate_pixels() {
             let expected = if (9..129).contains(&x) && (7..42).contains(&y) {
                 original.get_pixel(x / 2, y / 2)

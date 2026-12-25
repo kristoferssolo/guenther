@@ -19,10 +19,10 @@ const BOTTOM: u32 = HEIGHT - 110;
 const CONTENT: Rect = Rect::new(0, TOP, WIDTH, BOTTOM - TOP);
 const FULL: Rect = Rect::new(0, 0, WIDTH, HEIGHT);
 
-const BODY: Font = Font::new(Size::Medium, Weight::Regular);
-const BODY_BOLD: Font = Font::new(Size::Medium, Weight::Bold);
-const LARGE: Font = Font::new(Size::Large, Weight::Regular);
-const LARGE_BOLD: Font = Font::new(Size::Large, Weight::Bold);
+const BODY: Font = Font::new(Size::Size24, Weight::Regular);
+const BODY_BOLD: Font = Font::new(Size::Size24, Weight::Bold);
+const LARGE: Font = Font::new(Size::Size32, Weight::Regular);
+const LARGE_BOLD: Font = Font::new(Size::Size32, Weight::Bold);
 /// Larger text shows steps between the font's own pixels, so it is blurred
 /// before its edges are sharpened
 const MAX_STEPPED_SCALE: u32 = 5;

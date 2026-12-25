@@ -23,24 +23,24 @@ const CELL_PADDING: u32 = 18;
 const GRID_LINE_WIDTH: u32 = 4;
 const CIRCLE_DIAMETER: u32 = CELL_SIZE * 3 / 4;
 
-const DEFAULT_FONT: Font = Font::new(Size::Small, Weight::Regular);
+const DEFAULT_FONT: Font = Font::new(Size::Size16, Weight::Regular);
 const TITLE_FONTS: [Font; 3] = [
-    Font::new(Size::Large, Weight::Bold).scaled(2),
-    Font::new(Size::Large, Weight::Bold),
-    Font::new(Size::Medium, Weight::Bold),
+    Font::new(Size::Size32, Weight::Bold).scaled(2),
+    Font::new(Size::Size32, Weight::Bold),
+    Font::new(Size::Size24, Weight::Bold),
 ];
 const DESCRIPTION_FONTS: [Font; 2] = [
-    Font::new(Size::Large, Weight::Regular),
-    Font::new(Size::Medium, Weight::Regular),
+    Font::new(Size::Size32, Weight::Regular),
+    Font::new(Size::Size24, Weight::Regular),
 ];
 const CELL_FONTS: [Font; 3] = [
-    Font::new(Size::Large, Weight::Regular),
-    Font::new(Size::Medium, Weight::Regular),
-    Font::new(Size::Small, Weight::Regular),
+    Font::new(Size::Size32, Weight::Regular),
+    Font::new(Size::Size24, Weight::Regular),
+    Font::new(Size::Size16, Weight::Regular),
 ];
 const FOOTER_FONTS: [Font; 2] = [
-    Font::new(Size::Medium, Weight::Regular),
-    Font::new(Size::Small, Weight::Regular),
+    Font::new(Size::Size24, Weight::Regular),
+    Font::new(Size::Size16, Weight::Regular),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -362,7 +362,7 @@ mod tests {
         let description = fit_text(
             &"Welcome to a long season of racing. ".repeat(8),
             Rect::new(0, 0, 1_220, 220),
-            &[Font::new(Size::Medium, Weight::Regular)],
+            &[Font::new(Size::Size24, Weight::Regular)],
         );
         assert!(title.width() <= 1_260 && title.height() <= 150);
         assert!(description.width() <= 1_220 && description.height() <= 220);
