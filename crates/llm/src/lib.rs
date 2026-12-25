@@ -48,10 +48,15 @@ use guenther_core::{
 };
 use guenther_web_page::WebPage;
 use guenther_wrapped::PersonReport;
+use rand::{RngExt, rng};
 use std::{sync::Arc, time::Duration};
 use teloxide::types::{ChatId, UserId};
 use tracing::{debug, warn};
 use url::Url;
+
+/// Share of replies in which Guenther may also react, so reactions stay
+/// occasional however often the model would add one
+const REACTION_CHANCE: f64 = 0.15;
 
 /// Number of media items behind `parts`, which are in item order. A video
 /// sent as frames has several parts.
@@ -324,12 +329,19 @@ impl Captioner {
             reply_visual_count: count_items(reply_visuals),
             visual_count: count_items(thread_visuals),
         };
-        let mut system = reply_system_prompt(&active_prompts, &request.sticker_emoji);
+        let may_react = rng().random_bool(REACTION_CHANCE);
+        let mut system = reply_system_prompt(&active_prompts, &request.sticker_emoji, may_react);
         let mut context = context.render();
         add_memories(&mut system, &mut context, &memories, "chat member");
         let trace = ai_trace("reply", request.replier_id, Some(request.chat_id.0));
         let answer = self.request(&system, context, visuals, &trace).await?;
-        parse_reply(&answer, &request.sticker_emoji).ok_or(LlmError::UnusableCaption(answer))
+        let mut reply = parse_reply(&answer, &request.sticker_emoji)
+            .ok_or(LlmError::UnusableCaption(answer))?;
+        // The model can copy the tag from earlier answers without the offer
+        if !may_react {
+            reply.reaction = None;
+        }
+        Ok(reply)
     }
 
     /// Ask the model for Guenther's verdict on `person`'s `season`, from
