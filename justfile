@@ -111,9 +111,9 @@ bingo-card-preview:
     @echo "Wrote target/bingo-card-preview.png"
 
 [group("dev")]
-wrapped-album-preview:
-    cargo nextest run -p guenther-wrapped wrapped_album_preview --run-ignored only --no-capture
-    @echo "Wrote target/wrapped-album-*.png"
+wrapped-card-preview:
+    cargo nextest run -p guenther-wrapped wrapped_card_preview --run-ignored only --no-capture
+    @echo "Wrote target/wrapped-card-*.jpg"
 
 [group("services")]
 cobalt-up:

@@ -1,4 +1,4 @@
-//! Bitmap drawing shared by the bingo card and the Wrapped album: solid
+//! Bitmap drawing shared by the bingo card and the Wrapped card: solid
 //! rectangles and Noto Sans Mono glyphs at integer scales.
 
 mod draw;

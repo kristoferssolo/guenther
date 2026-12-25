@@ -6,11 +6,7 @@ use guenther_chat_messages::{ChatMessage, ChatMessageKind, ChatMessages, Message
 use guenther_core::{config::PlatformConfig, db, utils::MessageSender};
 use guenther_f1::ScheduledRace;
 use guenther_media::link::LinkExtractor;
-use guenther_wrapped::{
-    Seat, Wrapped, WrappedReport,
-    album::{self, PitWall},
-};
-use image::{Rgba, RgbaImage};
+use guenther_wrapped::{Seat, Wrapped, WrappedReport, card};
 use jiff::tz::TimeZone;
 use std::{error::Error, hint::black_box, time::Instant};
 use teloxide::types::{ChatId, MessageId, UserId};
@@ -177,24 +173,6 @@ fn main() -> Result<()> {
     let person = memory.people.iter().find(|person| {
         matches!(&person.seat, Seat::Race(stats) if stats.top_sticker.is_some() && stats.top_gif.is_some())
     }).ok_or("missing member with sticker and GIF")?;
-    let still = |w, h| {
-        RgbaImage::from_fn(w, h, |x, y| {
-            let shade = |v: u32| u8::try_from(v / 2).unwrap_or(u8::MAX);
-            Rgba([shade(x), shade(y), 128, 255])
-        })
-    };
-    let wall = PitWall {
-        sticker: Some(still(512, 512)),
-        gif: Some(still(480, 270)),
-    };
-    measure("Five PNG slides", 31, || {
-        Ok(album::render(&memory, person, &PitWall::default())?)
-    })?;
-    measure("Five PNG slides with stills", 31, || {
-        Ok(album::render(&memory, person, &wall)?)
-    })?;
-    measure("JPEG cover", 31, || {
-        Ok(album::render_cover_jpeg(&memory, person)?)
-    })?;
+    measure("JPEG card", 31, || Ok(card::render_jpeg(&memory, person)?))?;
     Ok(())
 }

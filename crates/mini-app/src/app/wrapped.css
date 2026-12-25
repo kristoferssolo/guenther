@@ -452,6 +452,20 @@ h3 {
   text-underline-offset: 3px;
   font-weight: 700;
 }
+/* The one thing to do on the finale, so it is the only filled control. */
+.share {
+  display: block;
+  width: 100%;
+  margin-bottom: 14px;
+  padding: 14px;
+  border: 0;
+  background: var(--ink);
+  color: var(--bg);
+  cursor: pointer;
+}
+.share:disabled {
+  opacity: 0.5;
+}
 /* Finale scorecard: four season figures in a ruled 2x2 grid. */
 .fx {
   display: grid;

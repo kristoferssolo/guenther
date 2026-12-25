@@ -1,6 +1,6 @@
 # Wrapped
 
-Wrapped summarizes a group's year around the F1 calendar in a Telegram Mini App or a PNG album (`/wrapped album`).
+Wrapped summarizes a group's year around the F1 calendar in a Telegram Mini App.
 
 ## What is recorded
 
@@ -10,7 +10,7 @@ Reactions are recorded only where Guenther is a chat administrator, because Tele
 
 A season runs from 1 January in `TIME_ZONE` to the end of the last race weekend on the Jolpica schedule (race weekends run Friday 00:00 to Monday 00:00 in `TIME_ZONE`). Bots, messages sent on behalf of a chat, and opted-out users are excluded. Links count every `http(s)` URL in text and captions; the first sender gets credit and later posts count as reposts. Members with fewer than 100 messages or 3 race weekends get the short Reserve Driver summary. Driver and team aliases for "Your driver" live in `crates/wrapped/src/aliases.toml`.
 
-Mini App requests verify Telegram `initData` (24-hour window). Callers see their own full stats and only group-level facts about others; people missing from the report cannot open it. Sharing from the Mini App sends the cover slide as a prepared inline photo; `/wrapped album` sends all slides.
+Mini App requests verify Telegram `initData` (24-hour window). Callers see their own full stats and only group-level facts about others; people missing from the report cannot open it. **Share your card** on the last slide opens Telegram's chat picker and sends one image that sums up your season: your championship place, messages, points, weekend wins, rounds attended, driver and team. It names no other member.
 
 ## Opting out
 

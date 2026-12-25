@@ -34,7 +34,6 @@ url.workspace = true
 
 [dev-dependencies]
 claims.workspace = true
-image.workspace = true
 jiff.workspace = true
 rstest.workspace = true
 
