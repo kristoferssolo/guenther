@@ -65,9 +65,7 @@ impl Tally<'_> {
     pub(super) fn link_tallies(&self) -> (HashMap<i64, LinkTally>, LinkEconomy) {
         let mut links: Vec<&LinkRow> = self.links.iter().collect();
         links.sort_by_key(|link| (link.created_at, link.message_id));
-        let mut seen: HashSet<&str> =
-            HashSet::with_capacity(self.prior_links.len().saturating_add(links.len()));
-        seen.extend(self.prior_links.iter().map(String::as_str));
+        let mut seen: HashSet<&str> = HashSet::with_capacity(links.len());
         let mut people: HashMap<i64, LinkTally> = HashMap::new();
         let mut group = LinkTally::default();
         let mut shares: HashMap<&str, (u32, &LinkRow)> = HashMap::new();

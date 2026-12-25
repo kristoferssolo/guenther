@@ -38,7 +38,6 @@ impl WrappedReport {
 pub struct RoundSummary {
     pub round: u32,
     pub name: String,
-    pub weekend_start: DateTime<Utc>,
     pub weekend_end: DateTime<Utc>,
     /// Whether the weekend has ended.
     pub completed: bool,
@@ -51,6 +50,16 @@ pub struct RoundCount {
     pub round: u32,
     pub name: String,
     pub messages: u32,
+}
+
+impl From<&RoundSummary> for RoundCount {
+    fn from(round: &RoundSummary) -> Self {
+        Self {
+            round: round.round,
+            name: round.name.clone(),
+            messages: round.messages,
+        }
+    }
 }
 
 /// One person's Wrapped.
@@ -196,7 +205,6 @@ pub struct PredictionResult {
     pub players: u32,
     pub points: u32,
     pub exact_hits: u32,
-    pub scored_races: u32,
 }
 
 /// Stats of the whole chat.

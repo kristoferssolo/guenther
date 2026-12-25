@@ -45,9 +45,6 @@ pub fn wrap_text(text: &str, columns: usize) -> Vec<String> {
             lines.push(current);
         }
     }
-    if lines.is_empty() {
-        lines.push(String::new());
-    }
     lines
 }
 

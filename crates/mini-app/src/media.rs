@@ -156,10 +156,7 @@ impl MediaFiles {
     {
         let cached = self.lock().get(key);
         if let Some(file) = cached {
-            return match file {
-                CachedFile::Shown(media) => Ok(media),
-                CachedFile::Unsupported => Err(MediaError::Unsupported),
-            };
+            return file.ok_or(MediaError::Unsupported);
         }
         let _converting = self.converting.lock().await;
         self.cached(key, convert).await
@@ -179,10 +176,7 @@ impl MediaFiles {
             self.lock().insert(key, file.clone());
             file
         };
-        match file {
-            CachedFile::Shown(media) => Ok(media),
-            CachedFile::Unsupported => Err(MediaError::Unsupported),
-        }
+        file.ok_or(MediaError::Unsupported)
     }
 
     /// `mp4` as silent VP9 `WebM`. Realtime encoding is fast and good enough
@@ -206,7 +200,7 @@ impl MediaFiles {
             "1",
         ];
         let bytes = self.convert(mp4, &output, "out.webm").await?;
-        Ok(CachedFile::Shown(Media {
+        Ok(Some(Media {
             media_type: MediaType::Webm,
             bytes,
         }))
@@ -245,7 +239,7 @@ impl MediaFiles {
         let bytes = if let Some(file_id) = &file.file_id {
             let telegram_file = self.bot.get_file(FileId(file_id.clone())).await?;
             if telegram_file.size > MAX_FILE_BYTES {
-                return Ok(CachedFile::Unsupported);
+                return Ok(None);
             }
             self.files.read(&self.bot, &telegram_file.path).await?
         } else if file.stored
@@ -257,16 +251,12 @@ impl MediaFiles {
         {
             bytes
         } else {
-            return Ok(CachedFile::Unsupported);
+            return Ok(None);
         };
-        Ok(
-            MediaType::sniff(&bytes).map_or(CachedFile::Unsupported, |media_type| {
-                CachedFile::Shown(Media {
-                    media_type,
-                    bytes: bytes.into(),
-                })
-            }),
-        )
+        Ok(MediaType::sniff(&bytes).map(|media_type| Media {
+            media_type,
+            bytes: bytes.into(),
+        }))
     }
 
     /// Forget every cached file, including ones that could not be shown, so
@@ -283,20 +273,12 @@ impl MediaFiles {
     }
 }
 
-#[derive(Debug, Clone)]
-enum CachedFile {
-    Shown(Media),
-    /// Too large or in another format; remembered so it is not fetched again
-    Unsupported,
-}
+/// `None` when the file is too large or in another format; remembered so it is
+/// not fetched again
+type CachedFile = Option<Media>;
 
-impl CachedFile {
-    const fn len(&self) -> usize {
-        match self {
-            Self::Shown(media) => media.bytes.len(),
-            Self::Unsupported => 0,
-        }
-    }
+fn size(file: &CachedFile) -> usize {
+    file.as_ref().map_or(0, |media| media.bytes.len())
 }
 
 /// Files by [`TopFile::id`], at most `CACHE_BYTES` in total
@@ -318,13 +300,13 @@ impl Cache {
             return;
         }
         let key: Arc<str> = Arc::from(id);
-        self.bytes = self.bytes.saturating_add(file.len());
+        self.bytes = self.bytes.saturating_add(size(&file));
         self.files.insert(Arc::clone(&key), file);
         self.order.push_back(key);
         while self.bytes > CACHE_BYTES
             && let Some(oldest) = self.order.pop_front()
         {
-            let dropped = self.files.remove(&oldest).map_or(0, |file| file.len());
+            let dropped = self.files.remove(&oldest).map_or(0, |file| size(&file));
             self.bytes = self.bytes.saturating_sub(dropped);
         }
     }
@@ -526,7 +508,7 @@ mod tests {
     #[test]
     fn the_cache_drops_the_oldest_files_beyond_its_budget() {
         let file = |len| {
-            CachedFile::Shown(Media {
+            Some(Media {
                 media_type: MediaType::Mp4,
                 bytes: vec![0; len].into(),
             })

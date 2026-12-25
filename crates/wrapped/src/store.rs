@@ -10,9 +10,9 @@ use guenther_core::db;
 use sqlx::SqlitePool;
 use teloxide::types::ChatId;
 
-// The message queries leave out what `ChatMessages::record` would not store
+// The message query leaves out what `ChatMessages::record` would not store
 // now: messages of users who are opted out, or that predate their opt-in.
-// They also leave out bots and messages sent on behalf of a chat (negative
+// It also leaves out bots and messages sent on behalf of a chat (negative
 // ids).
 
 /// Reads a chat's season from the database.
@@ -26,7 +26,8 @@ impl WrappedStore {
         Self { pool }
     }
 
-    /// Feed `chat_id`'s messages and in-season links in `season` into `tally`.
+    /// Feed `chat_id`'s messages and links in `season` into `tally`, along with
+    /// earlier links, so later posts of them count as reposts.
     ///
     /// # Errors
     ///
@@ -60,8 +61,11 @@ impl WrappedStore {
                 chat_messages AS m
             WHERE
                 m.chat_id = ?1
-                AND m.created_at >= ?2
                 AND m.created_at < ?3
+                AND (
+                    m.created_at >= ?2
+                    OR m.text LIKE '%http%'
+                )
                 AND m.sender_is_bot = 0
                 AND m.sender_id > 0
                 AND NOT EXISTS (
@@ -91,9 +95,7 @@ impl WrappedStore {
             let Some(created_at) = db::parse_timestamp(&row.created_at) else {
                 continue;
             };
-            if let Some(text) = row.text.as_deref()
-                && text.contains("://")
-            {
+            if let Some(text) = row.text.as_deref() {
                 tally.add_links(links.find(text).into_iter().map(|link| LinkRow {
                     sender_id: row.sender_id,
                     message_id: row.message_id,
@@ -119,60 +121,6 @@ impl WrappedStore {
                 sticker_emoji: row.sticker_emoji,
                 sticker_set_name: row.sticker_set_name,
             });
-        }
-        Ok(())
-    }
-
-    /// Feed canonical link keys posted before `season` into `tally` so later
-    /// posts of the same links count as reposts.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails.
-    pub async fn add_prior_links(
-        &self,
-        chat_id: ChatId,
-        season: &Season,
-        links: &LinkFinder,
-        tally: &mut Tally<'_>,
-    ) -> Result<()> {
-        let start = db::timestamp(season.start);
-        let mut rows = sqlx::query!(
-            r#"
-            SELECT
-                m.text AS "text!"
-            FROM
-                chat_messages AS m
-            WHERE
-                m.chat_id = ?1
-                AND m.created_at < ?2
-                AND m.text LIKE '%http%'
-                AND m.sender_is_bot = 0
-                AND m.sender_id > 0
-                AND NOT EXISTS (
-                    SELECT
-                        1
-                    FROM
-                        chat_message_optouts AS o
-                    WHERE
-                        o.chat_id = m.chat_id
-                        AND o.user_id = m.sender_id
-                        AND (
-                            o.recorded_since IS NULL
-                            OR m.created_at < o.recorded_since
-                            OR (
-                                m.created_at = o.recorded_since
-                                AND m.message_id < o.recorded_from_message_id
-                            )
-                        )
-                )
-            "#,
-            chat_id.0,
-            start,
-        )
-        .fetch(&self.pool);
-        while let Some(row) = rows.try_next().await? {
-            tally.add_prior_link_keys(links.find(&row.text).into_iter().map(|link| link.key));
         }
         Ok(())
     }
@@ -213,7 +161,10 @@ impl WrappedStore {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Seat, Wrapped, test_support::utc};
+    use crate::{
+        Seat, Wrapped,
+        test_support::{insert_text, utc},
+    };
     use claims::{assert_ok, assert_some};
     use jiff::tz::TimeZone;
     use sqlx::SqlitePool;
@@ -227,32 +178,6 @@ mod tests {
     const BOT: i64 = 5;
     /// Opted back in with message 50 at 2026-02-10 12:00:00.
     const EVE: i64 = 6;
-
-    async fn insert_text(
-        pool: &SqlitePool,
-        chat_id: ChatId,
-        message_id: i64,
-        sender_id: i64,
-        is_bot: bool,
-        created_at: &str,
-        text: &str,
-    ) {
-        assert_ok!(
-            sqlx::query(
-                "INSERT INTO chat_messages (chat_id, message_id, sender_id, sender_name, \
-                 sender_is_bot, created_at, kind, text, char_len, is_forward, source) \
-                 VALUES (?, ?, ?, 'Name', ?, ?, 'text', ?, 2, 0, 'import')",
-            )
-            .bind(chat_id.0)
-            .bind(message_id)
-            .bind(sender_id)
-            .bind(is_bot)
-            .bind(created_at)
-            .bind(text)
-            .execute(pool)
-            .await
-        );
-    }
 
     async fn opt_out(pool: &SqlitePool, user_id: i64, since: Option<&str>) {
         assert_ok!(

@@ -207,7 +207,7 @@ fn finale_ended(season: &Season) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{race, utc};
+    use crate::test_support::{insert_text, race, utc};
     use claims::{assert_err, assert_ok, assert_some};
     use guenther_core::db;
     use jiff::tz::TimeZone;
@@ -232,43 +232,7 @@ mod tests {
 
     async fn setup() -> (SqlitePool, Wrapped) {
         let pool = assert_ok!(db::connect("sqlite::memory:").await);
-        assert_ok!(
-            sqlx::query!(
-                r#"
-                INSERT INTO
-                    chat_messages (
-                        chat_id,
-                        message_id,
-                        sender_id,
-                        sender_name,
-                        sender_is_bot,
-                        created_at,
-                        kind,
-                        text,
-                        char_len,
-                        is_forward,
-                        source
-                    )
-                VALUES
-                    (
-                        ?1,
-                        1,
-                        1,
-                        'Name',
-                        0,
-                        '2026-06-01 12:00:00',
-                        'text',
-                        'hi',
-                        2,
-                        0,
-                        'import'
-                    )
-                "#,
-                CHAT.0,
-            )
-            .execute(&pool)
-            .await
-        );
+        insert_text(&pool, CHAT, 1, 1, false, "2026-06-01 12:00:00", "hi").await;
         let wrapped = assert_ok!(Wrapped::new(pool.clone(), TimeZone::UTC));
         (pool, wrapped)
     }

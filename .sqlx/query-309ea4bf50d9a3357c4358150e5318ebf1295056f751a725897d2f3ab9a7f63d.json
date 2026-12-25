@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                INSERT INTO\n                    chat_messages (\n                        chat_id,\n                        message_id,\n                        sender_id,\n                        sender_name,\n                        sender_is_bot,\n                        created_at,\n                        kind,\n                        text,\n                        char_len,\n                        is_forward,\n                        source\n                    )\n                VALUES\n                    (?1, ?2, ?3, 'Name', ?4, ?5, 'text', ?6, 2, 0, 'import')\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "309ea4bf50d9a3357c4358150e5318ebf1295056f751a725897d2f3ab9a7f63d"
+}

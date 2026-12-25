@@ -32,23 +32,15 @@ const MUSIC_TRACKS = {
     3440514971, // Hans Zimmer, F1
     647229582, // Hans Zimmer, Lost but Won
   ],
-};
-
-// Driver-specific overrides for the "Your driver" slide, keyed by F1 driver code.
-const DRIVER_TRACKS = {
-  VER: [
+  // Overrides for the "Your driver" slide, by F1 driver code
+  "driver:VER": [
     2464838215, // Carte Blanq, Nils Van Zandt & Maxx Power, 33 Max Verstappen
   ],
 };
 
-for (const [code, tracks] of Object.entries(DRIVER_TRACKS)) {
-  MUSIC_TRACKS[`driver:${code}`] = tracks;
-}
-
 /**
  * Background music: 30-second previews played through Web Audio, so the page sets the
- * volume itself (iOS ignores `HTMLMediaElement.volume`). Never throws and never delays
- * the story.
+ * volume itself (iOS ignores `HTMLMediaElement.volume`). Never delays the story.
  *
  * - `Music.start()`: the opening tap; call synchronously inside the click handler so the
  *   audio context starts inside the user gesture. Only the first call does anything.
@@ -78,7 +70,7 @@ window.Music = (() => {
   let attempted = false;
   let muted = false;
   let group = "opening";
-  /** @type {Record<string, Array<{ title: string, artist: string, link: string, url: string, expires: number }>> | null} */
+  /** @type {Record<string, Array<{ title: string, artist: string, link: string, preview: string, expires: number }>> | null} */
   let groups = null;
   let catalogPromise = null;
   let audio = null;
@@ -102,11 +94,7 @@ window.Music = (() => {
   };
 
   const emit = () => {
-    try {
-      window.dispatchEvent(new CustomEvent("wrapped-music", { detail: { state, track: shownTrack() } }));
-    } catch {
-      // A listener failing must not affect playback.
-    }
+    window.dispatchEvent(new CustomEvent("wrapped-music", { detail: { state, track: shownTrack() } }));
   };
   const setState = (next) => {
     if (state === next) return;
@@ -118,11 +106,7 @@ window.Music = (() => {
     clearTimeout(advanceTimer);
     clearTimeout(suspendTimer);
     playToken += 1;
-    try {
-      current?.source.stop();
-    } catch {
-      // Never started or already stopped.
-    }
+    current?.source.stop();
     current = null;
     void audio?.context.close().catch(() => {});
     audio = null;
@@ -143,18 +127,7 @@ window.Music = (() => {
     });
     if (!response.ok) throw new Error(`catalog ${response.status}`);
     const body = await response.json();
-    const byId = new Map(
-      (Array.isArray(body?.tracks) ? body.tracks : []).map((t) => [
-        t.id,
-        {
-          title: String(t.title),
-          artist: String(t.artist),
-          link: String(t.link),
-          url: String(t.preview),
-          expires: Number(t.expires),
-        },
-      ]),
-    );
+    const byId = new Map(body.tracks.map((t) => [t.id, t]));
     if (!byId.size) throw new Error("no previews");
     groups = Object.fromEntries(
       Object.entries(MUSIC_TRACKS).map(([id, list]) => [id, list.map((t) => byId.get(t)).filter(Boolean)]),
@@ -189,15 +162,9 @@ window.Music = (() => {
   };
 
   const createAudio = () => {
-    const Context = window.AudioContext ?? window.webkitAudioContext;
-    if (!Context) return null;
     // Safari 17+: play while the ringer switch is on silent, like a video would.
-    try {
-      if (navigator.audioSession) navigator.audioSession.type = "playback";
-    } catch {
-      // Not supported.
-    }
-    const context = new Context();
+    if (navigator.audioSession) navigator.audioSession.type = "playback";
+    const context = new AudioContext();
     const master = context.createGain();
     master.gain.value = 0;
     const duckGain = context.createGain();
@@ -255,7 +222,7 @@ window.Music = (() => {
       cursor[id] = index + 1;
       let decoded;
       try {
-        decoded = await buffer(track.url);
+        decoded = await buffer(track.preview);
       } catch {
         if (token !== playToken) return;
         continue;
@@ -263,8 +230,8 @@ window.Music = (() => {
       if (token !== playToken || !audio) return;
       start(id, track, decoded);
       const following = nextTrack(id);
-      keepOnly(track.url, following?.url);
-      if (following && !expiring(following)) void buffer(following.url).catch(() => {});
+      keepOnly(track.preview, following?.preview);
+      if (following && !expiring(following)) void buffer(following.preview).catch(() => {});
       return;
     }
     // Nothing in this group plays, so the music would stop once the playing preview ends.
@@ -283,13 +250,8 @@ window.Music = (() => {
     gain.gain.setValueAtTime(0, startedAt);
     gain.gain.linearRampToValueAtTime(1, startedAt + CROSSFADE_S);
     if (current) {
-      const previous = current;
-      ramp(previous.gain.gain, 0, CROSSFADE_S);
-      try {
-        previous.source.stop(startedAt + CROSSFADE_S + 0.05);
-      } catch {
-        // Already stopped.
-      }
+      ramp(current.gain.gain, 0, CROSSFADE_S);
+      current.source.stop(startedAt + CROSSFADE_S + 0.05);
     }
     current = { group: id, track, source, gain, startedAt, duration: decoded.duration };
     scheduleAdvance();
@@ -301,13 +263,7 @@ window.Music = (() => {
   const turnOn = () => {
     muted = false;
     clearTimeout(suspendTimer);
-    if (!audio) {
-      audio = createAudio();
-      if (!audio) {
-        unavailable();
-        return;
-      }
-    }
+    audio ??= createAudio();
     const { context, master } = audio;
     const resumed = context.resume();
     setState("on");
@@ -341,18 +297,8 @@ window.Music = (() => {
     );
   };
 
-  function guard(fn) {
-    return (...args) => {
-      try {
-        return fn(...args);
-      } catch {
-        return undefined;
-      }
-    };
-  }
-
   // Fetch the catalog early so the first tap starts quickly.
-  if (!(window.AudioContext ?? window.webkitAudioContext)) state = "unavailable";
+  if (!window.AudioContext) state = "unavailable";
   else void catalog().catch(() => {});
 
   return {
@@ -363,31 +309,31 @@ window.Music = (() => {
       return muted;
     },
     get track() {
-      return guard(shownTrack)() ?? null;
+      return shownTrack();
     },
-    start: guard(() => {
+    start: () => {
       if (attempted || state === "unavailable") return;
       attempted = true;
       turnOn();
-    }),
-    toggle: guard(() => {
+    },
+    toggle: () => {
       if (state === "unavailable") return;
       attempted = true;
       if (state === "on") turnOff();
       else turnOn();
-    }),
-    setGroup: guard((id) => {
+    },
+    setGroup: (id) => {
       if (id === group || !Object.hasOwn(MUSIC_TRACKS, id)) return;
       group = id;
       // Drop any pending preview of the group left, even while the music is off.
       playToken += 1;
       if (state === "on" && audio) void play(group);
       else emit();
-    }),
-    driverGroup: guard((code) => (code && Object.hasOwn(DRIVER_TRACKS, code) ? `driver:${code}` : null)),
-    duck: guard((active) => {
-      ducked = Boolean(active);
+    },
+    driverGroup: (code) => (Object.hasOwn(MUSIC_TRACKS, `driver:${code}`) ? `driver:${code}` : null),
+    duck: (active) => {
+      ducked = active;
       if (audio) ramp(audio.duckGain.gain, ducked ? DUCKED : 1, DUCK_FADE_S);
-    }),
+    },
   };
 })();

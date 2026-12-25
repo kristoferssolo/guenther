@@ -50,7 +50,6 @@ pub struct Season {
     pub now: DateTime<Utc>,
     /// Race weekends in round order.
     pub weekends: Vec<Weekend>,
-    sorted_non_overlapping: bool,
 }
 
 impl Season {
@@ -76,34 +75,17 @@ impl Season {
             Some(end) => end,
             None => start_of(new_year.checked_add(1.year())?, time_zone)?,
         };
-        let sorted_non_overlapping = weekends.windows(2).all(|pair| {
-            pair.first()
-                .zip(pair.get(1))
-                .is_some_and(|(first, second)| first.end <= second.start)
-        });
         Ok(Self {
             year,
             start: start_of(new_year, time_zone)?,
             end: scheduled_end.min(now),
             now,
             weekends,
-            sorted_non_overlapping,
         })
     }
 
     /// The index of the weekend that contains `time`.
     pub fn weekend_at(&self, time: DateTime<Utc>) -> Option<usize> {
-        if self.sorted_non_overlapping {
-            let candidate = self
-                .weekends
-                .partition_point(|weekend| weekend.start <= time)
-                .checked_sub(1)?;
-            return self
-                .weekends
-                .get(candidate)
-                .is_some_and(|weekend| weekend.contains(time))
-                .then_some(candidate);
-        }
         self.weekends
             .iter()
             .position(|weekend| weekend.contains(time))

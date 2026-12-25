@@ -5,10 +5,7 @@ use crate::{
         person::{PersonTally, WeekendTally},
     },
 };
-use std::{
-    cmp::Ordering,
-    collections::{HashMap, HashSet},
-};
+use std::{cmp::Ordering, collections::HashSet};
 
 /// Championship points for first to tenth place in a race weekend.
 const POINTS: [u32; 10] = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
@@ -27,18 +24,7 @@ impl Tally<'_> {
             .filter(|(user_id, _)| eligible.contains(user_id))
             .copied()
             .collect();
-        let driver_index_by_user: HashMap<i64, usize> = drivers
-            .iter()
-            .enumerate()
-            .map(|(index, (user_id, _))| (*user_id, index))
-            .collect();
-        let mut points: Vec<Vec<u32>> = (0..drivers.len())
-            .map(|_| Vec::with_capacity(completed.len()))
-            .collect();
-        let mut positions_by_driver: Vec<Vec<u32>> = vec![Vec::new(); drivers.len()];
-        let mut round_points = vec![0_u32; drivers.len()];
         let mut results = Vec::with_capacity(completed.len());
-        let mut rounds = Vec::with_capacity(completed.len());
 
         for &index in completed {
             let Some(weekend) = self.season.weekends.get(index) else {
@@ -66,22 +52,6 @@ impl Tally<'_> {
                     points: POINTS.get(place).copied().unwrap_or(0),
                 })
                 .collect();
-            round_points.fill(0);
-            for finisher in &finishers {
-                if let Some(&driver_index) = driver_index_by_user.get(&finisher.user_id) {
-                    if let Some(slot) = round_points.get_mut(driver_index) {
-                        *slot = finisher.points;
-                    }
-                    if let Some(positions) = positions_by_driver.get_mut(driver_index) {
-                        positions.push(finisher.position);
-                    }
-                }
-            }
-            for (totals, &scored) in points.iter_mut().zip(&round_points) {
-                let previous = totals.last().copied().unwrap_or(0);
-                totals.push(previous.saturating_add(scored));
-            }
-            rounds.push(weekend.round);
             results.push(RoundResult {
                 round: weekend.round,
                 finishers,
@@ -90,19 +60,7 @@ impl Tally<'_> {
 
         let mut standings: Vec<(ChampionshipEntry, Vec<u32>)> = drivers
             .iter()
-            .zip(points)
-            .zip(positions_by_driver)
-            .map(|(((user_id, person), progression), mut positions)| {
-                positions.sort_unstable();
-                let entry = ChampionshipEntry {
-                    user_id: *user_id,
-                    name: person.name.clone(),
-                    points: progression.last().copied().unwrap_or(0),
-                    wins: count(positions.iter().filter(|&&position| position == 1)),
-                    progression,
-                };
-                (entry, positions)
-            })
+            .map(|&(user_id, person)| entry(user_id, person, &results))
             .collect();
         standings.sort_by(|(left, left_positions), (right, right_positions)| {
             right
@@ -113,11 +71,43 @@ impl Tally<'_> {
                 .then_with(|| left.user_id.cmp(&right.user_id))
         });
         Championship {
-            rounds,
+            rounds: results.iter().map(|result| result.round).collect(),
             standings: standings.into_iter().map(|(entry, _)| entry).collect(),
             results,
         }
     }
+}
+
+/// `person`'s championship entry after `results`, and their finishing
+/// positions, best first.
+fn entry(
+    user_id: i64,
+    person: &PersonTally,
+    results: &[RoundResult],
+) -> (ChampionshipEntry, Vec<u32>) {
+    let mut points = 0_u32;
+    let mut progression = Vec::with_capacity(results.len());
+    let mut positions = Vec::with_capacity(results.len());
+    for result in results {
+        if let Some(finisher) = result
+            .finishers
+            .iter()
+            .find(|finisher| finisher.user_id == user_id)
+        {
+            points = points.saturating_add(finisher.points);
+            positions.push(finisher.position);
+        }
+        progression.push(points);
+    }
+    positions.sort_unstable();
+    let entry = ChampionshipEntry {
+        user_id,
+        name: person.name.clone(),
+        points,
+        wins: count(positions.iter().filter(|&&position| position == 1)),
+        progression,
+    };
+    (entry, positions)
 }
 
 /// F1 countback on sorted finishing positions: more wins first, then more

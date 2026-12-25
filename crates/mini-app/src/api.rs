@@ -5,7 +5,7 @@
 use crate::{
     CachedReport, MiniApp, REPORT_CACHE_TTL,
     init_data::TelegramUser,
-    media::{Media, MediaError, Videos},
+    media::{MediaError, Videos},
 };
 use axum::{
     Json,
@@ -40,21 +40,8 @@ pub async fn wrapped(
     State(app): State<MiniApp>,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
-) -> Response {
-    no_store(
-        respond(&app, &headers, query.as_deref(), Utc::now())
-            .await
-            .unwrap_or_else(IntoResponse::into_response),
-    )
-}
-
-async fn respond(
-    app: &MiniApp,
-    headers: &HeaderMap,
-    query: Option<&str>,
-    now: DateTime<Utc>,
 ) -> Result<Response, ApiError> {
-    let (report, user) = caller_report(app, headers, query, now).await?;
+    let (report, user) = caller_report(&app, &headers, query.as_deref(), Utc::now()).await?;
     #[cfg_attr(not(feature = "verdicts"), allow(unused_mut))]
     let mut body = WrappedResponse::new(&report, user.id).ok_or(ApiError::NotAMember)?;
     #[cfg(feature = "verdicts")]
@@ -76,44 +63,29 @@ pub async fn media(
     Path(id): Path<String>,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
-) -> Response {
-    no_store(
-        media_response(&app, &id, &headers, query.as_deref(), Utc::now())
-            .await
-            .map_or_else(IntoResponse::into_response, |media| {
-                (
-                    [
-                        (CONTENT_TYPE, media.media_type.mime_type()),
-                        (X_CONTENT_TYPE_OPTIONS, "nosniff"),
-                    ],
-                    media.bytes,
-                )
-                    .into_response()
-            }),
-    )
-}
-
-async fn media_response(
-    app: &MiniApp,
-    id: &str,
-    headers: &HeaderMap,
-    query: Option<&str>,
-    now: DateTime<Utc>,
-) -> Result<Media, ApiError> {
-    let (report, user) = caller_report(app, headers, query, now).await?;
-    let file = top_file(&report, user.id, id).ok_or(ApiError::NoMedia)?;
+) -> Result<impl IntoResponse, ApiError> {
+    let query = query.as_deref();
+    let (report, user) = caller_report(&app, &headers, query, Utc::now()).await?;
+    let file = top_file(&report, user.id, &id).ok_or(ApiError::NoMedia)?;
     let videos = if query_value(query, "video").is_some_and(|video| video == "webm") {
         Videos::WebmOnly
     } else {
         Videos::Any
     };
-    app.media.get(file, videos).await.map_err(|err| match err {
+    let media = app.media.get(file, videos).await.map_err(|err| match err {
         MediaError::Unsupported => ApiError::NoMedia,
         err => {
             warn!(error = %ErrorChain(&err), id, "Failed to fetch Wrapped media");
             ApiError::MediaUnavailable
         }
-    })
+    })?;
+    Ok((
+        [
+            (CONTENT_TYPE, media.media_type.mime_type()),
+            (X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        media.bytes,
+    ))
 }
 
 /// `user_id`'s top sticker or GIF whose [`TopFile::id`] is `id`
@@ -259,10 +231,6 @@ impl IntoResponse for ApiError {
 struct WrappedResponse<'a> {
     season: u32,
     time_zone: &'a str,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
-    generated_at: DateTime<Utc>,
-    completed_rounds: u32,
     rounds: &'a [RoundSummary],
     me: &'a PersonReport,
     /// Guenther's verdict on the caller's season, never a source of numbers;
@@ -280,10 +248,6 @@ impl<'a> WrappedResponse<'a> {
         Some(Self {
             season: report.season,
             time_zone: &report.time_zone,
-            start: report.start,
-            end: report.end,
-            generated_at: report.generated_at,
-            completed_rounds: report.completed_rounds,
             rounds: &report.rounds,
             me,
             verdict: None,

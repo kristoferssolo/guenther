@@ -13,13 +13,18 @@ pub use crate::media::MediaFiles;
 #[cfg(feature = "verdicts")]
 pub use crate::verdict::Verdicts;
 
-use crate::{init_data::InitDataVerifier, music::MusicPreviews, share::CoverSigner};
+use crate::{
+    init_data::InitDataVerifier,
+    music::{DEEZER_API, MusicPreviews},
+    share::CoverSigner,
+};
 use axum::{
     Router,
     http::{
-        HeaderMap, HeaderValue, StatusCode,
+        HeaderMap, StatusCode,
         header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH},
     },
+    middleware::map_response,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -120,7 +125,7 @@ impl MiniApp {
             verifier: Arc::new(InitDataVerifier::new(bot.token())),
             covers: Arc::new(CoverSigner::new(bot.token())),
             media: MediaFiles::new(bot.clone(), files, stored, ffmpeg),
-            music: MusicPreviews::deezer()?,
+            music: MusicPreviews::new(DEEZER_API)?,
             reports: Arc::default(),
             bot,
             #[cfg(feature = "verdicts")]
@@ -143,22 +148,7 @@ impl MiniApp {
 
     /// The app's routes; any other path is a 404.
     pub fn router(self) -> Router {
-        ASSETS
-            .iter()
-            .fold(Router::new(), |router, &(path, content_type, body)| {
-                let etag = asset_etag(body);
-                router.route(
-                    path,
-                    get(move |headers: HeaderMap| {
-                        future::ready(static_asset_response(
-                            &headers,
-                            content_type,
-                            body,
-                            etag.as_ref(),
-                        ))
-                    }),
-                )
-            })
+        let api = Router::new()
             .route("/api/wrapped", get(api::wrapped))
             .route("/api/wrapped/media/{id}", get(api::media))
             .route("/api/wrapped/music", get(music::music))
@@ -167,49 +157,43 @@ impl MiniApp {
                 "/api/wrapped/cover/{user_id}/{season}/{expires}/{signature}",
                 get(share::cover),
             )
+            .route_layer(map_response(|response| {
+                future::ready(api::no_store(response))
+            }));
+        ASSETS
+            .iter()
+            .fold(api, |router, &(path, content_type, body)| {
+                let etag = format!("\"{}\"", hex::encode(Sha256::digest(body)));
+                router.route(
+                    path,
+                    get(move |headers: HeaderMap| {
+                        future::ready(static_asset_response(&headers, content_type, body, &etag))
+                    }),
+                )
+            })
             .with_state(self)
     }
-}
-
-fn asset_etag(body: &[u8]) -> Option<HeaderValue> {
-    HeaderValue::from_str(&format!("\"{}\"", hex::encode(Sha256::digest(body)))).ok()
 }
 
 fn static_asset_response(
     headers: &HeaderMap,
     content_type: &'static str,
     body: &'static [u8],
-    etag: Option<&HeaderValue>,
+    etag: &str,
 ) -> Response {
-    let matches_etag = etag
+    let unchanged = headers
+        .get(IF_NONE_MATCH)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|tag| {
-            headers
-                .get(IF_NONE_MATCH)
-                .and_then(|value| value.to_str().ok())
-                .is_some_and(|header| {
-                    header
-                        .split(',')
-                        .any(|candidate| candidate.trim().trim_start_matches("W/") == tag)
-                })
+        .is_some_and(|header| {
+            header
+                .split(',')
+                .any(|candidate| candidate.trim().trim_start_matches("W/") == etag)
         });
-    if matches_etag {
-        let mut response =
-            (StatusCode::NOT_MODIFIED, [(CACHE_CONTROL, "no-cache")]).into_response();
-        if let Some(etag) = etag {
-            response.headers_mut().insert(ETAG, etag.clone());
-        }
-        return response;
+    let caching = [(CACHE_CONTROL, "no-cache"), (ETAG, etag)];
+    if unchanged {
+        return (StatusCode::NOT_MODIFIED, caching).into_response();
     }
-    let mut response = (
-        [(CONTENT_TYPE, content_type), (CACHE_CONTROL, "no-cache")],
-        body,
-    )
-        .into_response();
-    if let Some(etag) = etag {
-        response.headers_mut().insert(ETAG, etag.clone());
-    }
-    response
+    (caching, [(CONTENT_TYPE, content_type)], body).into_response()
 }
 
 /// Serve `app` on `listener` until the server fails.
