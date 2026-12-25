@@ -11,35 +11,6 @@ use std::collections::HashMap;
 use teloxide::types::{ChatId, UserId};
 
 impl MemoryStore {
-    /// The newest recorded name of `user_id` in `chat_id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails.
-    pub async fn member_name(&self, chat_id: ChatId, user_id: i64) -> Result<Option<String>> {
-        let name = sqlx::query_scalar!(
-            r#"
-            SELECT
-                sender_name
-            FROM
-                chat_messages
-            WHERE
-                chat_id = ?
-                AND sender_id = ?
-            ORDER BY
-                created_at DESC,
-                message_id DESC
-            LIMIT
-                1
-            "#,
-            chat_id.0,
-            user_id,
-        )
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(name)
-    }
-
     /// The newest recorded name of every member who has a note in `chat_id`.
     ///
     /// # Errors

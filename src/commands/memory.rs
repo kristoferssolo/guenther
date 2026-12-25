@@ -306,6 +306,7 @@ mod tests {
             user_id,
             text: text.to_owned(),
         });
+        assert_ok!(memory.postpone(batch.chat_id, now).await);
         assert!(assert_ok!(memory.save(&batch, &notes, now, now).await));
         memory
     }
