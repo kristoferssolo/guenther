@@ -2,7 +2,7 @@
 //! and `refresh`.
 
 use crate::commands::{
-    CommandContext, is_admin_chat, send_chunks,
+    AppState, is_admin_chat, send_chunks,
     wrapped::{busiest_chat_report, no_messages, season_races, wrapped_season},
 };
 use chrono::{DateTime, Utc};
@@ -22,15 +22,15 @@ pub async fn answer(
     chat_id: ChatId,
     command: WrappedAdminCommand,
     rest: &str,
-    context: CommandContext<'_>,
+    context: &AppState,
 ) -> ResponseResult<()> {
     let admin = WrappedAdmin {
-        chat_id: context.admin.chat_id,
-        f1: context.f1,
-        wrapped: context.wrapped,
-        finale_post: context.finale_post,
-        verdicts: context.wrapped_verdicts,
-        media: context.wrapped_media,
+        chat_id: context.admin_chat_id,
+        f1: &context.f1,
+        wrapped: &context.wrapped,
+        finale_post: &context.finale_post,
+        verdicts: &context.wrapped_verdicts,
+        media: &context.wrapped_media,
     };
     answer_wrapped_admin(bot, chat_id, command, rest.trim(), admin, Utc::now()).await
 }

@@ -1,23 +1,18 @@
 use guenther::{
-    commands::{AdminContext, CommandContext, RouteAction, answer, route_message},
-    handler::{HandlerError, MediaHandlers},
-    status::BotStatus,
+    commands::{AppState, RouteAction, answer, route_message},
+    handler::HandlerError,
 };
-use guenther_chat_messages::ChatMessages;
 use guenther_core::{
-    comments::{Comments, failure_comment},
+    comments::failure_comment,
     telemetry::{
         ErrorChain,
         analytics::{self, Event},
     },
     utils::{NO_LINK_PREVIEW, text_or_caption},
 };
-use guenther_f1::F1;
-use guenther_media::{cache::MediaCache, link::MediaLink, media_posts::MediaPosts};
-use guenther_mini_app::MediaFiles;
-use guenther_voice_lines::{VoiceLines, answer_inline_query};
-use guenther_wrapped::{FinalePost, VerdictStore, Wrapped};
-use std::{sync::Arc, time::Instant};
+use guenther_media::link::MediaLink;
+use guenther_voice_lines::answer_inline_query;
+use std::time::Instant;
 use teloxide::{
     dispatching::{UpdateFilterExt, UpdateHandler},
     dptree,
@@ -26,40 +21,10 @@ use teloxide::{
 };
 use tracing::{Instrument, Span, debug, error, error_span, info, warn};
 
-#[cfg(feature = "llm-captions")]
-use guenther::handler::ReplyResponder;
-#[cfg(feature = "llm-captions")]
-use guenther_chat_messages::MemoryStore;
-
 #[cfg(feature = "bingo")]
-use guenther_bingo::{AdminCache, BingoStore, answer_callback, observe_message_users};
-#[cfg(feature = "bingo")]
-use guenther_core::telegram_file::TelegramFiles;
+use guenther_bingo::{answer_callback, observe_message_users};
 #[cfg(feature = "bingo")]
 use teloxide::types::CallbackQuery;
-
-#[derive(Clone)]
-pub struct AppState {
-    pub bot_name: Arc<str>,
-    pub comments: Arc<Comments>,
-    pub f1: F1,
-    pub admin_chat_id: Option<ChatId>,
-    pub voice_lines: VoiceLines,
-    pub media_posts: MediaPosts,
-    pub chat_messages: ChatMessages,
-    pub wrapped: Wrapped,
-    pub finale_post: FinalePost,
-    pub wrapped_verdicts: VerdictStore,
-    pub wrapped_media: MediaFiles,
-    #[cfg(feature = "bingo")]
-    pub telegram_files: TelegramFiles,
-    /// In-character replies; `None` when `OpenRouter` is not configured.
-    #[cfg(feature = "llm-captions")]
-    pub replies: Option<ReplyResponder>,
-    #[cfg(feature = "llm-captions")]
-    pub memory: MemoryStore,
-    pub status: Arc<BotStatus>,
-}
 
 /// Capture an event for the update's sender. Skipped when the update has no
 /// sender, so nothing is attributed to nobody.
@@ -101,15 +66,7 @@ pub fn schema() -> UpdateHandler<color_eyre::Report> {
         command = tracing::field::Empty,
     )
 )]
-async fn message_handler(
-    bot: Bot,
-    msg: Message,
-    handlers: MediaHandlers,
-    state: AppState,
-    cache: MediaCache,
-    #[cfg(feature = "bingo")] bingo_store: BingoStore,
-    #[cfg(feature = "bingo")] admin_cache: AdminCache,
-) -> color_eyre::Result<()> {
+async fn message_handler(bot: Bot, msg: Message, state: AppState) -> color_eyre::Result<()> {
     let span = Span::current();
     analytics::identify_user(msg.from.as_ref());
     // Before commands, so `/wrapped optout` also deletes its own message.
@@ -123,7 +80,7 @@ async fn message_handler(
     }
 
     #[cfg(feature = "bingo")]
-    if let Err(err) = observe_message_users(&bingo_store, &msg).await {
+    if let Err(err) = observe_message_users(&state.bingo_store, &msg).await {
         warn!(error = %ErrorChain(&err), "Failed to remember Telegram user for bingo");
     }
 
@@ -133,38 +90,7 @@ async fn message_handler(
             let command = <&'static str>::from(&cmd);
             span.record("command", command);
             let started_at = Instant::now();
-            let answered = answer(
-                &bot,
-                &msg,
-                cmd,
-                CommandContext {
-                    comments: &state.comments,
-                    f1: &state.f1,
-                    media_posts: &state.media_posts,
-                    chat_messages: &state.chat_messages,
-                    wrapped: &state.wrapped,
-                    finale_post: &state.finale_post,
-                    wrapped_verdicts: &state.wrapped_verdicts,
-                    wrapped_media: &state.wrapped_media,
-                    admin: AdminContext {
-                        chat_id: state.admin_chat_id,
-                        handlers: &handlers,
-                        cache: &cache,
-                        status: &state.status,
-                    },
-                    #[cfg(feature = "llm-captions")]
-                    replies: state.replies.as_ref(),
-                    #[cfg(feature = "llm-captions")]
-                    memory: &state.memory,
-                    #[cfg(feature = "bingo")]
-                    bingo_store: &bingo_store,
-                    #[cfg(feature = "bingo")]
-                    admin_cache: &admin_cache,
-                    #[cfg(feature = "bingo")]
-                    telegram_files: &state.telegram_files,
-                },
-            )
-            .await;
+            let answered = answer(&bot, &msg, cmd, &state).await;
             match answered {
                 Ok(()) => {
                     info!(elapsed = ?started_at.elapsed(), "Handled command");
@@ -178,7 +104,7 @@ async fn message_handler(
             }
         }
         action @ (RouteAction::HandleMessage | RouteAction::Ignore) => {
-            let links = handlers.extract(msg.text(), msg.caption());
+            let links = state.handlers.extract(msg.text(), msg.caption());
             // Supported links take precedence over an in-character reply.
             // Messages without text can still be sticker or media replies.
             #[cfg(feature = "llm-captions")]
@@ -195,7 +121,7 @@ async fn message_handler(
                 return Ok(());
             }
             span.record("route", "message");
-            process_message(&bot, &msg, &links, &handlers, &cache, &state).await;
+            process_message(&bot, &msg, &links, &state).await;
         }
     }
 
@@ -276,30 +202,22 @@ async fn inline_query_handler(
 async fn bingo_callback_handler(
     bot: Bot,
     query: CallbackQuery,
-    bingo_store: BingoStore,
-    admin_cache: AdminCache,
+    state: AppState,
 ) -> color_eyre::Result<()> {
     analytics::identify_user(Some(&query.from));
-    if let Err(err) = answer_callback(&bot, &query, &bingo_store, &admin_cache).await {
+    if let Err(err) = answer_callback(&bot, &query, &state.bingo_store, &state.admin_cache).await {
         error!(error = %ErrorChain(&err), "Failed to answer bingo callback");
     }
     Ok(())
 }
 
-async fn process_message(
-    bot: &Bot,
-    msg: &Message,
-    links: &[MediaLink],
-    handlers: &MediaHandlers,
-    cache: &MediaCache,
-    state: &AppState,
-) {
-    let media_posts = &state.media_posts;
+async fn process_message(bot: &Bot, msg: &Message, links: &[MediaLink], state: &AppState) {
+    let handlers = &state.handlers;
     let admin_chat_id = state.admin_chat_id;
     for link in links {
         let span = error_span!("media", platform = %link.platform, url = %link.original_url);
         let handled = handlers
-            .handle(bot, msg, link, cache, media_posts)
+            .handle(bot, msg, link, &state.cache, &state.media_posts)
             .instrument(span.clone())
             .await;
         let platform = link.platform.to_string();
@@ -357,9 +275,17 @@ mod tests {
     use super::*;
     use claims::assert_ok;
     use futures::stream::{self, Empty};
-    use guenther::handler::{MediaFitter, UploadLimits};
-    use guenther_chat_messages::StoredMedia;
+    use guenther::{
+        handler::{MediaFitter, MediaHandlers, UploadLimits},
+        status::BotStatus,
+    };
+    #[cfg(feature = "bingo")]
+    use guenther_bingo::{AdminCache, BingoStore};
+    #[cfg(feature = "llm-captions")]
+    use guenther_chat_messages::MemoryStore;
+    use guenther_chat_messages::{ChatMessages, StoredMedia};
     use guenther_core::{
+        comments::Comments,
         config::{
             CobaltConfig, DEFAULT_STORED_MEDIA_DIR, F1Config, FfmpegConfig, PlatformConfig,
             TelegramConfig,
@@ -368,11 +294,19 @@ mod tests {
         ffmpeg::Ffmpeg,
         telegram_file::TelegramFiles,
     };
-    use guenther_media::download::platform::Downloader;
+    use guenther_f1::F1;
+    use guenther_media::{
+        cache::MediaCache, download::platform::Downloader, media_posts::MediaPosts,
+    };
+    use guenther_mini_app::MediaFiles;
+    use guenther_voice_lines::VoiceLines;
+    use guenther_wrapped::{FinalePost, VerdictStore, Wrapped};
     use jiff::tz::TimeZone;
-    use std::{convert::Infallible, sync::Mutex};
+    use std::{
+        convert::Infallible,
+        sync::{Arc, Mutex},
+    };
     use teloxide::{
-        dptree::di::DependencyMap,
         stop::{StopToken, mk_stop_token},
         types::AllowedUpdate,
         update_listeners::{AsUpdateStream, UpdateListener},
@@ -410,7 +344,7 @@ mod tests {
         }
     }
 
-    async fn test_deps() -> DependencyMap {
+    async fn test_state() -> AppState {
         let pool = assert_ok!(db::connect("sqlite::memory:").await);
         let comments = Arc::new(Comments::default());
         let f1 = assert_ok!(F1::new(F1Config::default(), pool.clone()));
@@ -441,7 +375,7 @@ mod tests {
             Arc::clone(&comments),
         ));
         let status = Arc::new(BotStatus::new(handlers.clone(), media_cache.clone()));
-        let state = AppState {
+        AppState {
             bot_name: "guenther_bot".into(),
             comments,
             f1,
@@ -454,20 +388,19 @@ mod tests {
             wrapped_verdicts,
             wrapped_media,
             #[cfg(feature = "bingo")]
+            bingo_store,
+            #[cfg(feature = "bingo")]
+            admin_cache: AdminCache::default(),
+            #[cfg(feature = "bingo")]
             telegram_files: TelegramFiles::default(),
             #[cfg(feature = "llm-captions")]
             replies: None,
             #[cfg(feature = "llm-captions")]
             memory,
             status,
-        };
-        #[cfg_attr(not(feature = "bingo"), allow(unused_mut))]
-        let mut deps = dptree::deps![handlers, state, media_cache];
-        #[cfg(feature = "bingo")]
-        deps.insert(bingo_store);
-        #[cfg(feature = "bingo")]
-        deps.insert(AdminCache::default());
-        deps
+            handlers,
+            cache: media_cache,
+        }
     }
 
     #[tokio::test]
@@ -497,7 +430,7 @@ mod tests {
 
         assert_ok!(
             Dispatcher::builder(bot, schema())
-                .dependencies(test_deps().await)
+                .dependencies(dptree::deps![test_state().await])
                 .build()
                 .try_dispatch_with_listener(recorder, LoggingErrorHandler::new())
                 .await

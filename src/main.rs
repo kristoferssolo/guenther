@@ -1,9 +1,10 @@
 mod dispatcher;
 
-use crate::dispatcher::{AppState, schema};
+use crate::dispatcher::schema;
 use color_eyre::eyre::WrapErr;
 use dotenvy::dotenv;
 use guenther::{
+    commands::AppState,
     handler::{MediaFitter, MediaHandlers, UploadLimits},
     status::BotStatus,
     stickers::Stickers,
@@ -24,7 +25,7 @@ use guenther_voice_lines::VoiceLines;
 use guenther_wrapped::{FinalePost, VerdictStore, Wrapped};
 use std::{net::SocketAddr, sync::Arc};
 use teloxide::{
-    dptree::{self, di::DependencyMap},
+    dptree,
     prelude::*,
     types::{ChatId, Me},
 };
@@ -132,36 +133,34 @@ async fn main() -> color_eyre::Result<()> {
         wrapped_verdicts: VerdictStore::new(pool.clone()),
         wrapped_media,
         #[cfg(feature = "bingo")]
+        bingo_store: BingoStore::new(pool.clone()),
+        #[cfg(feature = "bingo")]
+        admin_cache: AdminCache::default(),
+        #[cfg(feature = "bingo")]
         telegram_files,
         #[cfg(feature = "llm-captions")]
         replies,
         #[cfg(feature = "llm-captions")]
         memory,
         status: Arc::new(BotStatus::new(handlers.clone(), media_cache.clone())),
+        handlers,
+        cache: media_cache,
     };
 
-    #[cfg_attr(not(feature = "bingo"), allow(unused_mut))]
-    let mut deps = dptree::deps![handlers, state, media_cache];
-    #[cfg(feature = "bingo")]
-    {
-        deps.insert(BingoStore::new(pool));
-        deps.insert(AdminCache::default());
-    }
-
-    run_dispatcher(bot, deps).await;
+    run_dispatcher(bot, state).await;
     logs::shutdown().await;
     analytics::shutdown().await;
 
     Ok(())
 }
 
-async fn run_dispatcher(bot: Bot, deps: DependencyMap) {
+async fn run_dispatcher(bot: Bot, state: AppState) {
     info!(
         version = env!("CARGO_PKG_VERSION"),
         "Bot dispatcher started"
     );
     Dispatcher::builder(bot, schema())
-        .dependencies(deps)
+        .dependencies(dptree::deps![state])
         .enable_ctrlc_handler()
         .build()
         .dispatch()
