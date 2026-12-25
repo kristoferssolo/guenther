@@ -351,9 +351,9 @@ async fn report_media_failure(
     link: &MediaLink,
     err: &HandlerError,
 ) {
+    error!(error = %ErrorChain(err), "Media handler failed");
     // Rendered up front: the borrowed `dyn Error` is not `Send` across awaits.
     let err = ErrorChain(err).to_string();
-    error!(error = %err, "Media handler failed");
     if let Err(err) = bot.send_message(chat_id, failure_comment()).await {
         warn!(error = %ErrorChain(&err), "Failed to send the failure reply");
     }

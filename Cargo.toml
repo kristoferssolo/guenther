@@ -85,13 +85,15 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 # The runtime image has no system tz database, so bundle one as a fallback.
 jiff = { version = "1.1", features = ["tzdb-bundle-always"] }
 opentelemetry = { version = "0.31", default-features = false, features = ["logs"] }
+# `internal-logs` reports failed exports, which are silent otherwise.
 opentelemetry-otlp = { version = "0.31", default-features = false, features = [
+  "internal-logs",
   "logs",
   "http-proto",
   "reqwest-blocking-client",
   "reqwest-rustls",
 ] }
-opentelemetry_sdk = { version = "0.31", default-features = false, features = ["logs"] }
+opentelemetry_sdk = { version = "0.31", default-features = false, features = ["internal-logs", "logs"] }
 noto-sans-mono-bitmap = { version = "0.4", default-features = false, features = [
   "bold",
   "regular",
