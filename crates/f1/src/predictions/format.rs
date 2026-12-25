@@ -144,8 +144,7 @@ pub fn format_saved_pick(
 mod tests {
     use super::*;
     use crate::predictions::scoring::{ScoredRecord, build_standings};
-    use claims::assert_ok;
-    use guenther_core::utils::{TELEGRAM_MESSAGE_BUDGET, split_message};
+    use claims::{assert_ok, assert_some};
 
     fn podium(p1: &str, p2: &str, p3: &str) -> Podium {
         assert_ok!(Podium::new(p1, p2, p3))
@@ -233,32 +232,24 @@ mod tests {
     }
 
     #[test]
-    fn split_message_chunks_large_standings_within_telegram_limit() {
-        let result = podium("VER", "NOR", "LEC");
-        let records: Vec<ScoredRecord> = (1_i64..=40)
-            .map(|id| ScoredRecord {
-                round: 1,
-                race_name: "Australian Grand Prix".to_owned(),
-                user_id: id,
-                user_name: format!("Player {id:02} {}", "X".repeat(30)),
-                pick: podium("VER", "NOR", "LEC"),
-                result: result.clone(),
-            })
-            .collect();
+    fn formats_rejections_after_the_lock() {
+        let race = ScheduledRace {
+            season: 2026,
+            round: 10,
+            name: "Austrian Grand Prix".to_owned(),
+            start: assert_some!(DateTime::from_timestamp(1_782_651_600, 0)),
+        };
+        let offset = assert_some!(FixedOffset::east_opt(3 * 3_600));
 
-        let rendered = build_standings(2026, &records).to_string();
-        assert!(rendered.encode_utf16().count() > 4_096);
-
-        let chunks = split_message(&rendered);
-        assert!(chunks.len() > 1);
-        for chunk in &chunks {
-            assert!(chunk.encode_utf16().count() <= TELEGRAM_MESSAGE_BUDGET);
-            assert!(!chunk.starts_with('\n'));
-            assert!(!chunk.ends_with('\n'));
-        }
-        for id in 1..=40 {
-            let needle = format!("Player {id:02}");
-            assert!(chunks.iter().any(|chunk| chunk.contains(&needle)));
-        }
+        assert_eq!(
+            format_rejection(
+                &PickRejection::Locked {
+                    lock_at: race.start
+                },
+                Some(&race),
+                offset
+            ),
+            "Predictions for Round 10 – Austrian Grand Prix locked at Sun, 28 Jun 16:00 (UTC+3)."
+        );
     }
 }

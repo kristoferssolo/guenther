@@ -290,4 +290,14 @@ mod tests {
         assert_eq!(truncate_with_ellipsis("abcdef", 3), "...");
         assert_eq!(truncate_with_ellipsis("abcdef", 2), "..");
     }
+
+    #[test]
+    fn splits_long_messages_between_lines() {
+        assert_eq!(split_message("one\n\ntwo"), ["one\n\ntwo"]);
+        // 🏎 is two UTF-16 units
+        assert_eq!(
+            split_message_with_budget("🏎🏎\nab\n\ncd", 7),
+            ["🏎🏎\nab", "cd"]
+        );
+    }
 }

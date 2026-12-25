@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use std::{
-    cmp::Ordering,
+    cmp::Reverse,
     collections::{BTreeSet, HashMap, HashSet},
     fmt,
 };
@@ -114,30 +114,11 @@ pub fn validate_drivers(
     Ok(())
 }
 
-/// Parse and validate a pick against lock time, duplicates, and known drivers
-///
-/// # Errors
-///
-/// Returns a [`PickRejection`] describing the first failed validation rule.
-#[cfg(test)]
-pub fn validate_pick(
-    input: &str,
-    valid_drivers: &HashSet<String>,
-    now: DateTime<Utc>,
-    lock_at: DateTime<Utc>,
-) -> Result<Podium, PickRejection> {
-    let podium = parse_pick(input)?;
-    check_lock(now, lock_at)?;
-    validate_drivers(&podium, valid_drivers)?;
-    Ok(podium)
-}
-
 /// Points earned by one podium pick against the official result
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PickScore {
     pub points: u32,
     pub exact: u32,
-    pub partial: u32,
 }
 
 /// Score a predicted podium against the official podium
@@ -155,7 +136,6 @@ pub fn score_podium(pick: &Podium, actual: &Podium) -> PickScore {
             score.exact = score.exact.saturating_add(1);
         } else if official.contains(&pick_driver) {
             score.points = score.points.saturating_add(PODIUM_POSITION_POINTS);
-            score.partial = score.partial.saturating_add(1);
         }
     }
 
@@ -239,20 +219,12 @@ pub fn build_standings(season: u32, records: &[ScoredRecord]) -> SeasonStandings
             });
         }
         let (race_name, result) = race_meta?;
-        picks.sort_by(|left, right| {
-            cmp_rank(
-                (
-                    left.score.points,
-                    left.score.exact,
-                    &left.user_name,
-                    left.user_id,
-                ),
-                (
-                    right.score.points,
-                    right.score.exact,
-                    &right.user_name,
-                    right.user_id,
-                ),
+        picks.sort_by_cached_key(|pick| {
+            rank_key(
+                pick.score.points,
+                pick.score.exact,
+                &pick.user_name,
+                pick.user_id,
             )
         });
         Some(LastScoredRace {
@@ -292,32 +264,25 @@ fn accumulate_standings(records: &[ScoredRecord]) -> (BTreeSet<u32>, Vec<Standin
     }
 
     let mut standings: Vec<StandingRow> = totals.into_values().collect();
-    standings.sort_by(|left, right| {
-        cmp_rank(
-            (left.points, left.exact_hits, &left.user_name, left.user_id),
-            (
-                right.points,
-                right.exact_hits,
-                &right.user_name,
-                right.user_id,
-            ),
-        )
+    standings.sort_by_cached_key(|row| {
+        rank_key(row.points, row.exact_hits, &row.user_name, row.user_id)
     });
     (rounds, standings)
 }
 
-fn cmp_rank(left: (u32, u32, &str, i64), right: (u32, u32, &str, i64)) -> Ordering {
-    right
-        .0
-        .cmp(&left.0)
-        .then_with(|| right.1.cmp(&left.1))
-        .then_with(|| {
-            left.2
-                .chars()
-                .flat_map(char::to_lowercase)
-                .cmp(right.2.chars().flat_map(char::to_lowercase))
-        })
-        .then_with(|| left.3.cmp(&right.3))
+/// Orders players by points, then exact hits, then name
+fn rank_key(
+    points: u32,
+    exact: u32,
+    name: &str,
+    user_id: i64,
+) -> (Reverse<u32>, Reverse<u32>, String, i64) {
+    (
+        Reverse(points),
+        Reverse(exact),
+        name.to_lowercase(),
+        user_id,
+    )
 }
 
 #[cfg(test)]
@@ -338,23 +303,19 @@ mod tests {
     }
 
     #[test]
-    fn scores_exact_partial_mixed_and_zero_matches() {
+    fn scores_exact_podium_mixed_and_zero_matches() {
         let actual = podium("VER", "NOR", "LEC");
-        for ([p1, p2, p3], points, exact, partial) in [
-            (["VER", "NOR", "LEC"], 9, 3, 0),
-            (["VER", "LEC", "NOR"], 5, 1, 2),
-            (["NOR", "LEC", "VER"], 3, 0, 3),
-            (["PIA", "VER", "RUS"], 1, 0, 1),
-            (["VER", "PIA", "RUS"], 3, 1, 0),
-            (["PIA", "RUS", "HAM"], 0, 0, 0),
+        for ([p1, p2, p3], points, exact) in [
+            (["VER", "NOR", "LEC"], 9, 3),
+            (["VER", "LEC", "NOR"], 5, 1),
+            (["NOR", "LEC", "VER"], 3, 0),
+            (["PIA", "VER", "RUS"], 1, 0),
+            (["VER", "PIA", "RUS"], 3, 1),
+            (["PIA", "RUS", "HAM"], 0, 0),
         ] {
             assert_eq!(
                 score_podium(&podium(p1, p2, p3), &actual),
-                PickScore {
-                    points,
-                    exact,
-                    partial,
-                }
+                PickScore { points, exact }
             );
         }
     }
@@ -384,34 +345,24 @@ mod tests {
     }
 
     #[test]
-    fn validate_pick_rejects_unknown_driver_codes() {
+    fn rejects_unknown_driver_codes() {
         let valid = drivers(&["VER", "NOR", "LEC"]);
-        let lock = utc("2026-06-28T13:00:00Z");
-        let before = utc("2026-06-28T12:59:59Z");
 
+        assert_ok!(validate_drivers(&podium("VER", "NOR", "LEC"), &valid));
         assert_err_eq!(
-            validate_pick("VER NOR XYZ", &valid, before, lock),
+            validate_drivers(&podium("VER", "NOR", "XYZ"), &valid),
             PickRejection::UnknownDriver("XYZ".to_owned())
         );
     }
 
     #[test]
-    fn validate_pick_rejects_at_or_after_lock_time() {
-        let valid = drivers(&["VER", "NOR", "LEC"]);
-        let lock = utc("2026-06-28T13:00:00Z");
+    fn picks_lock_at_the_race_start() {
+        let lock_at = utc("2026-06-28T13:00:00Z");
 
-        assert_ok_eq!(
-            validate_pick("VER NOR LEC", &valid, utc("2026-06-28T12:59:59Z"), lock),
-            podium("VER", "NOR", "LEC")
-        );
-        assert_err_eq!(
-            validate_pick("VER NOR LEC", &valid, lock, lock),
-            PickRejection::Locked { lock_at: lock }
-        );
-        assert_err_eq!(
-            validate_pick("VER NOR LEC", &valid, utc("2026-06-28T13:05:00Z"), lock),
-            PickRejection::Locked { lock_at: lock }
-        );
+        assert_ok!(check_lock(utc("2026-06-28T12:59:59Z"), lock_at));
+        for now in [lock_at, utc("2026-06-28T13:05:00Z")] {
+            assert_err_eq!(check_lock(now, lock_at), PickRejection::Locked { lock_at });
+        }
     }
 
     #[test]
