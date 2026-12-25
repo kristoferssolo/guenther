@@ -1010,9 +1010,9 @@ const AUDIO_STALL_MS = 250;
   function chartTitle(ctx) {
     const [first, second] = ctx.standings;
     if (!first) return "";
-    let line = second
-      ? `${esc(first.name)} won by ${plural(int(first.points) - int(second.points), "point")}.`
-      : `${esc(first.name)} leads.`;
+    const over = ctx.done.length === arr(ctx.report.rounds).length;
+    const lead = int(first.points) - int(second?.points);
+    let line = `${esc(first.name)} ${over ? "won" : "leads"}${second && lead ? ` by ${plural(lead, "point")}` : ""}.`;
     if (ctx.myStanding >= 0 && ctx.champRounds.length) {
       const mine = ctx.positions[ctx.myStanding];
       const last = mine.length - 1;
@@ -1403,14 +1403,14 @@ const AUDIO_STALL_MS = 250;
     };
 
     // Turning the music off mutes the start lights too, while the lights finish silently.
-    const onMusic = (e) => {
-      if (e.detail?.state !== "off") return;
+    const onMusic = () => {
+      if (!window.Music.muted) return;
       stopAudio();
       fallbackToSilent();
     };
 
     const startAudio = () => {
-      if (attempt(() => window.Music?.state) === "off" || !soundFile) return false;
+      if (attempt(() => window.Music?.muted) || !soundFile) return false;
       const Context = window.AudioContext ?? window.webkitAudioContext;
       const context = Context ? attempt(() => new Context()) : null;
       if (!context) return false;

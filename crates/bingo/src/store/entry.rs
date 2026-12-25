@@ -95,6 +95,22 @@ impl BingoStore {
         let game = self.game(chat_id, slug).await?;
         ensure_editable(&game)?;
         let normalized = normalize_entry(text);
+        let mut transaction = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        // A deleted entry keeps its row, which would block reusing its text
+        sqlx::query!(
+            r#"
+            DELETE FROM
+                bingo_entries
+            WHERE
+                game_id = ?
+                AND normalized_text = ?
+                AND active = 0
+            "#,
+            game.id.get(),
+            normalized,
+        )
+        .execute(&mut *transaction)
+        .await?;
         let row = sqlx::query_as!(
             EntryRow,
             r#"
@@ -118,7 +134,7 @@ impl BingoStore {
             game.id.get(),
             entry_number.get(),
         )
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *transaction)
         .await
         .map_err(|error| map_unique(error, || "That entry already exists".to_owned()))?
         .ok_or_else(|| {
@@ -127,7 +143,9 @@ impl BingoStore {
                 game.slug
             ))
         })?;
-        row.try_into()
+        let entry = row.try_into()?;
+        transaction.commit().await?;
+        Ok(entry)
     }
 
     pub(crate) async fn delete_entry(

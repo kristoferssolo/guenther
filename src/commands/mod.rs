@@ -14,7 +14,7 @@ use guenther_core::{
     telemetry::ErrorChain,
     utils::{NO_LINK_PREVIEW, split_message},
 };
-use guenther_f1::{F1, PredictionUser, ScheduleView};
+use guenther_f1::{F1, F1Error, PredictionUser, ScheduleView};
 #[cfg(feature = "llm-captions")]
 use guenther_llm::prompt_store::answer_prompt;
 use guenther_media::{
@@ -24,7 +24,6 @@ use guenther_media::{
 };
 use guenther_mini_app::MediaFiles;
 use guenther_wrapped::{FinalePost, VerdictStore, Wrapped};
-use std::fmt;
 use strum::IntoStaticStr;
 #[cfg(feature = "llm-captions")]
 use teloxide::types::ParseMode;
@@ -369,9 +368,12 @@ async fn send_f1(
     bot: &Bot,
     chat_id: ChatId,
     label: &str,
-    result: Result<String, impl fmt::Display>,
+    result: Result<String, F1Error>,
 ) -> ResponseResult<()> {
-    let message = result.unwrap_or_else(|err| format!("Failed to load F1 {label}: {err}"));
+    let message = result.unwrap_or_else(|err| {
+        warn!(error = %ErrorChain(&err), label, "Failed to load F1 data");
+        format!("Failed to load F1 {label}: {err}")
+    });
     bot.send_message(chat_id, message).await?;
     Ok(())
 }

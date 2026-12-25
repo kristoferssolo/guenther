@@ -6,7 +6,7 @@ Supported platforms:
 
 - Instagram posts, reels, and TV posts, including photos and galleries
 - Reddit image and video posts, including `/s/` share links
-- TikTok short links
+- TikTok videos
 - X/Twitter posts, including text extraction for image-only posts
 - YouTube Shorts
 

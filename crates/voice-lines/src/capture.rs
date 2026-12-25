@@ -9,7 +9,7 @@ use teloxide::{
     types::{FileId, InputFile, Message, Voice},
 };
 use tempfile::tempdir;
-use tokio::{task, time::timeout};
+use tokio::task;
 
 const TRANSCODE_TIMEOUT: Duration = Duration::from_mins(2);
 
@@ -192,22 +192,22 @@ async fn transcode_audio_to_voice(
     input_path: &Path,
     output_path: &Path,
 ) -> Result<()> {
-    timeout(
-        TRANSCODE_TIMEOUT,
-        ffmpeg.run([
-            OsStr::new("-i"),
-            input_path.as_os_str(),
-            OsStr::new("-vn"),
-            OsStr::new("-c:a"),
-            OsStr::new("libopus"),
-            OsStr::new("-b:a"),
-            OsStr::new("48k"),
-            output_path.as_os_str(),
-        ]),
-    )
-    .await
-    .map_err(|_| VoiceLinesError::FfmpegTimeout)?
-    .map_err(VoiceLinesError::from)
+    ffmpeg
+        .run(
+            [
+                OsStr::new("-i"),
+                input_path.as_os_str(),
+                OsStr::new("-vn"),
+                OsStr::new("-c:a"),
+                OsStr::new("libopus"),
+                OsStr::new("-b:a"),
+                OsStr::new("48k"),
+                output_path.as_os_str(),
+            ],
+            TRANSCODE_TIMEOUT,
+        )
+        .await?;
+    Ok(())
 }
 
 #[cfg(test)]

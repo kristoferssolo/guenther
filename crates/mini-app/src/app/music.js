@@ -57,6 +57,7 @@ for (const [code, tracks] of Object.entries(DRIVER_TRACKS)) {
  * - `Music.driverGroup(code)`: the music group for driver code `code`, or `null` if none.
  * - `Music.duck(active)`: dips the music under other sounds while `active`.
  * - `Music.state`: "off" | "on" | "unavailable".
+ * - `Music.muted`: whether the user turned the music off, unlike an "off" after a failure.
  * - `Music.track`: the playing or next track, `{ title, artist, link }`, or `null`.
  *
  * Every change of state or track is dispatched on `window` as a `wrapped-music`
@@ -75,6 +76,7 @@ window.Music = (() => {
 
   let state = "off";
   let attempted = false;
+  let muted = false;
   let group = "opening";
   /** @type {Record<string, Array<{ title: string, artist: string, link: string, url: string, expires: number }>> | null} */
   let groups = null;
@@ -229,7 +231,11 @@ window.Music = (() => {
         try {
           await catalog();
         } catch {
-          if (token === playToken) unavailable();
+          // Off, not unavailable, so the next tap tries again.
+          if (token === playToken) {
+            stopAll();
+            setState("off");
+          }
           return;
         }
         if (token !== playToken) return;
@@ -293,6 +299,7 @@ window.Music = (() => {
   // Turns the music on from a user gesture: the context must be created or resumed
   // synchronously inside it.
   const turnOn = () => {
+    muted = false;
     clearTimeout(suspendTimer);
     if (!audio) {
       audio = createAudio();
@@ -319,6 +326,7 @@ window.Music = (() => {
   };
 
   const turnOff = () => {
+    muted = true;
     setState("off");
     clearTimeout(advanceTimer);
     if (!audio) return;
@@ -345,11 +353,14 @@ window.Music = (() => {
 
   // Fetch the catalog early so the first tap starts quickly.
   if (!(window.AudioContext ?? window.webkitAudioContext)) state = "unavailable";
-  else void catalog().catch(() => setState("unavailable"));
+  else void catalog().catch(() => {});
 
   return {
     get state() {
       return state;
+    },
+    get muted() {
+      return muted;
     },
     get track() {
       return guard(shownTrack)() ?? null;
