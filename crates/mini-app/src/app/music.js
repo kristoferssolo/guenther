@@ -229,7 +229,11 @@ window.Music = (() => {
         try {
           await catalog();
         } catch {
-          if (token === playToken) unavailable();
+          // Off, not unavailable, so the next tap tries again.
+          if (token === playToken) {
+            stopAll();
+            setState("off");
+          }
           return;
         }
         if (token !== playToken) return;
@@ -345,7 +349,7 @@ window.Music = (() => {
 
   // Fetch the catalog early so the first tap starts quickly.
   if (!(window.AudioContext ?? window.webkitAudioContext)) state = "unavailable";
-  else void catalog().catch(() => setState("unavailable"));
+  else void catalog().catch(() => {});
 
   return {
     get state() {
