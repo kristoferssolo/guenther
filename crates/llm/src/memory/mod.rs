@@ -207,9 +207,10 @@ fn after(now: DateTime<Utc>, delay: TimeDelta) -> DateTime<Utc> {
 mod tests {
     use super::*;
     use claims::{assert_none, assert_ok, assert_some};
-    use guenther_chat_messages::{ChatMessage, ChatMessageKind, ChatMessages, MessageSource};
-    use guenther_core::{db, utils::MessageSender};
-    use teloxide::types::{ChatId, MessageId};
+    use guenther_chat_messages::ChatMessages;
+    use guenther_core::db;
+    use serde_json::json;
+    use teloxide::types::ChatId;
 
     const CHAT: ChatId = ChatId(-100);
 
@@ -220,37 +221,18 @@ mod tests {
 
     async fn store_with_messages(count: i32) -> MemoryStore {
         let pool = assert_ok!(db::connect("sqlite::memory:").await);
-        let messages: Vec<ChatMessage> = (1..=count)
-            .map(|id| ChatMessage {
-                chat_id: CHAT,
-                message_id: MessageId(id),
-                sender: MessageSender {
-                    id: 7,
-                    name: "Alice".to_owned(),
-                    is_bot: false,
-                },
-                created_at: at(0),
-                kind: ChatMessageKind::Text,
-                text: Some("Alonso is the best".to_owned()),
-                reply_to_message_id: None,
-                reply_to_sender_id: None,
-                media_group_id: None,
-                is_forward: false,
-                duration_secs: None,
-                file_unique_id: None,
-                file_id: None,
-                file_hash: None,
-                sticker_set_name: None,
-                sticker_emoji: None,
-                source: MessageSource::Import,
-                edited_at: None,
-            })
-            .collect();
-        assert_ok!(
-            ChatMessages::new(pool.clone())
-                .record_batch(&messages)
-                .await
-        );
+        let messages = ChatMessages::new(pool.clone());
+        for id in 1..=count {
+            let message = json!({
+                "message_id": id,
+                "date": at(0).timestamp(),
+                "chat": { "id": CHAT.0, "type": "supergroup", "title": "Group" },
+                "from": { "id": 7, "is_bot": false, "first_name": "Alice" },
+                "text": "Alonso is the best",
+            });
+            let message = assert_ok!(serde_json::from_value(message));
+            assert!(assert_ok!(messages.record_message(&message).await));
+        }
         MemoryStore::new(pool)
     }
 

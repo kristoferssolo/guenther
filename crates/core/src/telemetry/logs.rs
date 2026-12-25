@@ -56,7 +56,7 @@ fn build_log_provider(
 /// `POSTHOG_HOST`.
 ///
 /// Does nothing when either is unset (the missing token is already reported by
-/// [`crate::telemetry::posthog::setup`]). Failures are logged and never stop
+/// [`crate::telemetry::analytics::setup`]). Failures are logged and never stop
 /// the bot. Nothing waits on delivery: lines are queued and sent in the
 /// background.
 pub async fn setup() {

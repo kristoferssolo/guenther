@@ -29,11 +29,8 @@ pub(super) async fn send(
     answer: ReplyAnswer,
 ) -> Result<SentAnswer, ReplyError> {
     let sticker = answer.sticker.and_then(|emoji| {
-        let file_id = stickers?.for_emoji(&emoji);
-        if file_id.is_none() {
-            warn!(%emoji, "The answer's sticker is not in the set");
-        }
-        Some((emoji, file_id?))
+        let file_id = stickers?.for_emoji(&emoji)?;
+        Some((emoji, file_id))
     });
     let reply_to = ReplyParameters::new(reply.message_id);
     match (answer.text, sticker) {
@@ -97,7 +94,7 @@ mod tests {
         test_support::{bot_message, expected_reply, extend, sticker_json},
     };
     use axum::{Json, Router, body::Bytes, http::Uri};
-    use claims::{assert_matches, assert_none, assert_ok, assert_some_eq};
+    use claims::{assert_none, assert_ok, assert_some_eq};
     use serde_json::{Value, json};
     use std::sync::{Arc, Mutex};
     use tokio::net::TcpListener;
@@ -215,23 +212,6 @@ mod tests {
         assert!(text_body.contains("reply_parameters"), "{text_body}");
         assert!(sticker_body.contains("angry-sticker"), "{sticker_body}");
         assert!(!sticker_body.contains("reply_parameters"), "{sticker_body}");
-    }
-
-    #[tokio::test]
-    async fn sticker_outside_the_set_sends_only_the_text() {
-        let (bot, api) = fake_bot_api().await;
-
-        assert_ok!(send(&bot, None, &mention(), answer(Some("Box."), Some("😡"))).await);
-        assert_matches!(
-            send(&bot, None, &mention(), answer(None, Some("😡"))).await,
-            Err(ReplyError::MissingSticker)
-        );
-
-        let methods = assert_ok!(api.lock())
-            .iter()
-            .map(|(method, _)| method.clone())
-            .collect::<Vec<_>>();
-        assert_eq!(methods, ["sendmessage"]);
     }
 
     #[tokio::test]

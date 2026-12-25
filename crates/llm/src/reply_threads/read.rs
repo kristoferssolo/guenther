@@ -74,10 +74,7 @@ impl ReplyThreads {
                 WHERE
                     chat_id = ?1
                     AND message_id = ?2
-                    AND (
-                        ?4 IS NULL
-                        OR created_at >= ?4
-                    )
+                    AND created_at >= ?4
                 UNION
                 ALL
                 SELECT
@@ -94,10 +91,7 @@ impl ReplyThreads {
                 WHERE
                     parent.chat_id = ?1
                     AND thread.depth < ?3
-                    AND (
-                        ?4 IS NULL
-                        OR parent.created_at >= ?4
-                    )
+                    AND parent.created_at >= ?4
             )
             SELECT
                 member_name AS "member_name?: String",
@@ -393,7 +387,11 @@ mod tests {
             guenther("(sticker 😡)"),
         ];
 
-        t.assert_thread(&parent, 10, messages, Some(sticker)).await;
+        t.assert_thread(&parent, 10, messages.clone(), Some(sticker))
+            .await;
+        let without_media = bot_message(4, "(sticker 😡)", None);
+        t.assert_thread(&without_media, 10, messages, Some(video()))
+            .await;
     }
 
     #[tokio::test]

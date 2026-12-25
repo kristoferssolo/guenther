@@ -1,7 +1,7 @@
 //! `/wrapped`: recording opt-outs and the admin commands.
 
 use crate::commands::{
-    CommandContext, is_admin_chat, sender,
+    AppState, is_admin_chat, sender,
     wrapped::admin::{WrappedAdminCommand, answer as answer_admin},
 };
 use chrono::{DateTime, Utc};
@@ -20,17 +20,17 @@ mod admin;
 pub async fn answer_wrapped(
     bot: &Bot,
     message: &Message,
-    context: CommandContext<'_>,
+    context: &AppState,
     input: &str,
 ) -> ResponseResult<()> {
     let (argument, rest) = split_first_word(input);
     let Ok(command) = argument.parse::<WrappedAdminCommand>() else {
-        let usage = if is_admin_chat(message.chat.id, context.admin.chat_id) {
+        let usage = if is_admin_chat(message.chat.id, context.admin_chat_id) {
             USAGE_ADMIN
         } else {
             USAGE
         };
-        let reply = wrapped_setting_reply(message, context.chat_messages, input, usage).await;
+        let reply = wrapped_setting_reply(message, &context.chat_messages, input, usage).await;
         bot.send_message(message.chat.id, reply)
             .reply_parameters(ReplyParameters::new(message.id))
             .await?;

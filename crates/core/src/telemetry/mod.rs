@@ -1,5 +1,6 @@
+pub mod analytics;
 mod cause;
-pub mod posthog;
+pub mod logs;
 
 use std::{
     error::Error,
@@ -9,7 +10,7 @@ use std::{
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 /// Initialise tracing, printing to stdout and, once
-/// [`posthog::logs::setup`] has run, exporting to `PostHog` Logs.
+/// [`logs::setup`] has run, exporting to `PostHog` Logs.
 pub fn setup_logger() {
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
     let formatter = tracing_subscriber::fmt::Layer::default().with_ansi(io::stdout().is_terminal());
@@ -17,7 +18,7 @@ pub fn setup_logger() {
     tracing_subscriber::registry()
         .with(env_filter)
         .with(formatter)
-        .with(posthog::logs::ExportLayer::default())
+        .with(logs::ExportLayer::default())
         .init();
 }
 

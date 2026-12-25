@@ -23,7 +23,9 @@ use guenther_media::{
     purge::purge,
 };
 use guenther_mini_app::MediaFiles;
+use guenther_voice_lines::VoiceLines;
 use guenther_wrapped::{FinalePost, VerdictStore, Wrapped};
+use std::sync::Arc;
 use strum::IntoStaticStr;
 #[cfg(feature = "llm-captions")]
 use teloxide::types::ParseMode;
@@ -118,42 +120,38 @@ const fn whole_argument(input: String) -> Result<(String,), ParseError> {
     Ok((input,))
 }
 
-/// Dependencies of the commands restricted to the admin chat.
-#[derive(Debug, Clone, Copy)]
-pub struct AdminContext<'a> {
-    /// The `CHAT_ID` admin chat; `None` disables admin commands.
-    pub chat_id: Option<ChatId>,
-    pub handlers: &'a MediaHandlers,
-    pub cache: &'a MediaCache,
-    pub status: &'a BotStatus,
-}
-
-/// Everything commands borrow from the dispatcher.
-#[derive(Clone, Copy)]
-pub struct CommandContext<'a> {
-    pub comments: &'a Comments,
-    pub f1: &'a F1,
-    pub media_posts: &'a MediaPosts,
-    pub chat_messages: &'a ChatMessages,
-    pub wrapped: &'a Wrapped,
-    pub finale_post: &'a FinalePost,
+/// Everything the update handlers and commands work with.
+#[derive(Clone)]
+pub struct AppState {
+    pub bot_name: Arc<str>,
+    pub comments: Arc<Comments>,
+    pub f1: F1,
+    /// The `CHAT_ID` admin chat; `None` disables admin commands
+    pub admin_chat_id: Option<ChatId>,
+    pub handlers: MediaHandlers,
+    pub cache: MediaCache,
+    pub status: Arc<BotStatus>,
+    pub voice_lines: VoiceLines,
+    pub media_posts: MediaPosts,
+    pub chat_messages: ChatMessages,
+    pub wrapped: Wrapped,
+    pub finale_post: FinalePost,
     /// Guenther's stored verdicts, which `/wrapped refresh` deletes
-    pub wrapped_verdicts: &'a VerdictStore,
+    pub wrapped_verdicts: VerdictStore,
     /// The Mini App's sticker and GIF cache, which `/wrapped refresh` clears
-    pub wrapped_media: &'a MediaFiles,
-    pub admin: AdminContext<'a>,
+    pub wrapped_media: MediaFiles,
     /// In-character replies; `None` when `OpenRouter` is not configured.
     #[cfg(feature = "llm-captions")]
-    pub replies: Option<&'a ReplyResponder>,
+    pub replies: Option<ReplyResponder>,
     /// Guenther's notes on the chats and their members
     #[cfg(feature = "llm-captions")]
-    pub memory: &'a MemoryStore,
+    pub memory: MemoryStore,
     #[cfg(feature = "bingo")]
-    pub bingo_store: &'a BingoStore,
+    pub bingo_store: BingoStore,
     #[cfg(feature = "bingo")]
-    pub admin_cache: &'a AdminCache,
+    pub admin_cache: AdminCache,
     #[cfg(feature = "bingo")]
-    pub telegram_files: &'a TelegramFiles,
+    pub telegram_files: TelegramFiles,
 }
 
 /// Whether `chat_id` is the configured admin chat.
@@ -206,23 +204,10 @@ pub async fn answer(
     bot: &Bot,
     message: &Message,
     cmd: Command,
-    context: CommandContext<'_>,
+    state: &AppState,
 ) -> Result<(), CommandError> {
-    let CommandContext {
-        comments,
-        f1,
-        media_posts,
-        admin,
-        #[cfg(feature = "llm-captions")]
-        replies,
-        #[cfg(feature = "bingo")]
-        bingo_store,
-        #[cfg(feature = "bingo")]
-        admin_cache,
-        #[cfg(feature = "bingo")]
-        telegram_files,
-        ..
-    } = context;
+    let f1 = &state.f1;
+    let admin_chat_id = state.admin_chat_id;
     let chat_id = message.chat.id;
     match cmd {
         Command::Help => {
@@ -230,7 +215,8 @@ pub async fn answer(
                 .await?;
         }
         Command::Curse => {
-            bot.send_message(chat_id, comments.build_caption()).await?;
+            bot.send_message(chat_id, state.comments.build_caption())
+                .await?;
         }
         Command::Weekend => {
             send_f1(
@@ -263,20 +249,22 @@ pub async fn answer(
         Command::Standings => send_f1(bot, chat_id, "standings", f1.standings().await).await?,
         Command::Predict(input) => send_f1_predict(bot, message, f1, &input).await?,
         Command::Predictions => send_f1_predictions(bot, chat_id, f1).await?,
-        Command::Stats(input) => send_link_stats(bot, chat_id, media_posts, &input).await?,
-        Command::Wrapped(input) => answer_wrapped(bot, message, context, &input).await?,
+        Command::Stats(input) => send_link_stats(bot, chat_id, &state.media_posts, &input).await?,
+        Command::Wrapped(input) => answer_wrapped(bot, message, state, &input).await?,
         #[cfg(feature = "llm-captions")]
-        Command::Analysis(question) => send_analysis(bot, message, replies, &question).await?,
+        Command::Analysis(question) => {
+            send_analysis(bot, message, state.replies.as_ref(), &question).await?;
+        }
         #[cfg(feature = "llm-captions")]
         Command::Memory(input) => {
-            answer_memory(bot, message, admin.chat_id, context.memory, &input).await?;
+            answer_memory(bot, message, admin_chat_id, &state.memory, &input).await?;
         }
         Command::Status => {
-            if !is_admin_chat(chat_id, admin.chat_id) {
+            if !is_admin_chat(chat_id, admin_chat_id) {
                 debug!("Ignoring /status outside the admin chat");
                 return Ok(());
             }
-            bot.send_message(chat_id, admin.status.report().await)
+            bot.send_message(chat_id, state.status.report().await)
                 .await?;
         }
         #[cfg(feature = "bingo")]
@@ -284,25 +272,27 @@ pub async fn answer(
             answer_bingo(
                 bot,
                 message,
-                bingo_store,
-                admin_cache,
-                telegram_files,
+                &state.bingo_store,
+                &state.admin_cache,
+                &state.telegram_files,
                 &input,
             )
             .await?;
         }
         Command::Purge(input) => {
-            if !is_admin_chat(chat_id, admin.chat_id) {
+            if !is_admin_chat(chat_id, admin_chat_id) {
                 debug!("Ignoring /purge outside the admin chat");
                 return Ok(());
             }
-            let reply = purge(&input, admin.handlers.links(), admin.cache)
+            let reply = purge(&input, state.handlers.links(), &state.cache)
                 .await
                 .unwrap_or_else(|err| err.to_string());
             bot.send_message(chat_id, reply).await?;
         }
         #[cfg(feature = "llm-captions")]
-        Command::Prompt(input) => send_prompt(bot, chat_id, admin.chat_id, replies, &input).await?,
+        Command::Prompt(input) => {
+            send_prompt(bot, chat_id, admin_chat_id, state.replies.as_ref(), &input).await?;
+        }
     }
 
     Ok(())

@@ -7,7 +7,6 @@ license.workspace = true
 
 [dependencies]
 chrono.workspace = true
-color-eyre.workspace = true
 infer.workspace = true
 jiff.workspace = true
 opentelemetry.workspace = true

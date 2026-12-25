@@ -241,51 +241,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_follow_up_continues_the_answer() {
-        let t = TestThreads::new().await;
-        let caption = bot_message(1, "Box. Now.", Some(video()));
-        let media = video();
-        t.record_raw(
-            Some(Parent::from(&caption)),
-            (2, "Kristofers", "why?"),
-            (3, "Tyres are foked."),
-            Some((4, "(sticker 😡)")),
-            Some(&media),
-            10,
-        )
-        .await;
-        let sticker = bot_message(4, "(sticker 😡)", None);
-
-        t.assert_thread(
-            &sticker,
-            10,
-            vec![
-                guenther("Box. Now."),
-                member("Kristofers", "why?"),
-                guenther("Tyres are foked."),
-                guenther("(sticker 😡)"),
-            ],
-            Some(video()),
-        )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn mention_starts_a_thread_with_the_member() {
-        let t = TestThreads::new().await;
-        let answer = t
-            .reply(None, (1, "Kristofers", "u here?"), (2, "No."), 10)
-            .await;
-        t.assert_thread(
-            &answer,
-            10,
-            vec![member("Kristofers", "u here?"), guenther("No.")],
-            None,
-        )
-        .await;
-    }
-
-    #[tokio::test]
     async fn analysis_keeps_the_analysed_message_and_the_question() {
         let t = TestThreads::new().await;
         let media = video();

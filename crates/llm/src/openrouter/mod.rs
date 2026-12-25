@@ -1,9 +1,13 @@
-use crate::error::{LlmError, Result};
-use base64::{Engine, encoded_len, engine::general_purpose::STANDARD};
-use guenther_core::{
-    telemetry::posthog::{self, AiGeneration, AiTrace},
-    utils::truncate_with_ellipsis,
+mod event;
+
+pub use crate::openrouter::event::AiCall;
+
+use crate::{
+    error::{LlmError, Result},
+    openrouter::event::generation_event,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
+use guenther_core::{telemetry::analytics, utils::truncate_with_ellipsis};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,7 +18,6 @@ use std::{
 use tracing::info;
 
 const CHAT_COMPLETIONS_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
-const BASE_URL: &str = "https://openrouter.ai/api/v1";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 /// Covers low-effort reasoning tokens as well as the short caption itself.
 const MAX_TOKENS: u32 = 2048;
@@ -32,8 +35,6 @@ pub struct OpenRouterClient {
     http: Client,
     api_key: Arc<str>,
     model: Arc<str>,
-    /// Where completions are reported to `PostHog` AI Observability.
-    posthog: Option<Arc<posthog::Client>>,
 }
 
 impl OpenRouterClient {
@@ -46,15 +47,7 @@ impl OpenRouterClient {
             http,
             api_key: api_key.into(),
             model: model.into(),
-            posthog: None,
         })
-    }
-
-    /// Report every completion to `posthog`, when there is a client.
-    #[must_use]
-    pub fn with_posthog(mut self, posthog: Option<Arc<posthog::Client>>) -> Self {
-        self.posthog = posthog;
-        self
     }
 
     pub fn model(&self) -> &str {
@@ -72,10 +65,10 @@ impl OpenRouterClient {
         &self,
         system: &str,
         user: Vec<ContentPart>,
-        trace: &AiTrace,
+        call: AiCall,
     ) -> Result<String> {
         let body = ChatRequest::new(&self.model, system, user);
-        self.send(&body, REQUEST_TIMEOUT, trace).await?.into_text()
+        self.send(&body, REQUEST_TIMEOUT, call).await?.into_text()
     }
 
     /// Like [`Self::complete`] for a text-only request that takes notes, but
@@ -84,18 +77,13 @@ impl OpenRouterClient {
     /// # Errors
     ///
     /// Returns an error in the same cases, and when the answer was cut off.
-    pub async fn complete_notes(
-        &self,
-        system: &str,
-        user: String,
-        trace: &AiTrace,
-    ) -> Result<String> {
+    pub async fn complete_notes(&self, system: &str, user: String, call: AiCall) -> Result<String> {
         let body = ChatRequest {
             max_tokens: NOTES_MAX_TOKENS,
             temperature: NOTES_TEMPERATURE,
             ..ChatRequest::new(&self.model, system, vec![ContentPart::text(user)])
         };
-        self.send(&body, NOTES_TIMEOUT, trace)
+        self.send(&body, NOTES_TIMEOUT, call)
             .await?
             .into_whole_text()
     }
@@ -105,47 +93,13 @@ impl OpenRouterClient {
         &self,
         body: &ChatRequest<'_>,
         limit: Duration,
-        trace: &AiTrace,
+        call: AiCall,
     ) -> Result<ChatResponse> {
         let started_at = Instant::now();
         let result = self.request(body, limit).await;
-        self.report(body, trace, started_at.elapsed(), &result);
+        let elapsed = started_at.elapsed();
+        analytics::capture_ai(generation_event(call, body.model, elapsed, &result));
         result
-    }
-
-    /// Send the completion to `PostHog` as an `$ai_generation` event.
-    fn report(
-        &self,
-        body: &ChatRequest<'_>,
-        trace: &AiTrace,
-        elapsed: Duration,
-        result: &Result<ChatResponse>,
-    ) {
-        let Some(posthog) = &self.posthog else {
-            return;
-        };
-        let response = result.as_ref().ok();
-        let usage = response.and_then(|response| response.usage.as_ref());
-        let http_status = match result {
-            Ok(_) => Some(200),
-            Err(LlmError::Api { status, .. }) => Some(status.as_u16()),
-            Err(_) => None,
-        };
-        let generation = AiGeneration {
-            trace,
-            provider: "openrouter",
-            base_url: BASE_URL,
-            model: response
-                .and_then(|response| response.model.as_deref())
-                .unwrap_or(body.model),
-            input_tokens: usage.and_then(|usage| usage.prompt_tokens),
-            output_tokens: usage.and_then(|usage| usage.completion_tokens),
-            total_cost_usd: usage.and_then(|usage| usage.cost),
-            latency_secs: elapsed.as_secs_f64(),
-            http_status,
-            error: ai_error(result),
-        };
-        posthog::capture_generation(posthog, &generation);
     }
 
     async fn request(&self, body: &ChatRequest<'_>, limit: Duration) -> Result<ChatResponse> {
@@ -180,27 +134,6 @@ impl OpenRouterClient {
             "LLM completion finished"
         );
         Ok(response)
-    }
-}
-
-/// A fixed description of a failed completion for AI Observability.
-///
-/// Error bodies and provider messages can echo the request, so their text is
-/// never sent; the status goes in `$ai_http_status` instead.
-fn ai_error(result: &Result<ChatResponse>) -> Option<&'static str> {
-    match result {
-        Ok(response) => response
-            .choices
-            .first()
-            .and_then(|choice| choice.error.as_ref())
-            .map(|_| "OpenRouter provider error"),
-        Err(LlmError::Api { .. }) => Some("OpenRouter returned an error status"),
-        Err(LlmError::Http(err)) if err.is_timeout() => Some("OpenRouter request timed out"),
-        Err(LlmError::Http(err)) if err.is_connect() => Some("Could not connect to OpenRouter"),
-        Err(LlmError::Http(err)) if err.is_decode() => {
-            Some("OpenRouter response could not be decoded")
-        }
-        Err(_) => Some("OpenRouter request failed"),
     }
 }
 
@@ -251,18 +184,7 @@ impl ContentPart {
 }
 
 fn data_url(mime_type: &str, bytes: &[u8]) -> String {
-    let encoded = encoded_len(bytes.len(), true).unwrap_or(0);
-    let capacity = "data:"
-        .len()
-        .saturating_add(mime_type.len())
-        .saturating_add(";base64,".len())
-        .saturating_add(encoded);
-    let mut url = String::with_capacity(capacity);
-    url.push_str("data:");
-    url.push_str(mime_type);
-    url.push_str(";base64,");
-    STANDARD.encode_string(bytes, &mut url);
-    url
+    format!("data:{mime_type};base64,{}", STANDARD.encode(bytes))
 }
 
 #[derive(Debug, Serialize)]
@@ -422,60 +344,33 @@ mod tests {
         );
     }
 
-    fn parse(body: &Value) -> Result<String> {
-        assert_ok!(serde_json::from_value::<ChatResponse>(body.clone())).into_text()
-    }
-
-    #[test]
-    fn response_text_is_first_choice_content() {
-        let body = json!({
-            "choices": [{ "message": { "role": "assistant", "content": "Box. Now." } }],
-        });
-        assert_ok_eq!(parse(&body), "Box. Now.");
+    fn response(body: Value) -> ChatResponse {
+        assert_ok!(serde_json::from_value(body))
     }
 
     #[test]
     fn notes_cut_off_at_the_token_limit_are_an_error() {
-        let response = |finish_reason: &str| {
-            assert_ok!(serde_json::from_value::<ChatResponse>(json!({
+        let notes = |finish_reason: &str| {
+            response(json!({
                 "choices": [{
                     "message": { "content": "DELETE N1" },
                     "finish_reason": finish_reason,
                 }],
-            })))
+            }))
         };
-        assert_ok_eq!(response("stop").into_whole_text(), "DELETE N1");
-        assert_matches!(
-            response("length").into_whole_text(),
-            Err(LlmError::Truncated)
-        );
+        assert_ok_eq!(notes("stop").into_whole_text(), "DELETE N1");
+        assert_matches!(notes("length").into_whole_text(), Err(LlmError::Truncated));
     }
 
     #[test]
     fn response_choice_error_is_reported() {
-        let body = json!({
+        let failed = response(json!({
             "choices": [{ "error": { "code": 502, "message": "upstream died" } }],
-        });
-        assert_matches!(parse(&body), Err(LlmError::Provider(message)) if message == "upstream died");
-    }
-
-    #[test]
-    fn ai_error_never_carries_response_text() {
-        let api = Err(LlmError::Api {
-            status: reqwest::StatusCode::FORBIDDEN,
-            message: r#"{"error":{"metadata":{"flagged_input":"secret chat text"}}}"#.to_owned(),
-        });
-        assert_eq!(ai_error(&api), Some("OpenRouter returned an error status"));
-
-        let provider = Ok(assert_ok!(serde_json::from_value::<ChatResponse>(json!({
-            "choices": [{ "error": { "code": 502, "message": "upstream saw secret chat text" } }],
-        }))));
-        assert_eq!(ai_error(&provider), Some("OpenRouter provider error"));
-
-        let answered = Ok(assert_ok!(serde_json::from_value::<ChatResponse>(json!({
-            "choices": [{ "message": { "content": "Box. Now." } }],
-        }))));
-        assert_eq!(ai_error(&answered), None);
+        }));
+        assert_matches!(
+            failed.into_text(),
+            Err(LlmError::Provider(message)) if message == "upstream died"
+        );
     }
 
     #[test]
@@ -485,7 +380,7 @@ mod tests {
             json!({ "choices": [{ "message": { "content": null } }] }),
             json!({ "choices": [{ "message": { "content": "  \n" } }] }),
         ] {
-            assert_matches!(parse(&body), Err(LlmError::EmptyResponse));
+            assert_matches!(response(body).into_text(), Err(LlmError::EmptyResponse));
         }
     }
 }
