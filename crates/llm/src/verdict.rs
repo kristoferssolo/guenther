@@ -246,7 +246,6 @@ mod tests {
                 players: 6,
                 points: 118,
                 exact_hits: 4,
-                scored_races: 10,
             }),
         };
         let person = alice(Seat::Race(Box::new(stats)));

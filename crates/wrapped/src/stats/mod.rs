@@ -149,17 +149,24 @@ impl<'a> Tally<'a> {
             })
             .collect();
 
-        let round_messages = self.round_messages();
-        let (busiest_round, quietest_round) =
-            self.busiest_and_quietest(&completed, &round_messages);
+        let rounds = self.round_summaries();
+        let completed_rounds = rounds.iter().filter(|round| round.completed);
         let group = GroupReport {
             messages: self
                 .people
                 .values()
                 .fold(0_u32, |total, person| total.saturating_add(person.messages)),
             championship: self.championship(&completed, &people, &eligible),
-            busiest_round,
-            quietest_round,
+            // `max_by_key` keeps the last of equal elements and `min_by_key` the
+            // first, so reversing gives the earlier round on a tie both times
+            busiest_round: completed_rounds
+                .clone()
+                .rev()
+                .max_by_key(|round| round.messages)
+                .map(RoundCount::from),
+            quietest_round: completed_rounds
+                .min_by_key(|round| round.messages)
+                .map(RoundCount::from),
             loudest_minute: self.loudest_minute(),
             links: link_economy,
         };
@@ -175,73 +182,31 @@ impl<'a> Tally<'a> {
             start: season.start,
             end: season.end,
             generated_at: season.now,
-            rounds: self.round_summaries(&round_messages),
+            rounds,
             completed_rounds: count(completed.iter()),
             people: reports,
             group,
         }
     }
 
-    /// Everyone's messages per weekend.
-    fn round_messages(&self) -> Vec<u32> {
-        (0..self.season.weekends.len())
-            .map(|index| {
-                self.people
-                    .values()
-                    .filter_map(|person| person.weekends.get(index))
-                    .fold(0_u32, |total, tally| total.saturating_add(tally.messages))
-            })
-            .collect()
-    }
-
-    fn round_summaries(&self, round_messages: &[u32]) -> Vec<RoundSummary> {
+    /// Every weekend with everyone's messages during it
+    fn round_summaries(&self) -> Vec<RoundSummary> {
         self.season
             .weekends
             .iter()
-            .zip(round_messages)
-            .map(|(weekend, &messages)| RoundSummary {
+            .enumerate()
+            .map(|(index, weekend)| RoundSummary {
                 round: weekend.round,
                 name: weekend.name.clone(),
-                weekend_start: weekend.start,
                 weekend_end: weekend.end,
                 completed: self.season.is_complete(weekend),
-                messages,
+                messages: self
+                    .people
+                    .values()
+                    .filter_map(|person| person.weekends.get(index))
+                    .fold(0_u32, |total, tally| total.saturating_add(tally.messages)),
             })
             .collect()
-    }
-
-    /// The completed rounds with the most and the fewest messages, the
-    /// earlier round on a tie.
-    fn busiest_and_quietest(
-        &self,
-        completed: &[usize],
-        round_messages: &[u32],
-    ) -> (Option<RoundCount>, Option<RoundCount>) {
-        let to_round_count = |index: usize| {
-            let weekend = self.season.weekends.get(index)?;
-            Some(RoundCount {
-                round: weekend.round,
-                name: weekend.name.clone(),
-                messages: round_messages.get(index).copied().unwrap_or(0),
-            })
-        };
-        let messages_of = |index: usize| round_messages.get(index).copied().unwrap_or(0);
-        // `max_by_key` keeps the last of equal elements and `min_by_key` the
-        // first, so iterate in reverse for the maximum.
-        let busiest = completed
-            .iter()
-            .copied()
-            .rev()
-            .filter(|&index| self.season.weekends.get(index).is_some())
-            .max_by_key(|&index| messages_of(index))
-            .and_then(to_round_count);
-        let quietest = completed
-            .iter()
-            .copied()
-            .filter(|&index| self.season.weekends.get(index).is_some())
-            .min_by_key(|&index| messages_of(index))
-            .and_then(to_round_count);
-        (busiest, quietest)
     }
 
     fn loudest_minute(&self) -> Option<LoudestMinute> {
@@ -273,7 +238,6 @@ fn prediction_result(user_id: i64, predictions: &[StandingRow]) -> Option<Predic
         players: count(predictions.iter()),
         points: row.points,
         exact_hits: row.exact_hits,
-        scored_races: row.scored_races,
     })
 }
 
@@ -448,6 +412,21 @@ mod tests {
     }
 
     #[test]
+    fn the_earlier_round_is_busiest_and_quietest_on_a_tie() {
+        let mut messages = regulars();
+        messages.push(text(CARL, "2026-03-07T11:01:00Z", "hi"));
+        let report = compute(messages, Vec::new(), &[]);
+
+        let earlier = Some(RoundCount {
+            round: 1,
+            name: "Australian Grand Prix".to_owned(),
+            messages: 4,
+        });
+        assert_eq!(report.group.busiest_round, earlier);
+        assert_eq!(report.group.quietest_round, earlier);
+    }
+
+    #[test]
     fn the_loudest_minute_is_the_earliest_busiest_minute() {
         let mut messages = regulars();
         messages.extend([
@@ -495,7 +474,6 @@ mod tests {
                 players: 2,
                 points: 7,
                 exact_hits: 1,
-                scored_races: 2,
             })
         );
     }
