@@ -1,5 +1,5 @@
 use crate::error::{BingoError, Result};
-use std::{fmt, num::ParseIntError, str::FromStr};
+use std::{fmt, str::FromStr};
 use strum::{AsRefStr, Display, EnumString};
 use teloxide::types::{ChatId, User, UserId};
 
@@ -26,14 +26,6 @@ macro_rules! define_id {
         impl From<i64> for $name {
             fn from(value: i64) -> Self {
                 Self(value)
-            }
-        }
-
-        impl FromStr for $name {
-            type Err = ParseIntError;
-
-            fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
-                value.parse().map(Self)
             }
         }
 
@@ -102,16 +94,6 @@ impl Position {
 
     pub fn iter() -> impl ExactSizeIterator<Item = Self> {
         (0..CELL_COUNT_U8).map(Self)
-    }
-}
-
-impl TryFrom<i64> for Position {
-    type Error = BingoError;
-
-    fn try_from(index: i64) -> Result<Self> {
-        usize::try_from(index)
-            .map_err(|_| BingoError::InvalidCommand(format!("Invalid cell position `{index}`")))?
-            .try_into()
     }
 }
 
@@ -261,9 +243,9 @@ impl Card {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ImportedCell {
-    Free,
-    Entry { number: EntryNumber, marked: bool },
+pub struct ImportedCell {
+    pub number: EntryNumber,
+    pub marked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -296,15 +278,11 @@ mod tests {
     use std::assert_matches;
 
     #[test]
-    fn identifiers_parse_and_display() {
-        assert_ok_eq!("42".parse::<CardId>(), CardId::from(42));
-        assert_ok_eq!("42".parse::<EntryId>(), EntryId::from(42));
+    fn entry_numbers_are_positive() {
         let entry_number = assert_ok!(EntryNumber::try_from(42));
         assert_ok_eq!("42".parse::<EntryNumber>(), entry_number);
         assert_err!("0".parse::<EntryNumber>());
         assert_err!("-1".parse::<EntryNumber>());
-        assert_ok_eq!("42".parse::<GameId>(), GameId::from(42));
-        assert_eq!(CardId::from(42).to_string(), "42");
     }
 
     #[test]

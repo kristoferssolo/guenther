@@ -2,7 +2,7 @@ mod parser;
 
 use crate::{
     error::Result,
-    model::{CELL_COUNT, EntryNumber, GameState, ImportedCell, Position},
+    model::{EntryNumber, GameState, ImportedCell, Position, REQUIRED_ENTRIES},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,7 +62,7 @@ pub enum CardAdmin {
     Import {
         slug: String,
         target: Option<String>,
-        cells: Box<[ImportedCell; CELL_COUNT]>,
+        cells: Box<[ImportedCell; REQUIRED_ENTRIES]>,
         replace: bool,
     },
     Set {
@@ -156,14 +156,17 @@ mod tests {
         };
         assert_eq!(
             assert_some!(cells.first()),
-            &ImportedCell::Entry {
+            &ImportedCell {
                 number: assert_ok!("81".parse()),
                 marked: true,
             }
         );
         assert_eq!(
             assert_some!(cells.get(Position::FREE.index())),
-            &ImportedCell::Free
+            &ImportedCell {
+                number: assert_ok!("17".parse()),
+                marked: false,
+            }
         );
     }
 
