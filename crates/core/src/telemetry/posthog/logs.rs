@@ -1,4 +1,7 @@
-use crate::{config::env_string, telemetry::ErrorChain};
+use crate::{
+    config::env_string,
+    telemetry::{CAUSE_MARKER, ErrorChain},
+};
 use opentelemetry::logs::{AnyValue, LogRecord, Logger, LoggerProvider, Severity};
 use opentelemetry_otlp::{LogExporter, Protocol, WithExportConfig, WithHttpConfig};
 use opentelemetry_sdk::{
@@ -6,6 +9,7 @@ use opentelemetry_sdk::{
     logs::{SdkLogger, SdkLoggerProvider},
 };
 use std::{
+    borrow::Cow,
     collections::HashMap,
     error::Error,
     fmt,
@@ -15,11 +19,12 @@ use std::{
 use tracing::{
     Level, Subscriber,
     field::{Field, Visit},
+    span::{Attributes, Id, Record},
 };
-use tracing_subscriber::{Layer, layer::Context};
+use tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
 
-/// Dedicated `PostHog` Logs exporter. It exports lines sent through [`info`]
-/// and [`warn`], and Guenther's own `tracing` events through [`ExportLayer`].
+/// Dedicated `PostHog` Logs exporter for Guenther's own `tracing` events,
+/// which reach it through [`ExportLayer`]
 struct Logs {
     provider: SdkLoggerProvider,
     logger: SdkLogger,
@@ -77,50 +82,6 @@ pub async fn setup() {
     }
 }
 
-fn emit_to_logger(
-    logger: &SdkLogger,
-    severity: Severity,
-    severity_text: &'static str,
-    body: &'static str,
-    attributes: &[(&'static str, &str)],
-) {
-    let mut record = logger.create_log_record();
-    record.set_timestamp(SystemTime::now());
-    record.set_severity_number(severity);
-    record.set_severity_text(severity_text);
-    record.set_body(AnyValue::from(body));
-    for (key, value) in attributes {
-        record.add_attribute(*key, AnyValue::from((*value).to_owned()));
-    }
-    logger.emit(record);
-}
-
-fn emit(
-    severity: Severity,
-    severity_text: &'static str,
-    body: &'static str,
-    attributes: &[(&'static str, &str)],
-) {
-    let Some(logs) = LOGS.get() else {
-        return;
-    };
-    emit_to_logger(&logs.logger, severity, severity_text, body, attributes);
-}
-
-/// Send an info line to `PostHog` Logs. A no-op when log export is not set up.
-///
-/// `attributes` must hold no secrets, message text or personal data; use
-/// `posthogDistinctId` to link the line to a person.
-pub fn info(body: &'static str, attributes: &[(&'static str, &str)]) {
-    emit(Severity::Info, "INFO", body, attributes);
-}
-
-/// Send a warning line to `PostHog` Logs. A no-op when log export is not set
-/// up. The same rules as [`info`] apply to `attributes`.
-pub fn warn(body: &'static str, attributes: &[(&'static str, &str)]) {
-    emit(Severity::Warn, "WARN", body, attributes);
-}
-
 /// Crate prefix of the events [`ExportLayer`] exports. Dependencies are left
 /// out: their messages are not reviewed, and Telegram API URLs hold the bot
 /// token.
@@ -144,7 +105,12 @@ fn is_redacted(field: &str) -> bool {
 /// Fields that can hold chat text, links, secrets or local details
 /// (`error`, `*_error`, `url`, `*_url`, `raw`, `stderr`, `path`, `*_path`,
 /// `host`, `*_host`) are left out, as is any value recorded as an error.
-/// Messages are sent as written, so they must not interpolate chat text.
+/// For an [`ErrorChain`], the names of its errors are sent as `error_cause`
+/// instead, such as `Telegram.Api.BotBlocked`. Messages are sent as written,
+/// so they must not interpolate chat text.
+///
+/// Lines also carry the fields of the spans they were logged in, so they can
+/// be searched by chat, person, command or platform.
 ///
 /// Install it with the other layers at startup; it sends nothing until
 /// [`setup`] has built the exporter. A global `RUST_LOG` filter still applies
@@ -155,8 +121,24 @@ pub struct ExportLayer {
     logger: Option<SdkLogger>,
 }
 
-impl<S: Subscriber> Layer<S> for ExportLayer {
-    fn on_event(&self, event: &tracing::Event<'_>, _ctx: Context<'_, S>) {
+impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for ExportLayer {
+    fn on_new_span(&self, attrs: &Attributes<'_>, id: &Id, ctx: Context<'_, S>) {
+        if let Some(span) = ctx.span(id) {
+            let mut fields = Fields::default();
+            attrs.record(&mut fields);
+            span.extensions_mut().insert(fields);
+        }
+    }
+
+    fn on_record(&self, id: &Id, values: &Record<'_>, ctx: Context<'_, S>) {
+        if let Some(span) = ctx.span(id)
+            && let Some(fields) = span.extensions_mut().get_mut::<Fields>()
+        {
+            values.record(fields);
+        }
+    }
+
+    fn on_event(&self, event: &tracing::Event<'_>, ctx: Context<'_, S>) {
         let metadata = event.metadata();
         if *metadata.level() > Level::INFO || !metadata.target().starts_with(EXPORTED_TARGET) {
             return;
@@ -170,11 +152,20 @@ impl<S: Subscriber> Layer<S> for ExportLayer {
         };
         let mut fields = Fields::default();
         event.record(&mut fields);
+        for span in ctx.event_scope(event).into_iter().flatten() {
+            if let Some(outer) = span.extensions().get::<Fields>() {
+                fields.add_outer(outer);
+            }
+        }
 
         let mut record = logger.create_log_record();
         record.set_timestamp(SystemTime::now());
         record.set_severity_number(severity(*metadata.level()));
         record.set_severity_text(metadata.level().as_str());
+        // Same id as `distinct_id`, so the line is linked to the person
+        if let Some(AnyValue::Int(user_id)) = fields.get("user_id") {
+            record.add_attribute("posthogDistinctId", user_id.to_string());
+        }
         record.set_body(AnyValue::from(fields.message));
         record.add_attribute("code.namespace", AnyValue::from(metadata.target()));
         for (key, value) in fields.attributes {
@@ -194,17 +185,32 @@ const fn severity(level: Level) -> Severity {
     }
 }
 
-/// The message and exported fields of one event
+/// The message and exported fields of one event, or the fields of one span
 #[derive(Default)]
 struct Fields {
     message: String,
-    attributes: Vec<(&'static str, AnyValue)>,
+    attributes: Vec<(Cow<'static, str>, AnyValue)>,
 }
 
 impl Fields {
     fn push(&mut self, field: &Field, value: AnyValue) {
         if !is_redacted(field.name()) {
-            self.attributes.push((field.name(), value));
+            self.attributes.push((field.name().into(), value));
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<&AnyValue> {
+        self.attributes
+            .iter()
+            .find_map(|(key, value)| (key == name).then_some(value))
+    }
+
+    /// Add the fields of an enclosing span that no inner one has set
+    fn add_outer(&mut self, outer: &Self) {
+        for (key, value) in &outer.attributes {
+            if self.get(key).is_none() {
+                self.attributes.push((key.clone(), value.clone()));
+            }
         }
     }
 }
@@ -213,6 +219,13 @@ impl Visit for Fields {
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
         if field.name() == "message" {
             self.message = format!("{value:?}");
+        } else if is_redacted(field.name()) {
+            // Only an `ErrorChain` has a form that is safe to send
+            if let Some(cause) = format!("{value:#?}").strip_prefix(CAUSE_MARKER) {
+                let key = format!("{}_cause", field.name());
+                self.attributes
+                    .push((key.into(), AnyValue::from(cause.to_owned())));
+            }
         } else {
             self.push(field, AnyValue::from(format!("{value:?}")));
         }
@@ -270,6 +283,7 @@ pub async fn shutdown() {
 mod tests {
     use super::*;
     use claims::{assert_ok, assert_some};
+    use std::io;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -330,39 +344,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn otlp_exporter_posts_bearer_authorized_logs_to_posthog_endpoint() {
-        let (host, server) = spawn_log_server().await;
-        let export_result = tokio::task::spawn_blocking(move || {
-            let provider = assert_ok!(build_log_provider("phc_log_token", &host));
-            let logger = provider.logger("guenther-posthog");
-            emit_to_logger(
-                &logger,
-                Severity::Info,
-                "INFO",
-                "Media link processed",
-                &[("platform", "youtube")],
-            );
-            assert_ok!(provider.shutdown_with_timeout(Duration::from_secs(5)));
-        })
-        .await;
-        assert_ok!(export_result);
-
-        let (raw, header_end) = assert_ok!(server.await);
-        let head = String::from_utf8_lossy(raw.get(..header_end).unwrap_or_default());
-        assert!(head.starts_with("POST /i/v1/logs HTTP/1.1"), "{head}");
-        assert!(
-            head.to_ascii_lowercase()
-                .contains("authorization: bearer phc_log_token"),
-            "{head}"
-        );
-        let body = raw.get(header_end..).unwrap_or_default();
-        assert!(
-            contains(body, "Media link processed"),
-            "expected log body in protobuf payload"
-        );
-    }
-
-    #[tokio::test]
     async fn export_layer_sends_own_events_without_redacted_fields() {
         let (host, server) = spawn_log_server().await;
         let export_result = tokio::task::spawn_blocking(move || {
@@ -374,8 +355,18 @@ mod tests {
             };
             let subscriber = tracing_subscriber::registry().with(layer);
             tracing::subscriber::with_default(subscriber, || {
-                let source = std::io::Error::other("io chat text");
+                let source = io::Error::other("io chat text");
                 let source: &(dyn Error + 'static) = &source;
+                let span = tracing::error_span!(
+                    "telegram.message",
+                    user_id = 7_u64,
+                    command = tracing::field::Empty,
+                    url = "https://example.com/span-link",
+                );
+                span.record("command", "wrapped");
+                let _entered = span.enter();
+                let refused = io::Error::new(io::ErrorKind::ConnectionRefused, "refused chat text");
+                tracing::error!(error = %ErrorChain(&refused), "Failed to answer command");
                 tracing::warn!(
                     error = "flagged chat text",
                     cause = source,
@@ -395,8 +386,24 @@ mod tests {
         assert_ok!(export_result);
 
         let (raw, header_end) = assert_ok!(server.await);
+        let head = String::from_utf8_lossy(raw.get(..header_end).unwrap_or_default());
+        assert!(head.starts_with("POST /i/v1/logs HTTP/1.1"), "{head}");
+        assert!(
+            head.to_ascii_lowercase()
+                .contains("authorization: bearer phc_log_token"),
+            "{head}"
+        );
         let body = raw.get(header_end..).unwrap_or_default();
-        for expected in ["Failed to caption media", "chat_id", "test/model", "WARN"] {
+        for expected in [
+            "Failed to caption media",
+            "chat_id",
+            "test/model",
+            "WARN",
+            "wrapped",
+            "posthogDistinctId",
+            "error_cause",
+            "Custom.ConnectionRefused",
+        ] {
             assert!(
                 contains(body, expected),
                 "expected {expected:?} in the payload"
@@ -406,7 +413,9 @@ mod tests {
             "flagged chat text",
             "cobalt chat text",
             "io chat text",
+            "refused chat text",
             "shared-link",
+            "span-link",
             "bot-api.internal",
             "Debug line stays local",
             "Dependency line stays local",

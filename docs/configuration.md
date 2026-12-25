@@ -63,7 +63,7 @@ Used only when built with the `llm-captions` feature.
 
 ## PostHog
 
-PostHog Logs receive info, warning and error lines from Guenther's own code. Error text, URLs, paths, hostnames and raw config values are left out; the container output keeps the full lines. When Cobalt rejects a link, the `Media link failed` line and the `media_link_failed` event carry its error code as `cobalt_code`, for example `error.api.fetch.empty`.
+PostHog Logs receive info, warning and error lines from Guenther's own code. Lines logged while handling an update carry its chat, message, person, command and platform, so you can filter by `chat_id`, `user_id`, `command` or `platform`. Error text, URLs, paths, hostnames and raw config values are left out; the container output keeps the full lines. `error_cause` names the failure instead, for example `Telegram.Api.BotBlocked` or `Download.Http: Error.Status.503`. When Cobalt rejects a link, the `Media link failed` line and the `media_link_failed` event carry its error code as `cobalt_code`, for example `error.api.fetch.empty`.
 
 | Variable                | Default | Description                                                                                                                               |
 | ----------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -71,3 +71,7 @@ PostHog Logs receive info, warning and error lines from Guenther's own code. Err
 | `POSTHOG_HOST`          | Unset   | PostHog ingestion host, for example `https://eu.i.posthog.com` or `https://us.i.posthog.com`. Required alongside the token for OTLP logs. |
 
 AI observability reports the model, token counts, cost, latency and failure kind of each LLM call. Prompt and reply text are never sent.
+
+PostHog people carry the member's Telegram name, username and language. This includes members who used `/wrapped optout`, which covers only Guenther's own database.
+
+If Logs stay empty, check that the running image is up to date, that `POSTHOG_HOST` matches one of the hosts above, and that the time range includes the last restart: Guenther sends `Bot dispatcher started` each time it starts. Failed exports show up in the container output.

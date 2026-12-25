@@ -1,3 +1,4 @@
+mod cause;
 pub mod posthog;
 
 use std::{
@@ -20,6 +21,10 @@ pub fn setup_logger() {
         .init();
 }
 
+/// Starts the text-free form of an [`ErrorChain`], so the log exporter can
+/// tell it from values that may hold error text
+const CAUSE_MARKER: &str = "\u{0}cause:";
+
 /// Displays an error followed by its `source()` chain, so log lines keep
 /// causes such as `Connection refused` that reqwest and teloxide only expose
 /// as sources.
@@ -32,10 +37,16 @@ pub fn setup_logger() {
 /// # let err = std::io::Error::other("boom");
 /// tracing::warn!(error = %ErrorChain(&err), "Something failed");
 /// ```
+///
+/// The alternate form, `{:#}`, is what `PostHog` Logs get: a marker and the
+/// names of the errors, without their text.
 pub struct ErrorChain<'a>(pub &'a (dyn Error + 'static));
 
 impl Display for ErrorChain<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        if f.alternate() {
+            return write!(f, "{CAUSE_MARKER}{}", cause::describe(self.0));
+        }
         let mut text = self.0.to_string();
         let mut source = self.0.source();
         while let Some(err) = source {

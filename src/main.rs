@@ -161,9 +161,9 @@ async fn run_dispatcher(
     deps: DependencyMap,
     posthog_client: Option<Arc<posthog::Client>>,
 ) {
-    posthog::logs::info(
-        "Bot dispatcher started",
-        &[("service.version", env!("CARGO_PKG_VERSION"))],
+    info!(
+        version = env!("CARGO_PKG_VERSION"),
+        "Bot dispatcher started"
     );
     Dispatcher::builder(bot, schema())
         .dependencies(deps)
@@ -173,7 +173,6 @@ async fn run_dispatcher(
         .dispatch()
         .await;
     info!("Bot stopped");
-    posthog::logs::info("Bot dispatcher stopped", &[]);
 }
 
 async fn connect_bot(config: &Config) -> color_eyre::Result<(Bot, Me, Arc<str>, UploadLimits)> {

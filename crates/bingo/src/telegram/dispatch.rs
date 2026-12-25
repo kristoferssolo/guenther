@@ -25,7 +25,7 @@ const MAX_ENTRY_FILE_LINES: usize = 1_000;
     fields(
         chat_id = message.chat.id.0,
         message_id = message.id.0,
-        user_id = ?message.from.as_ref().map(|user| user.id.0),
+        user_id = message.from.as_ref().map(|user| user.id.0),
         action = tracing::field::Empty,
     )
 )]
