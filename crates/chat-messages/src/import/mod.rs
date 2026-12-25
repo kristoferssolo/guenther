@@ -5,7 +5,7 @@ mod schema;
 use crate::{
     ChatMessage, ChatMessageKind, ChatMessages, ChatMessagesError, MessageSource, StoredMedia,
     import::{
-        media::{ExportMedia, MediaCounts},
+        media::ExportMedia,
         peer::{convert_chat_id, parse_peer_id, parse_sender_id},
         schema::{ChatExport, ExportMessage, ExportText, UnixTimestamp},
     },
@@ -117,28 +117,12 @@ struct ConvertedMessage {
     file: Option<String>,
 }
 
-/// Parse a Telegram Desktop JSON chat export from `bytes` and import its
-/// messages into `store`, without sticker and GIF files.
+/// Read a Telegram Desktop JSON chat export at `path` and import its messages
+/// into `store`.
 ///
 /// Exports do not mark bots, so messages from `bot_user_ids` are stored as
 /// sent by a bot, and earlier imported rows from them are marked too. Other
 /// existing rows are left as they are.
-///
-/// # Errors
-///
-/// Returns an error if the JSON is malformed, targets an unsupported chat
-/// type, contains invalid sender or timestamp fields, or fails to write to the
-/// database.
-pub async fn import_chat_export(
-    store: &ChatMessages,
-    bytes: &[u8],
-    bot_user_ids: &[i64],
-) -> Result<ImportSummary, ImportError> {
-    import(store, bytes, None, bot_user_ids).await
-}
-
-/// Read a Telegram Desktop JSON chat export at `path` and import its messages
-/// into `store`, as [`import_chat_export`] does.
 ///
 /// Sticker and GIF files the export included, at the paths its `file` fields
 /// give relative to `path`'s directory, are hashed to group repeats and
@@ -148,8 +132,10 @@ pub async fn import_chat_export(
 ///
 /// # Errors
 ///
-/// Returns an error if reading the export or one of its files, parsing the
-/// export, storing a file, or writing to the database fails.
+/// Returns an error if the export targets an unsupported chat type or has
+/// invalid sender or timestamp fields, or if reading the export or one of its
+/// files, parsing the export, storing a file, or writing to the database
+/// fails.
 pub async fn import_chat_export_file(
     store: &ChatMessages,
     path: &Path,
@@ -162,53 +148,28 @@ pub async fn import_chat_export_file(
         export_dir,
         stored: media,
     };
-    import(store, &bytes, Some(media), bot_user_ids).await
-}
-
-async fn import(
-    store: &ChatMessages,
-    bytes: &[u8],
-    media: Option<ExportMedia<'_>>,
-    bot_user_ids: &[i64],
-) -> Result<ImportSummary, ImportError> {
-    let export: ChatExport = serde_json::from_slice(bytes)?;
+    let export: ChatExport = serde_json::from_slice(&bytes)?;
     let mut parsed = convert_export(export)?;
     for message in &mut parsed.messages {
         message.sender.is_bot = bot_user_ids.contains(&message.sender.id);
     }
-    let (media_counts, read_files) = match &media {
-        Some(media) => {
-            let (counts, files) = media.hash(&mut parsed.messages, &parsed.files).await?;
-            (counts, Some(files))
-        }
-        None => (MediaCounts::all_missing(&parsed.messages), None),
-    };
+    let (media_counts, hashed_files) = media.hash(&mut parsed.messages, &parsed.files).await?;
     let batch = store.record_batch(&parsed.messages).await?;
-    let marked_bots = if bot_user_ids.is_empty() {
-        0
-    } else {
-        store
-            .mark_imported_bots(parsed.chat_id, bot_user_ids)
-            .await?
-    };
+    let marked_bots = store
+        .mark_imported_bots(parsed.chat_id, bot_user_ids)
+        .await?;
     let file_hashes_added = if batch.duplicates > 0 {
         let hashes: Vec<(MessageId, &str)> = parsed
             .messages
             .iter()
             .filter_map(|message| Some((message.message_id, message.file_hash.as_deref()?)))
             .collect();
-        if hashes.is_empty() {
-            0
-        } else {
-            store.set_file_hashes(parsed.chat_id, &hashes).await?
-        }
+        store.set_file_hashes(parsed.chat_id, &hashes).await?
     } else {
         0
     };
-    if let (Some(media), Some(files)) = (&media, &read_files) {
-        let kept = store.file_hashes(parsed.chat_id).await?;
-        media.store(files, &kept).await?;
-    }
+    let kept = store.file_hashes(parsed.chat_id).await?;
+    media.store(&hashed_files, &kept).await?;
     Ok(ImportSummary {
         chat_id: parsed.chat_id.0,
         inserted: batch.inserted,
@@ -314,8 +275,6 @@ fn convert_message(
 
     let sender_id = if unknown_type {
         parse_sender_id(&msg, chat_id).unwrap_or(chat_id.0)
-    } else if let Some(&id) = senders_by_message.get(&message_id) {
-        id
     } else {
         parse_sender_id(&msg, chat_id)?
     };
@@ -362,7 +321,7 @@ fn convert_message(
             sender: MessageSender {
                 id: sender_id,
                 name: sender_name,
-                // Set by `import_chat_export`, since exports do not say.
+                // Set by `import_chat_export_file`, since exports do not say.
                 is_bot: false,
             },
             created_at,

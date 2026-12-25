@@ -8,7 +8,7 @@ mod recent;
 mod stored_media;
 
 pub use crate::{
-    import::{ImportError, ImportSummary, import_chat_export, import_chat_export_file},
+    import::{ImportError, ImportSummary, import_chat_export_file},
     kind::{ChatMessageKind, MessageSource},
     memory::{
         BatchMessage, MAX_BATCH_MEMBERS, MAX_BATCH_MESSAGES, MAX_CHAT_NOTES, MAX_MEMBER_NOTES,
