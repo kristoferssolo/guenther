@@ -82,7 +82,9 @@ impl ChatMessages {
     ///
     /// Returns an error when the transaction or any query fails.
     pub async fn record_batch(&self, messages: &[ChatMessage]) -> Result<RecordBatchSummary> {
-        let mut transaction = self.pool.begin().await?;
+        // Acquire the write lock up front: reading the opt-outs first would fail
+        // the import when the running bot writes in between
+        let mut transaction = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let mut opt_outs: HashMap<i64, HashMap<i64, OptOutRule>> = HashMap::new();
         let mut summary = RecordBatchSummary::default();
         for message in messages {
