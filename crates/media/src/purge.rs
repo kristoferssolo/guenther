@@ -91,10 +91,11 @@ pub async fn purge(
     cache: &MediaCache,
 ) -> Result<String, PurgeError> {
     let target = PurgeTarget::parse(input, links)?;
+    // `target` can be a link a member shared; the `_url` suffix keeps it out of PostHog Logs
     let deleted = target.purge(cache).await.inspect_err(
-        |err| error!(error = %ErrorChain(err), %target, "Failed to purge the media cache"),
+        |err| error!(error = %ErrorChain(err), target_url = %target, "Failed to purge the media cache"),
     )?;
-    info!(%target, deleted, "Purged the media cache");
+    info!(target_url = %target, deleted, "Purged the media cache");
     let rows = if deleted == 1 { "row" } else { "rows" };
     Ok(format!(
         "Deleted {deleted} cached media {rows} for {target}."
