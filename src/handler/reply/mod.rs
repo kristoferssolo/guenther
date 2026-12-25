@@ -32,7 +32,7 @@ use std::{
 };
 use teloxide::{
     Bot, RequestError,
-    types::{ChatId, Message, UserId},
+    types::{ChatId, Me, Message, UserId},
 };
 use tempfile::{TempDir, tempdir};
 use thiserror::Error;
@@ -67,7 +67,7 @@ pub struct ReplyResponder {
     /// Stickers the answers may add.
     stickers: Option<Stickers>,
     /// Source of the recent chat sent as background for bare mentions
-    recent_chat: Option<RecentChat>,
+    recent_chat: RecentChat,
 }
 
 impl ReplyResponder {
@@ -76,20 +76,20 @@ impl ReplyResponder {
         files: TelegramFiles,
         threads: ReplyThreads,
         pages: PageFetcher,
-        bot_id: UserId,
-        bot_name: Arc<str>,
+        me: &Me,
         cooldown: Duration,
+        recent_chat: RecentChat,
     ) -> Self {
         Self {
             captioner,
             files,
             threads,
             pages,
-            bot_id,
-            bot_name,
+            bot_id: me.id,
+            bot_name: me.username().into(),
             cooldown: ChatCooldown::new(cooldown),
             stickers: None,
-            recent_chat: None,
+            recent_chat,
         }
     }
 
@@ -98,16 +98,6 @@ impl ReplyResponder {
     #[must_use]
     pub fn with_stickers(self, stickers: Option<Stickers>) -> Self {
         Self { stickers, ..self }
-    }
-
-    /// Show the model the recent messages from `recent_chat` with every bare
-    /// mention it answers.
-    #[must_use]
-    pub fn with_recent_chat(self, recent_chat: RecentChat) -> Self {
-        Self {
-            recent_chat: Some(recent_chat),
-            ..self
-        }
     }
 
     /// The message in `msg` when it replies to one of this bot's messages or
@@ -154,7 +144,7 @@ impl ReplyResponder {
     async fn send_answer(&self, bot: &Bot, reply: BotReply) -> Result<(), ReplyError> {
         let ((conversation, media), recent_chat, linked_page) = tokio::join!(
             self.conversation(&reply),
-            background(self.recent_chat.as_ref(), &reply),
+            background(&self.recent_chat, &reply),
             self.linked_page(&reply),
         );
         // Separate directories only when media is present, since each fetch
@@ -249,14 +239,14 @@ impl ReplyResponder {
 /// The recent messages of the chat when `reply` is a bare mention. Replies
 /// and analyses already have a subject, and unrelated messages would distract
 /// the model from it.
-async fn background(recent_chat: Option<&RecentChat>, reply: &BotReply) -> Vec<RecentChatMessage> {
-    match (recent_chat, &reply.target) {
-        (Some(recent_chat), ReplyTarget::Mention) => {
+async fn background(recent_chat: &RecentChat, reply: &BotReply) -> Vec<RecentChatMessage> {
+    match reply.target {
+        ReplyTarget::Mention => {
             recent_chat
                 .before(reply.chat_id, reply.message_id, reply.sent_at)
                 .await
         }
-        (None, _) | (_, ReplyTarget::Thread(_) | ReplyTarget::Analysis { .. }) => Vec::new(),
+        ReplyTarget::Thread(_) | ReplyTarget::Analysis { .. } => Vec::new(),
     }
 }
 
@@ -359,6 +349,23 @@ pub mod test_support {
         fields.extend(assert_some!(content.as_object()).clone());
     }
 
+    pub fn detect(content: &Value) -> Option<BotReply> {
+        BotReply::detect(&message(&person(), content), BOT_ID, BOT_NAME)
+    }
+
+    pub fn mention_entity() -> Value {
+        json!({ "type": "mention", "offset": 0, "length": 21 })
+    }
+
+    pub fn analysis_command(content: &Value) -> Message {
+        let mut command = json!({
+            "text": "/analysis",
+            "entities": [{ "type": "bot_command", "offset": 0, "length": 9 }],
+        });
+        extend(&mut command, content);
+        message(&person(), &command)
+    }
+
     pub fn expected_reply(bot_message: Option<&str>, bot_media: Option<CachedMedia>) -> BotReply {
         BotReply {
             chat_id: CHAT_ID,
@@ -443,7 +450,7 @@ mod tests {
             "entities": entities,
         }));
         assert_eq!(
-            background(Some(&recent_chat), &mention).await,
+            background(&recent_chat, &mention).await,
             [RecentChatMessage {
                 speaker: Speaker::Member("Kristofers".to_owned()),
                 reply_to: None,
@@ -467,7 +474,7 @@ mod tests {
             ""
         ));
         for reply in [thread, mention_of_message, analysis] {
-            assert_eq!(background(Some(&recent_chat), &reply).await, []);
+            assert_eq!(background(&recent_chat, &reply).await, []);
         }
     }
 

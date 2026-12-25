@@ -246,17 +246,13 @@ fn human_sender(msg: &Message) -> Option<&User> {
 mod tests {
     use super::*;
     use crate::handler::reply::test_support::{
-        BOT_ID, BOT_NAME, bot_message, expected_reply, extend, gif_json, message, person,
-        photo_json, sticker_json, user, video_json,
+        BOT_ID, BOT_NAME, analysis_command, bot_message, detect, expected_reply, extend, gif_json,
+        mention_entity, message, person, photo_json, sticker_json, user, video_json,
     };
     use claims::{assert_none, assert_some, assert_some_eq};
     use guenther_core::utils::MediaKind;
     use rstest::rstest;
     use serde_json::{Value, json};
-
-    fn detect(content: &Value) -> Option<BotReply> {
-        BotReply::detect(&message(&person(), content), BOT_ID, BOT_NAME)
-    }
 
     fn topic_fields() -> Value {
         json!({
@@ -269,19 +265,6 @@ mod tests {
                 "forum_topic_created": { "name": "Race day", "icon_color": 7_322_096 },
             })),
         })
-    }
-
-    fn mention_entity() -> Value {
-        json!({ "type": "mention", "offset": 0, "length": 21 })
-    }
-
-    fn analysis_command(content: &Value) -> Message {
-        let mut command = json!({
-            "text": "/analysis",
-            "entities": [{ "type": "bot_command", "offset": 0, "length": 9 }],
-        });
-        extend(&mut command, content);
-        message(&person(), &command)
     }
 
     #[rstest]
