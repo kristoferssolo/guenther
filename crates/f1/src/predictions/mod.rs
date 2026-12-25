@@ -20,7 +20,6 @@ use chrono::{DateTime, FixedOffset, Utc};
 use guenther_core::utils::{split_message, user_id_to_i64};
 use reqwest::Client;
 use teloxide::types::{ChatId, Message};
-use tokio::task::JoinSet;
 
 /// Telegram user submitting or viewing a race prediction
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,18 +159,11 @@ async fn fetch_new_results(
     season_filter: Option<u32>,
     now: DateTime<Utc>,
 ) -> Result<()> {
-    let mut fetches = JoinSet::new();
     for (unscored_season, round) in store.unscored_races(chat_id).await? {
         if season_filter.is_some_and(|season| unscored_season != season) {
             continue;
         }
-        let client = client.clone();
-        fetches.spawn(async move { fetch_race_result(&client, unscored_season, round).await });
-    }
-    while let Some(joined) = fetches.join_next().await {
-        if let Ok(result) = joined
-            && let Some(race_result) = result?
-        {
+        if let Some(race_result) = fetch_race_result(client, unscored_season, round).await? {
             store.save_result(&race_result, now).await?;
         }
     }
