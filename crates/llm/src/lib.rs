@@ -26,7 +26,7 @@ use crate::{
     learned_lines::LearnedLines,
     media::{LabeledPart, MediaTools},
     memory::{add_memories, notes_system_prompt, parse_changes, render_batch},
-    openrouter::{ContentPart, OpenRouterClient},
+    openrouter::{AiCall, ContentPart, OpenRouterClient},
     prompt::{
         PromptContext, ReplyContext, STYLE_EXAMPLE_COUNT, caption_system_prompt, parse_reply,
         reply_system_prompt, sanitize_caption,
@@ -40,10 +40,7 @@ use guenther_core::{
     comments::Comments,
     config::{OpenRouterConfig, Platform},
     ffmpeg::Ffmpeg,
-    telemetry::{
-        ErrorChain,
-        posthog::{self, AiTrace},
-    },
+    telemetry::ErrorChain,
     utils::{MediaKind, one_line},
 };
 use guenther_web_page::WebPage;
@@ -64,16 +61,6 @@ fn count_items(parts: &[LabeledPart]) -> usize {
     parts
         .chunk_by(|left, right| left.item_index == right.item_index)
         .count()
-}
-
-/// Start the AI Observability trace of one model turn for `user`, grouped by
-/// `chat_id` into one session.
-fn ai_trace(name: &'static str, user: Option<UserId>, chat_id: Option<i64>) -> AiTrace {
-    AiTrace::new(
-        name,
-        user.map(|user| user.0.to_string()),
-        chat_id.map(|chat_id| format!("chat-{chat_id}")),
-    )
 }
 
 /// Everything the model sees about one shared link.
@@ -206,14 +193,6 @@ impl Captioner {
         user.is_some() && user == self.owner
     }
 
-    /// Report every model call to `posthog` as AI Observability events, when
-    /// there is a client.
-    #[must_use]
-    pub fn with_posthog(mut self, posthog: Option<Arc<posthog::Client>>) -> Self {
-        self.client = self.client.with_posthog(posthog);
-        self
-    }
-
     /// The store the system prompts come from.
     pub const fn prompts(&self) -> &PromptStore {
         &self.prompts
@@ -289,8 +268,12 @@ impl Captioner {
         let mut system = caption_system_prompt(&active_prompts);
         let mut context = context.render();
         add_memories(&mut system, &mut context, &memories, "sender");
-        let trace = ai_trace("caption", request.sender_id, Some(request.chat_id.0));
-        self.complete(&system, context, visuals, &trace).await
+        let call = AiCall {
+            name: "caption",
+            user: request.sender_id,
+            chat_id: Some(request.chat_id.0),
+        };
+        self.complete(&system, context, visuals, call).await
     }
 
     /// Ask the model for Guenther's one-line answer to a reply, with an
@@ -333,8 +316,12 @@ impl Captioner {
         let mut system = reply_system_prompt(&active_prompts, &request.sticker_emoji, may_react);
         let mut context = context.render();
         add_memories(&mut system, &mut context, &memories, "chat member");
-        let trace = ai_trace("reply", request.replier_id, Some(request.chat_id.0));
-        let answer = self.request(&system, context, visuals, &trace).await?;
+        let call = AiCall {
+            name: "reply",
+            user: request.replier_id,
+            chat_id: Some(request.chat_id.0),
+        };
+        let answer = self.request(&system, context, visuals, call).await?;
         let mut reply = parse_reply(&answer, &request.sticker_emoji)
             .ok_or(LlmError::UnusableCaption(answer))?;
         // The model can copy the tag from earlier answers without the offer
@@ -361,9 +348,13 @@ impl Captioner {
             style_examples: &style_examples,
         };
         let system = verdict_system_prompt(&self.prompts.active_set().await?);
-        let trace = ai_trace("verdict", user, None);
+        let call = AiCall {
+            name: "verdict",
+            user,
+            chat_id: None,
+        };
         let verdict = self
-            .complete(&system, context.render(), Vec::new(), &trace)
+            .complete(&system, context.render(), Vec::new(), call)
             .await?;
         if contains_figures(&verdict) {
             return Err(LlmError::UnusableVerdict(verdict));
@@ -378,13 +369,17 @@ impl Captioner {
     ///
     /// Returns an error if the request fails or the answer has no changes.
     pub async fn take_notes(&self, batch: &MemoryBatch) -> Result<Vec<NoteChange>> {
-        let trace = ai_trace("take_notes", None, Some(batch.chat_id));
+        let call = AiCall {
+            name: "take_notes",
+            user: None,
+            chat_id: Some(batch.chat_id),
+        };
         let answer = self
             .client
             .complete_notes(
                 &notes_system_prompt(),
                 render_batch(batch, Utc::now()),
-                &trace,
+                call,
             )
             .await?;
         parse_changes(&answer, batch).ok_or(LlmError::UnusableNotes)
@@ -408,9 +403,9 @@ impl Captioner {
         system: &str,
         context: String,
         visuals: Vec<LabeledPart>,
-        trace: &AiTrace,
+        call: AiCall,
     ) -> Result<String> {
-        let reply = self.request(system, context, visuals, trace).await?;
+        let reply = self.request(system, context, visuals, call).await?;
         sanitize_caption(&reply).ok_or(LlmError::UnusableCaption(reply))
     }
 
@@ -420,7 +415,7 @@ impl Captioner {
         system: &str,
         context: String,
         visuals: Vec<LabeledPart>,
-        trace: &AiTrace,
+        call: AiCall,
     ) -> Result<String> {
         let mut parts = vec![ContentPart::text(context)];
         for visual in visuals {
@@ -433,6 +428,6 @@ impl Captioner {
             part_count = parts.len(),
             "Requesting LLM completion"
         );
-        self.client.complete(system, parts, trace).await
+        self.client.complete(system, parts, call).await
     }
 }

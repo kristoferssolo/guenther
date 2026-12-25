@@ -6,7 +6,10 @@ use guenther::{
 use guenther_chat_messages::ChatMessages;
 use guenther_core::{
     comments::{Comments, failure_comment},
-    telemetry::{ErrorChain, posthog},
+    telemetry::{
+        ErrorChain,
+        analytics::{self, Event},
+    },
     utils::{NO_LINK_PREVIEW, text_or_caption},
 };
 use guenther_f1::F1;
@@ -48,8 +51,6 @@ pub struct AppState {
     pub finale_post: FinalePost,
     pub wrapped_verdicts: VerdictStore,
     pub wrapped_media: MediaFiles,
-    /// Shared `PostHog` client; `None` when `POSTHOG_PROJECT_TOKEN` is not set.
-    pub posthog: Option<Arc<posthog::Client>>,
     #[cfg(feature = "bingo")]
     pub telegram_files: TelegramFiles,
     /// In-character replies; `None` when `OpenRouter` is not configured.
@@ -60,30 +61,19 @@ pub struct AppState {
     pub status: Arc<BotStatus>,
 }
 
-impl AppState {
-    /// Tie the update's sender to their `PostHog` person. Call it first in
-    /// every update handler; calls made later for that user, such as captured
-    /// events and exceptions, must use `guenther_core::telemetry::distinct_id`.
-    fn identify(&self, user: Option<&User>) {
-        if let (Some(client), Some(user)) = (&self.posthog, user) {
-            posthog::identify_user(client, user);
-        }
-    }
-
-    /// Capture an event for the update's sender. Skipped when `PostHog` is
-    /// unset or the update has no sender, so nothing is attributed to nobody.
-    fn capture(&self, user: Option<&User>, event: &str, props: &[(&str, &str)]) {
-        let (Some(client), Some(user)) = (&self.posthog, user) else {
+/// Capture an event for the update's sender. Skipped when the update has no
+/// sender, so nothing is attributed to nobody.
+fn capture(user: Option<&User>, event: &str, props: &[(&str, &str)]) {
+    let Some(user) = user else {
+        return;
+    };
+    let mut event = Event::new(event, analytics::distinct_id(user).as_str());
+    for (key, value) in props {
+        if event.insert_prop(*key, *value).is_err() {
             return;
-        };
-        let mut event = posthog::Event::new(event, posthog::distinct_id(user).as_str());
-        for (key, value) in props {
-            if event.insert_prop(*key, *value).is_err() {
-                return;
-            }
         }
-        client.capture(event);
     }
+    analytics::capture(event);
 }
 
 pub fn schema() -> UpdateHandler<color_eyre::Report> {
@@ -121,7 +111,7 @@ async fn message_handler(
     #[cfg(feature = "bingo")] admin_cache: AdminCache,
 ) -> color_eyre::Result<()> {
     let span = Span::current();
-    state.identify(msg.from.as_ref());
+    analytics::identify_user(msg.from.as_ref());
     // Before commands, so `/wrapped optout` also deletes its own message.
     if let Err(err) = state.chat_messages.record_message(&msg).await {
         warn!(error = %ErrorChain(&err), "Failed to record the chat message");
@@ -178,7 +168,7 @@ async fn message_handler(
             match answered {
                 Ok(()) => {
                     info!(elapsed = ?started_at.elapsed(), "Handled command");
-                    state.capture(
+                    capture(
                         msg.from.as_ref(),
                         "bot_command_used",
                         &[("command", command)],
@@ -223,7 +213,7 @@ async fn message_handler(
     )
 )]
 async fn edited_message_handler(msg: Message, state: AppState) -> color_eyre::Result<()> {
-    state.identify(msg.from.as_ref());
+    analytics::identify_user(msg.from.as_ref());
     if let Err(err) = state.chat_messages.record_edit(&msg).await {
         warn!(error = %ErrorChain(&err), "Failed to record the message edit");
     }
@@ -244,7 +234,7 @@ async fn message_reaction_handler(
     update: MessageReactionUpdated,
     state: AppState,
 ) -> color_eyre::Result<()> {
-    state.identify(update.user());
+    analytics::identify_user(update.user());
     if let Err(err) = state.chat_messages.record_reaction(&update).await {
         warn!(error = %ErrorChain(&err), "Failed to record the message reaction");
     }
@@ -262,7 +252,7 @@ async fn inline_query_handler(
     query: InlineQuery,
     state: AppState,
 ) -> color_eyre::Result<()> {
-    state.identify(Some(&query.from));
+    analytics::identify_user(Some(&query.from));
     // Telegram sends a query per keystroke, so only failures are worth more
     // than debug.
     match answer_inline_query(bot, query, &state.voice_lines).await {
@@ -288,9 +278,8 @@ async fn bingo_callback_handler(
     query: CallbackQuery,
     bingo_store: BingoStore,
     admin_cache: AdminCache,
-    state: AppState,
 ) -> color_eyre::Result<()> {
-    state.identify(Some(&query.from));
+    analytics::identify_user(Some(&query.from));
     if let Err(err) = answer_callback(&bot, &query, &bingo_store, &admin_cache).await {
         error!(error = %ErrorChain(&err), "Failed to answer bingo callback");
     }
@@ -325,7 +314,7 @@ async fn process_message(
         {
             attributes.push(("cobalt_code", code));
         }
-        state.capture(msg.from.as_ref(), event, &attributes);
+        capture(msg.from.as_ref(), event, &attributes);
         if let Err(err) = &handled {
             handlers.stats().record_failure(link.platform);
             report_media_failure(bot, msg.chat.id, admin_chat_id, link, err)
@@ -464,7 +453,6 @@ mod tests {
             finale_post,
             wrapped_verdicts,
             wrapped_media,
-            posthog: None,
             #[cfg(feature = "bingo")]
             telegram_files: TelegramFiles::default(),
             #[cfg(feature = "llm-captions")]

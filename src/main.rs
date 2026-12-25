@@ -15,7 +15,7 @@ use guenther_core::{
     db,
     ffmpeg::Ffmpeg,
     telegram_file::TelegramFiles,
-    telemetry::{ErrorChain, posthog, setup_logger},
+    telemetry::{ErrorChain, analytics, logs, setup_logger},
 };
 use guenther_f1::F1;
 use guenther_media::{cache::MediaCache, download::platform::Downloader, media_posts::MediaPosts};
@@ -55,8 +55,8 @@ async fn main() -> color_eyre::Result<()> {
     dotenv().ok();
     color_eyre::install()?;
     setup_logger();
-    let posthog_client = posthog::setup().await;
-    posthog::logs::setup().await;
+    analytics::setup().await;
+    logs::setup().await;
 
     let comments = load_comments().await;
     let config = Config::from_env();
@@ -102,7 +102,6 @@ async fn main() -> color_eyre::Result<()> {
             memory: &memory,
             pool: &pool,
             me: &me,
-            posthog: &posthog_client,
         },
     )?;
     log_enabled_platforms(&handlers);
@@ -132,7 +131,6 @@ async fn main() -> color_eyre::Result<()> {
         finale_post,
         wrapped_verdicts: VerdictStore::new(pool.clone()),
         wrapped_media,
-        posthog: posthog_client.clone(),
         #[cfg(feature = "bingo")]
         telegram_files,
         #[cfg(feature = "llm-captions")]
@@ -150,24 +148,20 @@ async fn main() -> color_eyre::Result<()> {
         deps.insert(AdminCache::default());
     }
 
-    run_dispatcher(bot, deps, posthog_client.clone()).await;
-    posthog::shutdown(posthog_client.as_deref()).await;
+    run_dispatcher(bot, deps).await;
+    logs::shutdown().await;
+    analytics::shutdown().await;
 
     Ok(())
 }
 
-async fn run_dispatcher(
-    bot: Bot,
-    deps: DependencyMap,
-    posthog_client: Option<Arc<posthog::Client>>,
-) {
+async fn run_dispatcher(bot: Bot, deps: DependencyMap) {
     info!(
         version = env!("CARGO_PKG_VERSION"),
         "Bot dispatcher started"
     );
     Dispatcher::builder(bot, schema())
         .dependencies(deps)
-        .error_handler(posthog::ErrorHandler::new(posthog_client))
         .enable_ctrlc_handler()
         .build()
         .dispatch()
@@ -269,7 +263,6 @@ struct LlmDeps<'a> {
     memory: &'a MemoryStore,
     pool: &'a SqlitePool,
     me: &'a Me,
-    posthog: &'a Option<Arc<posthog::Client>>,
 }
 
 /// Attach LLM captions to `handlers`, build in-character replies and Wrapped
@@ -299,8 +292,7 @@ fn enable_llm(
         LearnedLines::new(deps.pool.clone()),
         deps.memory.clone(),
         owner,
-    )?
-    .with_posthog(deps.posthog.clone());
+    )?;
     MemoryJob::new(deps.memory.clone(), captioner.clone()).start();
     let threads = ReplyThreads::new(deps.pool.clone());
     let recent_chat = RecentChat::new(deps.chat_messages.clone(), threads.clone());
