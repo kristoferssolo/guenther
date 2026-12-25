@@ -10,7 +10,7 @@ default-run = "guenther"
 default = []
 bingo = ["dep:guenther-bingo"]
 voice-line-capture = ["guenther-voice-lines/capture"]
-llm-captions = ["dep:guenther-llm", "dep:guenther-web-page", "guenther-core/openrouter", "guenther-mini-app/verdicts"]
+llm-captions = ["dep:guenther-llm", "dep:guenther-web-page", "guenther-mini-app/verdicts"]
 
 [dependencies]
 axum.workspace = true
