@@ -19,11 +19,7 @@ use crate::{
 };
 use chrono::DateTime;
 use guenther_f1::StandingRow;
-use std::{
-    cmp::Reverse,
-    collections::{HashMap, HashSet},
-    hash::Hash,
-};
+use std::{cmp::Reverse, collections::HashMap, hash::Hash};
 
 /// Minimums below which a stat is left out, so a handful of messages does
 /// not produce a ranking or a favourite.
@@ -62,8 +58,6 @@ pub struct Tally<'a> {
     people: HashMap<i64, PersonTally>,
     /// Messages per minute since the Unix epoch.
     minutes: HashMap<i64, u32>,
-    /// Canonical link keys posted before the season started.
-    prior_links: HashSet<String>,
     links: Vec<LinkRow>,
 }
 
@@ -75,14 +69,8 @@ impl<'a> Tally<'a> {
             thresholds,
             people: HashMap::new(),
             minutes: HashMap::new(),
-            prior_links: HashSet::new(),
             links: Vec::new(),
         }
-    }
-
-    /// Record link keys seen before the season so later posts count as reposts.
-    pub fn add_prior_link_keys(&mut self, keys: impl IntoIterator<Item = String>) {
-        self.prior_links.extend(keys);
     }
 
     /// Count the chat's posted links. The first post of a key is a link of

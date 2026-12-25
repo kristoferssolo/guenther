@@ -135,9 +135,6 @@ impl Wrapped {
         self.store
             .add_messages(chat_id, season, &self.links, &mut tally)
             .await?;
-        self.store
-            .add_prior_links(chat_id, season, &self.links, &mut tally)
-            .await?;
         Ok(tally.finish(chat_id.0, self.time_zone_name(), predictions))
     }
 
@@ -189,6 +186,8 @@ pub(crate) mod test_support {
     use claims::assert_ok;
     use guenther_chat_messages::ChatMessageKind;
     use guenther_f1::ScheduledRace;
+    use sqlx::SqlitePool;
+    use teloxide::types::ChatId;
 
     pub fn utc(rfc3339: &str) -> DateTime<Utc> {
         assert_ok!(DateTime::parse_from_rfc3339(rfc3339)).with_timezone(&Utc)
@@ -218,5 +217,47 @@ pub(crate) mod test_support {
             sticker_emoji: None,
             sticker_set_name: None,
         }
+    }
+
+    /// Store an imported text message
+    pub async fn insert_text(
+        pool: &SqlitePool,
+        chat_id: ChatId,
+        message_id: i64,
+        sender_id: i64,
+        is_bot: bool,
+        created_at: &str,
+        text: &str,
+    ) {
+        assert_ok!(
+            sqlx::query!(
+                r#"
+                INSERT INTO
+                    chat_messages (
+                        chat_id,
+                        message_id,
+                        sender_id,
+                        sender_name,
+                        sender_is_bot,
+                        created_at,
+                        kind,
+                        text,
+                        char_len,
+                        is_forward,
+                        source
+                    )
+                VALUES
+                    (?1, ?2, ?3, 'Name', ?4, ?5, 'text', ?6, 2, 0, 'import')
+                "#,
+                chat_id.0,
+                message_id,
+                sender_id,
+                is_bot,
+                created_at,
+                text,
+            )
+            .execute(pool)
+            .await
+        );
     }
 }
