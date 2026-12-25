@@ -14,7 +14,6 @@ use axum::{
     Json,
     extract::{RawQuery, State},
     http::HeaderMap,
-    response::{IntoResponse, Response},
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use futures::future::join_all;
@@ -30,7 +29,7 @@ use thiserror::Error;
 use tracing::warn;
 use url::Url;
 
-const DEEZER_API: &str = "https://api.deezer.com/";
+pub const DEEZER_API: &str = "https://api.deezer.com/";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// Most tracks one request may ask for
 const MAX_TRACKS: usize = 24;
@@ -87,15 +86,6 @@ impl MusicPreviews {
             api: api.into(),
             cache: Arc::default(),
         })
-    }
-
-    /// Look tracks up on Deezer itself
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the HTTP client cannot be built.
-    pub fn deezer() -> Result<Self, reqwest::Error> {
-        Self::new(DEEZER_API)
     }
 
     /// The tracks `ids` that have a preview valid at `now`, in the order
@@ -216,7 +206,7 @@ fn preview_expiry(preview: &Url) -> Option<i64> {
 }
 
 #[derive(Debug, Serialize)]
-struct MusicResponse {
+pub struct MusicResponse {
     tracks: Vec<Track>,
 }
 
@@ -227,31 +217,24 @@ pub async fn music(
     State(app): State<MiniApp>,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
-) -> Response {
+) -> Result<Json<MusicResponse>, ApiError> {
     let now = Utc::now();
-    api::no_store(
-        match api::authenticate(&app, &headers, now).and_then(|_| track_ids(query.as_deref())) {
-            Ok(ids) => Json(MusicResponse {
-                tracks: app.music.tracks(&ids, now).await,
-            })
-            .into_response(),
-            Err(err) => err.into_response(),
-        },
-    )
+    api::authenticate(&app, &headers, now)?;
+    let ids = track_ids(query.as_deref())?;
+    let tracks = app.music.tracks(&ids, now).await;
+    Ok(Json(MusicResponse { tracks }))
 }
 
-/// The distinct track ids of the `tracks` query parameter
+/// The track ids of the `tracks` query parameter
 fn track_ids(query: Option<&str>) -> Result<Vec<u64>, ApiError> {
     let tracks = api::query_value(query, "tracks").ok_or(ApiError::BadRequest)?;
-    let mut ids = Vec::new();
-    for id in tracks.split(',') {
-        let id = id.parse().map_err(|_| ApiError::BadRequest)?;
-        if !ids.contains(&id) {
-            if ids.len() >= MAX_TRACKS {
-                return Err(ApiError::BadRequest);
-            }
-            ids.push(id);
-        }
+    let ids: Vec<u64> = tracks
+        .split(',')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .map_err(|_| ApiError::BadRequest)?;
+    if ids.len() > MAX_TRACKS {
+        return Err(ApiError::BadRequest);
     }
     Ok(ids)
 }
@@ -370,7 +353,7 @@ mod tests {
     }
 
     #[rstest]
-    #[case::list(Some("tracks=3,1,3"), Ok(vec![3, 1]))]
+    #[case::list(Some("tracks=3,1"), Ok(vec![3, 1]))]
     #[case::missing(None, Err(ApiError::BadRequest))]
     #[case::not_a_number(Some("tracks=1,x"), Err(ApiError::BadRequest))]
     fn parses_track_ids(#[case] query: Option<&str>, #[case] expected: Result<Vec<u64>, ApiError>) {

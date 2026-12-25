@@ -16,7 +16,7 @@ use axum::{
     extract::{Path, RawQuery, State},
     http::{
         HeaderMap, StatusCode,
-        header::{CACHE_CONTROL, CONTENT_TYPE, HOST},
+        header::{CONTENT_TYPE, HOST},
     },
     response::{IntoResponse, Response},
 };
@@ -90,21 +90,9 @@ pub async fn share(
     State(app): State<MiniApp>,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
-) -> Response {
-    api::no_store(
-        prepare(&app, &headers, query.as_deref(), Utc::now())
-            .await
-            .unwrap_or_else(IntoResponse::into_response),
-    )
-}
-
-async fn prepare(
-    app: &MiniApp,
-    headers: &HeaderMap,
-    query: Option<&str>,
-    now: DateTime<Utc>,
 ) -> Result<Response, ApiError> {
-    let (report, user) = api::caller_report(app, headers, query, now).await?;
+    let now = Utc::now();
+    let (report, user) = api::caller_report(&app, &headers, query.as_deref(), now).await?;
     let season = report.season;
     let person = report.person(user.id).ok_or(ApiError::NotAMember)?;
     let origin = headers
@@ -147,7 +135,7 @@ async fn prepare(
 pub async fn cover(
     State(app): State<MiniApp>,
     Path((user_id, season, expires, signature)): Path<(i64, u32, i64, String)>,
-) -> Response {
+) -> Result<Response, ApiError> {
     let now = Utc::now();
     let cover = Cover {
         user_id,
@@ -156,23 +144,16 @@ pub async fn cover(
     };
     if !app.covers.verify(cover, &signature, now) {
         info!("Rejected a Wrapped cover link with a bad or expired signature");
-        return StatusCode::NOT_FOUND.into_response();
+        return Ok(StatusCode::NOT_FOUND.into_response());
     }
-    let report = match api::busiest_chat_report(&app, season, now).await {
-        Ok(report) => report,
-        Err(err) => return err.into_response(),
-    };
+    let report = api::busiest_chat_report(&app, season, now).await?;
     let rendered = tokio::task::spawn_blocking(move || {
         let person = report.person(user_id)?;
         Some(card::render_jpeg(&report, person))
     })
     .await;
-    match rendered {
-        Ok(Some(Ok(jpeg))) => (
-            [(CONTENT_TYPE, "image/jpeg"), (CACHE_CONTROL, "no-store")],
-            jpeg,
-        )
-            .into_response(),
+    Ok(match rendered {
+        Ok(Some(Ok(jpeg))) => ([(CONTENT_TYPE, "image/jpeg")], jpeg).into_response(),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Ok(Some(Err(err))) => {
             error!(error = %ErrorChain(&err), "Failed to render a Wrapped cover");
@@ -182,7 +163,7 @@ pub async fn cover(
             error!(error = %ErrorChain(&err), "Wrapped cover rendering stopped");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
-    }
+    })
 }
 
 /// The HTTPS origin of `host`, the `Host` header of a request from the Mini
