@@ -15,7 +15,6 @@ use thiserror::Error;
 use tokio::{
     fs,
     sync::{AcquireError, Semaphore},
-    time::timeout,
 };
 use tracing::{info, warn};
 
@@ -173,9 +172,6 @@ enum FitError {
     #[error(transparent)]
     Ffmpeg(#[from] FfmpegError),
 
-    #[error("Transcode did not finish within {0:?}")]
-    Timeout(Duration),
-
     #[error("Transcode queue closed: {0}")]
     Queue(#[from] AcquireError),
 }
@@ -277,9 +273,7 @@ impl MediaFitter {
 
         info!(item = number, %kind, size, limit, "Shrinking media over the upload limit");
         let _permit = self.transcodes.acquire().await?;
-        timeout(TRANSCODE_TIMEOUT, self.ffmpeg.run(args))
-            .await
-            .map_err(|_| FitError::Timeout(TRANSCODE_TIMEOUT))??;
+        self.ffmpeg.run(args, TRANSCODE_TIMEOUT).await?;
 
         let shrunk_size = fs::metadata(&output).await?.len();
         if !self.limits.fits(kind, shrunk_size) {
