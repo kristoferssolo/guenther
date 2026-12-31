@@ -156,6 +156,11 @@ pub fn cache_key_for_url(url: &Url) -> Option<String> {
 /// Reels, TV posts, and `/p/` posts share one shortcode namespace, so all of
 /// them map to the same key.
 fn instagram_media_key(url: &Url) -> Option<String> {
+    instagram_shortcode(url).map(|shortcode| format!("instagram:post:{shortcode}"))
+}
+
+/// The shortcode of an Instagram reel, TV post, or `/p/` post URL.
+pub(crate) fn instagram_shortcode(url: &Url) -> Option<&str> {
     let mut segments = path_segments(url).filter(|segment| !segment.is_empty());
     let ((Some("reel" | "tv" | "p"), Some(identifier), None, None)
     | (Some(_), Some("p"), Some(identifier), None)) = (
@@ -167,7 +172,7 @@ fn instagram_media_key(url: &Url) -> Option<String> {
     else {
         return None;
     };
-    Some(format!("instagram:post:{identifier}"))
+    Some(identifier)
 }
 
 /// Whether `original_url` is an Instagram reel or TV post, which should
