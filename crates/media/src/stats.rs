@@ -26,8 +26,8 @@ struct Inner {
 
 /// What a fresh Instagram reel download produced.
 ///
-/// Without valid account cookies Cobalt falls back to the cover image, so
-/// `ImageOnly` is a proxy for expired cookies.
+/// `ImageOnly` means that neither Cobalt nor the post page had the video, so
+/// the chat got the cover image. Valid account cookies may help.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Display)]
 #[strum(serialize_all = "kebab-case")]
 pub enum ReelOutcome {

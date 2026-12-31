@@ -265,10 +265,11 @@ impl MediaHandlers {
             elapsed = ?started_at.elapsed(),
             "Downloaded media"
         );
-        if link.platform == Platform::Instagram && is_instagram_video_url(&link.original_url) {
-            self.stats.record_instagram_reel(ReelOutcome::from_kinds(
-                downloaded.iter().map(|(_, kind)| *kind),
-            ));
+        let reel_outcome = (link.platform == Platform::Instagram
+            && is_instagram_video_url(&link.original_url))
+        .then(|| ReelOutcome::from_kinds(downloaded.iter().map(|(_, kind)| *kind)));
+        if let Some(outcome) = reel_outcome {
+            self.stats.record_instagram_reel(outcome);
         }
         let downloaded_count = downloaded.len();
         let fitted = self.fitter.fit(downloaded, download.tempdir.path()).await;
@@ -331,8 +332,11 @@ impl MediaHandlers {
             .dropped
             .saturating_add(rejected_as_too_large(failure)?);
         // A partial delivery is not cached, so repeat links send the notice again.
+        // Neither is a reel's cover, so repeat links try to get the video again.
         if too_large == 0 {
-            if let Err(err) = cache.put(&link.cache_key, &sent.cached).await {
+            if reel_outcome != Some(ReelOutcome::ImageOnly)
+                && let Err(err) = cache.put(&link.cache_key, &sent.cached).await
+            {
                 warn!(error = %ErrorChain(&err), "Failed to persist media file_ids");
             }
         } else {
@@ -469,8 +473,8 @@ async fn send_too_large(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{Json, Router, http::Uri};
-    use claims::{assert_matches, assert_none, assert_ok};
+    use axum::{Json, Router, body::Bytes, http::Uri, routing::get};
+    use claims::{assert_matches, assert_none, assert_ok, assert_some};
     use guenther_core::{
         config::{CobaltConfig, FfmpegConfig},
         db,
@@ -478,6 +482,7 @@ mod tests {
         utils::MediaKind,
     };
     use guenther_media::cache::CachedMedia;
+    use rstest::rstest;
     use serde_json::{Value, json};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::net::TcpListener;
@@ -491,14 +496,61 @@ mod tests {
         })
     }
 
-    /// A bot whose Bot API accepts `accepted` albums and rejects later ones,
-    /// and the number of albums it was asked to send
-    async fn bot_accepting(accepted: usize) -> (Bot, Arc<AtomicUsize>) {
+    fn photo_message_json(message_id: usize) -> Value {
+        json!({
+            "message_id": message_id,
+            "date": 1_700_000_000,
+            "chat": { "id": -100, "type": "supergroup", "title": "Pit wall" },
+            "photo": [{ "file_id": "photo", "file_unique_id": "p", "width": 1, "height": 1 }],
+        })
+    }
+
+    /// Serve `app` on a free local port and return its URL
+    async fn serve(app: Router) -> String {
         let listener = assert_ok!(TcpListener::bind("127.0.0.1:0").await);
         let addr = assert_ok!(listener.local_addr());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        format!("http://{addr}/")
+    }
+
+    /// A Cobalt instance that resolves every link to one image
+    async fn cobalt_with_cover() -> String {
+        let image =
+            serve(Router::new().route("/", get(|| async { b"\xFF\xD8\xFF\xE0".to_vec() }))).await;
+        let response = json!({ "status": "tunnel", "url": image, "filename": "cover.jpg" });
+        serve(Router::new().fallback(move || async move { Json(response) })).await
+    }
+
+    fn handlers(cobalt_url: String) -> MediaHandlers {
+        assert_ok!(MediaHandlers::new(
+            &PlatformConfig::default(),
+            assert_ok!(Downloader::new(CobaltConfig {
+                api_url: cobalt_url,
+                api_key: None,
+            })),
+            MediaFitter::new(Ffmpeg::new(&FfmpegConfig::default()), UploadLimits::CLOUD),
+            Arc::new(Comments::default()),
+        ))
+    }
+
+    fn instagram_link(original_url: &str) -> MediaLink {
+        MediaLink {
+            platform: Platform::Instagram,
+            original_url: original_url.to_owned(),
+            cache_key: "instagram:abc".to_owned(),
+            source_position: 0,
+        }
+    }
+
+    /// A bot whose Bot API accepts single photos and `accepted` albums and
+    /// rejects later albums, and the number of albums it was asked to send
+    async fn bot_accepting(accepted: usize) -> (Bot, Arc<AtomicUsize>) {
         let albums = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&albums);
-        let app = Router::new().fallback(move |uri: Uri| {
+        // Extracting the body reads uploads in full, so the bot can finish sending
+        let app = Router::new().fallback(move |uri: Uri, _body: Bytes| {
             let sends_album = uri.path().to_ascii_lowercase().ends_with("sendmediagroup");
             let album = if sends_album {
                 counter.fetch_add(1, Ordering::SeqCst)
@@ -506,39 +558,25 @@ mod tests {
                 0
             };
             async move {
-                Json(if album < accepted {
+                Json(if !sends_album {
+                    json!({ "ok": true, "result": photo_message_json(9) })
+                } else if album < accepted {
                     json!({ "ok": true, "result": [message_json(album.saturating_add(9))] })
                 } else {
                     json!({ "ok": false, "error_code": 400, "description": "Bad Request: broken" })
                 })
             }
         });
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        });
-        let api_url = assert_ok!(format!("http://{addr}").parse());
+        let api_url = assert_ok!(serve(app).await.parse());
         (Bot::new("1:token").set_api_url(api_url), albums)
     }
 
     #[tokio::test]
     async fn a_partly_sent_cached_gallery_is_not_downloaded_again() {
         let (bot, albums) = bot_accepting(1).await;
-        let handlers = assert_ok!(MediaHandlers::new(
-            &PlatformConfig::default(),
-            assert_ok!(Downloader::new(CobaltConfig {
-                api_url: "http://127.0.0.1:1/".to_owned(),
-                api_key: None,
-            })),
-            MediaFitter::new(Ffmpeg::new(&FfmpegConfig::default()), UploadLimits::CLOUD),
-            Arc::new(Comments::default()),
-        ));
+        let handlers = handlers("http://127.0.0.1:1/".to_owned());
         let cache = MediaCache::new(assert_ok!(db::connect("sqlite::memory:").await));
-        let link = MediaLink {
-            platform: Platform::Instagram,
-            original_url: "https://www.instagram.com/p/abc/".to_owned(),
-            cache_key: "instagram:abc".to_owned(),
-            source_position: 0,
-        };
+        let link = instagram_link("https://www.instagram.com/p/abc/");
         let items = (0..12)
             .map(|index| CachedMedia {
                 kind: MediaKind::Image,
@@ -553,5 +591,24 @@ mod tests {
         assert_matches!(result, Err(HandlerError::Telegram(_)));
         assert_eq!(albums.load(Ordering::SeqCst), 2);
         assert_none!(assert_ok!(cache.get(&link.cache_key).await));
+    }
+
+    // The reel link has no shortcode, so its post page is never requested
+    #[rstest]
+    #[case::photo_post("https://www.instagram.com/p/abc/", true)]
+    #[case::reel_cover("https://www.instagram.com/reel/", false)]
+    #[tokio::test]
+    async fn caches_photos_but_not_reel_covers(#[case] url: &str, #[case] cached: bool) {
+        let (bot, _) = bot_accepting(0).await;
+        let handlers = handlers(cobalt_with_cover().await);
+        let cache = MediaCache::new(assert_ok!(db::connect("sqlite::memory:").await));
+        let link = instagram_link(url);
+        let msg: Message = assert_ok!(serde_json::from_value(message_json(1)));
+
+        let delivered = assert_ok!(handlers.deliver(&bot, &msg, &link, &cache).await);
+
+        assert_some!(delivered);
+        let entry = assert_ok!(cache.get(&link.cache_key).await);
+        assert_eq!(entry.is_some(), cached);
     }
 }

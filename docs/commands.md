@@ -30,7 +30,7 @@ DELETE FROM media_posts WHERE chat_id = <chat id>;
 
 Work only in the `CHAT_ID` chat. Hidden from `/help` and silently ignored elsewhere, or everywhere when `CHAT_ID` is unset.
 
-- `/status`: bot health, one fact per line: version, uptime, compiled features, enabled platforms, Cobalt reachability and version, LLM model, `media_cache` links and items per platform, media failures per platform since startup, and whether the latest Instagram reel download was video or image-only (expired cookies).
+- `/status`: bot health, one fact per line: version, uptime, compiled features, enabled platforms, Cobalt reachability and version, LLM model, `media_cache` links and items per platform, media failures per platform since startup, and whether the latest Instagram reel download was video or image-only.
 - `/purge <url>`: delete cached media for one link by normalized key (tracking parameters and URL variants ignored; disabled platforms are unrecognized).
 - `/purge <platform>`: delete cached entries for `instagram`, `reddit`, `tiktok`, `twitter` (or `x`), or `youtube`.
 - `/purge all`: clear the entire media cache. Every `/purge` replies with the count of deleted media items.

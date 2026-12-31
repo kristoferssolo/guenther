@@ -26,7 +26,7 @@ cp -n cobalt-cookies.example.json ../files/cobalt-cookies.json
 
 The file must exist before `docker compose up`, or Docker creates a directory instead. Cobalt rewrites refreshed cookies in place, so keep the mount read-write.
 
-- **Instagram.** Anonymous requests no longer get video URLs. Without a logged-in `sessionid` or `instagram_bearer` token, Cobalt returns cover JPEGs instead of reel videos. After updating cookies, run `/purge <url>` or `/purge instagram` in the admin chat to drop cached cover images.
+- **Instagram.** Cookies are optional. For some reels, such as ones Instagram marks as copyright-blocked, Cobalt only gets the cover image without a login, so Guenther reads the video from the public post page. If that fails too, it posts the cover without caching it, and the next link tries again. If `/status` keeps reporting image-only reels, add a logged-in `sessionid` or `instagram_bearer` token. Covers cached by older versions stay until you run `/purge <url>` or `/purge instagram` in the admin chat.
 - **Reddit.** Reddit rejects anonymous API requests, so Reddit videos need Reddit API app credentials in `cobalt-cookies.json` (Cobalt refreshes tokens automatically). Cobalt reads posts as that account and Guenther shares them with any chat, so use a dedicated account with no private communities:
 
   ```json
