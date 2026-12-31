@@ -37,6 +37,9 @@ pub enum DownloadError {
     #[error("No downloadable images were found in this post")]
     MissingTwitterImages,
 
+    #[error("No video was found on the Instagram post page")]
+    MissingInstagramVideo,
+
     #[error("Not a Reddit post link")]
     InvalidRedditUrl,
 

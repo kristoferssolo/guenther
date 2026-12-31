@@ -1,4 +1,7 @@
-use crate::download::{DownloadError, DownloadResult, Result, platform::send_ok};
+use crate::download::{
+    DownloadError, DownloadResult, Result,
+    platform::{save_response, send_ok},
+};
 use futures::{StreamExt, TryStreamExt, stream};
 use guenther_core::config::CobaltConfig;
 use reqwest::{
@@ -12,13 +15,7 @@ use std::{
     time::Duration,
 };
 use tempfile::{TempDir, tempdir};
-use tokio::{
-    fs::File,
-    io::{AsyncWriteExt, BufWriter},
-};
 use tracing::{debug, warn};
-
-const FILE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_mins(5);
 /// Keeps `/status` responsive when Cobalt hangs.
@@ -158,19 +155,7 @@ impl CobaltClient {
         let path = tempdir
             .path()
             .join(safe_filename(suggested_filename, index));
-        let mut stream = send_ok(self.http.get(media_url), COBALT_ERR)
-            .await?
-            .bytes_stream();
-        let file = File::create(&path).await?;
-        let mut writer = BufWriter::with_capacity(FILE_WRITE_BUFFER_BYTES, file);
-
-        let mut bytes = 0_usize;
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|source| DownloadError::http(COBALT_ERR, source))?;
-            bytes = bytes.saturating_add(chunk.len());
-            writer.write_all(&chunk).await?;
-        }
-        writer.flush().await?;
+        let bytes = save_response(self.http.get(media_url), &path, COBALT_ERR).await?;
         debug!(index, bytes, "Downloaded Cobalt media item");
 
         Ok(path)
@@ -247,7 +232,7 @@ mod tests {
     use serde_json::from_str;
     use std::fs;
     use tokio::{
-        io::{AsyncBufReadExt, BufReader},
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
         net::{TcpListener, TcpStream},
         time::sleep,
     };
